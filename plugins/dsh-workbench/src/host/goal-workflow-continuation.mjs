@@ -514,6 +514,9 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
         WHERE json_extract(p.receipt_json,'$.handoffId')=? AND (a.pause_reason IS NULL OR a.pause_reason='needs-file-workspace')`).get(root.id)
       ? { ...(!fileToolsBinding ? { finalTextReview: true } : {}),
           ...(rememberedWorkspaceScopeId ? { rememberedWorkspaceScopeId } : {}) } : null;
+    const finalTextReview = !routineRework && previous?.reason === 'owner-delivery-returned'
+      && previousPolicy?.routineRework?.finalTextReview === true && !fileToolsBinding
+      && plan.steps.every((step) => step.executionKind === 'local_text' && !step.requiredFiles?.length);
     const policy = { version: 1, rootHandoffId: root.id, goal: root.goal, cardId: root.cardId,
       projectName: root.snapshot.card?.projectName ?? null, agentId: root.agentId,
       snapshotDigest: digest(root.snapshot), plan: boundPlan, participants,
@@ -521,6 +524,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       acceptedResultDigests: plan.steps.filter((step) => step.status === 'accepted').map((step) => ({ stepId: step.id,
         resultDigest: step.attempts?.at(-1)?.resultDigest ?? null, reviewDigest: digest(step.review ?? null) })),
       ...(reworkBindings.length ? { reworkBindings } : {}),
+      ...(finalTextReview ? { finalTextReview: true } : {}),
       ...(routineRework ? { routineRework } : {}),
       ...(fileToolsBinding ? { fileTools: fileToolsBinding } : {}),
       operations: ['native_text', 'independent_review'], archiveExcerpts: false, metrics: false,
@@ -1346,9 +1350,9 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       const policy = JSON.parse(row.policy_json);
       const participant = policy.participants[agentId];
       let stageModelLimit;
-      if (policy.routineRework) {
+      if (policy.routineRework || policy.finalTextReview) {
         const laterSteps = workflow.get(row.root_handoff_id).steps.filter(item => item.id !== step.id && item.status !== 'accepted').length;
-        const finalTextReview = policy.routineRework.finalTextReview;
+        const finalTextReview = policy.finalTextReview === true || policy.routineRework?.finalTextReview === true;
         const reviewMinimum = minimumReviewRequests(policy.fileTools, finalTextReview);
         const reserved = laterSteps * minimumRoutineStepRequests(policy.fileTools, finalTextReview) + (role === 'executor' ? reviewMinimum : 0);
         const available = row.max_model_requests - row.model_requests - reserved;
@@ -1767,6 +1771,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     if (JSON.parse(getRow(handoffId)?.policy_json ?? '{}').failedReviewRecovery) throw new Error('failed-review-recovery-explicit-start-required');
     const row = getRow(handoffId);
     if (!row || !['paused','active'].includes(row.status)) throw new Error('goal-workflow-continuation-not-paused');
+    if (row.reason === 'owner-delivery-returned') throw new Error('goal-workflow-continuation-owner-delivery-return-reissue-required');
     if (hasCurrentDecisionGate(handoffId, row)) {
       throw new Error('goal-workflow-continuation-awaiting-user-decision');
     }

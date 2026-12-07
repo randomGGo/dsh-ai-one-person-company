@@ -196,10 +196,14 @@ describe('goal workflow lifecycle', () => {
       } });
     const priorTime = new Date().toISOString();
     store.db.prepare(`INSERT INTO workbench_goal_workflow_continuations
-      (grant_id,root_handoff_id,plan_digest,policy_json,expires_at,max_dispatches,dispatches,max_model_requests,model_requests,status,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,'paused',?,?)`).run('synthetic-prior-rework-grant', root.id, 'synthetic-prior-plan-digest',
-      JSON.stringify({ version: 1, plan: [], participants: {} }), Date.now() + 60_000, 4, 4, 8, 6, priorTime, priorTime);
+      (grant_id,root_handoff_id,plan_digest,policy_json,expires_at,max_dispatches,dispatches,max_model_requests,model_requests,status,reason,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,'paused','owner-delivery-returned',?,?)`).run('synthetic-prior-rework-grant', root.id, 'synthetic-prior-plan-digest',
+      JSON.stringify({ version: 1, plan: [], participants: {}, routineRework: { finalTextReview: true } }),
+      Date.now() + 60_000, 4, 4, 8, 6, priorTime, priorTime);
     const preview = await continuation.preview(root.id, { assigneeAgentIds: { [stepId]: root.agentId }, reviewerAgentIds: { [stepId]: reviewer.id } });
+    expect(preview.finalTextReview).toBe(true);
+    expect(preview.routineRework).toBeUndefined();
+    await expect(continuation.resume(root.id)).rejects.toThrow('goal-workflow-continuation-owner-delivery-return-reissue-required');
     expect(preview.plan[0]).toMatchObject({ id: stepId, assigneeId: root.agentId, reviewerAgentId: reviewer.id });
     expect(preview).toMatchObject({ usedDispatches: 4, usedModelRequests: 6, maxDispatches: 6 });
     expect(preview.reworkBindings).toEqual([expect.objectContaining({ stepId, sourceAttempt: 1,

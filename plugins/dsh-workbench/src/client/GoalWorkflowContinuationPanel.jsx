@@ -468,7 +468,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const participantName = id => agents.find(agent => agent.id === id)?.name ?? id ?? '未记录';
   const reworkNeedsAuthorization = grant?.status === 'paused'
     && ['independent-review-did-not-accept', 'independent-review-requested-rework', 'routine-rework-budget-insufficient',
-      'routine-rework-scope-changed', 'model-request-budget-exhausted', 'dispatch-budget-exhausted'].includes(grant.reason)
+      'routine-rework-scope-changed', 'model-request-budget-exhausted', 'dispatch-budget-exhausted', 'owner-delivery-returned'].includes(grant.reason)
     && workflow.steps.some(step => step.status === 'rework');
   const stageBusy = busy || issueLocked || loading || refreshingGrant || Boolean(answeringDecision);
   const stageActionsDisabled = stageBusy || Boolean(readError);
@@ -524,6 +524,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
       {grant.policy?.fileTools?.selection && <p>文件工作区：{grant.policy.fileTools.selection.workspaceCanonicalPath}；执行者按DSH预设处理，独立审核者只读。</p>}
       {grant.reason && <p>{grant.reason === 'routine-rework-budget-insufficient' ? '剩余请求或派发额度不足。在追加授权前，返工和复核保持暂停。'
         : grant.reason === 'routine-rework-scope-changed' ? '文件工作区授权已变化。核对工作区后重新授权才能继续。'
+        : grant.reason === 'owner-delivery-returned' ? '终验已记录退回意见。重新授权后可启动返工与复核。'
         : reworkNeedsAuthorization ? '独立复核已退回。重新授权后才能启动返工与下一次复核。'
         : grant.reason === 'stage-result-unknown' ? '阶段结果未知；系统不会自动重发。请先核对原任务。'
         : grant.reason === 'goal-workflow-controlled-wait' ? '受控Native额度已用尽，来源任务仍未完成；请核对原终态和B07续作包。'

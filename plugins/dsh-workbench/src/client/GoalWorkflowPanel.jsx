@@ -9,7 +9,7 @@ import { focusDeliveryAcceptance, WorkflowCheckScenario, WorkflowDeliveryDetail,
 import { WorkflowRunReproductionDraft, workflowRunReproductionFromDraft } from './WorkflowRunReproduction.jsx';
 import { workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { currentWorkflowReview, deliveryAcceptanceId } from './task-review-evidence.mjs';
-import { completedWorkflowDeliverySummary, latestAcceptedWorkflowDelivery, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
+import { completedWorkflowDeliverySummary, latestAcceptedWorkflowDelivery, pendingWorkflowDeliveryAcceptances, returnableWorkflowDeliverySteps } from '../shared/workflow-delivery-acceptance.mjs';
 import { goalWorkflowOwnerSaveBinding, goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
 import { openWorkflowSourceHandoff, workflowExecutionActivity, workflowParentLink } from './workspace-navigation.mjs';
 import { activeWorkflowStep, workflowExecutionProgress } from '../shared/active-workflow-step.mjs';
@@ -370,6 +370,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
     if (pending.scope !== scope) return;
     const active = workflowRegion.current?.ownerDocument.activeElement;
     if (active && active !== active.ownerDocument.body && active !== pending.control) return;
+    if (pending.returned && focusWorkflowStep(pending.stepId)) return;
     if (!openDeliveryAcceptance(pending.stepId)) workflowRegion.current?.focus();
   }, [scope, workflow, deliveryReadVersions]);
   useEffect(() => {
@@ -440,6 +441,10 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
           acceptanceNotes.delete(JSON.stringify([handoff.id, input.stepId, input.attempt, input.resultDigest]));
         }
       }
+      if (input.action === 'return-delivery') {
+        if (!matchesTaskWorkflow(saved, handoff.id)) throw new Error('goal-workflow-delivery-return-unconfirmed');
+        acceptanceNotes.delete(JSON.stringify([handoff.id, input.stepId, input.attempt, input.resultDigest, 'return']));
+      }
       if (archiving && !saved) throw new Error('goal-workflow-archive-unconfirmed');
       if (assignmentKey && request === sequence.current && matchesTaskWorkflow(saved, handoff.id) && assignments.has(assignmentKey)) {
         const step = saved.steps.find(item => item.id === input.stepId);
@@ -457,12 +462,14 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
       }
       if (saved && request === sequence.current) {
         if (archiving) setArchiveRecovery(null);
-        if (input.action === 'accept-delivery') deliveryActionFocus.current = { scope, stepId: input.stepId, control: focusControl };
+        if (['accept-delivery', 'return-delivery'].includes(input.action)) {
+          deliveryActionFocus.current = { scope, stepId: input.stepId, control: focusControl, returned: input.action === 'return-delivery' };
+        }
         sequence.current += 1;
         setWorkflow(saved);
       }
     } catch (reason) {
-      if (input.action === 'accept-delivery') throw reason;
+      if (['accept-delivery', 'return-delivery'].includes(input.action)) throw reason;
       if (archiving) {
         if (request === sequence.current) setArchiveRecovery({
           handoffId: handoff.id, readFailed: input.action === 'read-archive', timedOut: reason?.name === 'TimeoutError',
@@ -913,6 +920,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
         const inspectAttemptFile = typeof adapter.inspectGoalWorkflowDeliveryFile === 'function'
           ? observation => adapter.inspectGoalWorkflowDeliveryFile({ handoffId: handoff.id, stepId: step.id, ...observation }) : undefined;
         const deliveryDraftKey = JSON.stringify([handoff.id, step.id, step.attempt, resultDigest]);
+        const returnDraftKey = JSON.stringify([handoff.id, step.id, step.attempt, resultDigest, 'return']);
+        const deliveryReturnSteps = canAcceptDelivery && adapter.updateGoalWorkflow ? returnableWorkflowDeliverySteps(workflow, step.id) : [];
         const reviewKey = JSON.stringify([step.id, step.attempt, resultDigest]);
         const reviewDraft = drafts[reviewKey] ?? (ownerSave?.draftKey === reviewKey ? ownerSave.draft : null) ?? {};
         const submitResult = (event, input) => reconcileOwnerSave(step, ownerSaveKey, event.currentTarget,
@@ -1083,6 +1092,10 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             onPreviewHistoricalFile={inspectAttemptFile}
             onAccept={canAcceptDelivery
               ? (input, control) => act({ ...input, action: 'accept-delivery' }, control) : undefined}
+            onReturn={deliveryReturnSteps.length ? (input, control) => act({ ...input, action: 'return-delivery' }, control) : undefined}
+            deliveryReturnSteps={deliveryReturnSteps}
+            returnNote={acceptanceNotes.get(returnDraftKey) ?? ''}
+            onReturnNoteChange={note => changeAcceptanceNote(returnDraftKey, note)}
             acceptanceNote={acceptanceNotes.get(deliveryDraftKey) ?? ''}
             onAcceptanceNoteChange={note => changeAcceptanceNote(deliveryDraftKey, note)}
             onRefresh={control => refreshDelivery(step.id, control)}
