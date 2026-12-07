@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 async function fixture({ goal = 'Synthetic software delivery', stepTitle = 'Write a result file', acceptance = 'File exists\nContents match the requirement',
-  acceptanceScenarios, acceptanceRoleGuides, steps = null } = {}) {
+  acceptanceScenarios, acceptanceRoleGuides, steps = null, ceoPlan = false } = {}) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-task-context-'));
   const store = new WorkbenchStore(stateDir);
   resources.push({ store, stateDir });
@@ -33,9 +33,10 @@ async function fixture({ goal = 'Synthetic software delivery', stepTitle = 'Writ
   store.saveCard({ ...card, responsibleAgentId: worker.id });
   const root = store.createHandoff({ requestId: randomUUID(), goal, cardId: card.id, agentId: worker.id });
   const workflow = createGoalWorkflowService(store);
-  const plan = workflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized',
-    steps: steps ?? [{ title: stepTitle, acceptance, ...(acceptanceScenarios ? { acceptanceScenarios } : {}),
-      ...(acceptanceRoleGuides ? { acceptanceRoleGuides } : {}) }] });
+  const planSteps = steps ?? [{ title: stepTitle, acceptance, ...(acceptanceScenarios ? { acceptanceScenarios } : {}),
+    ...(acceptanceRoleGuides ? { acceptanceRoleGuides } : {}) }];
+  const plan = ceoPlan ? workflow.planFromCeo(root.id, planSteps)
+    : workflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized', steps: planSteps });
   const step = plan.steps[0];
   const start = (id, sessionId = randomUUID()) => {
     const requestId = randomUUID();
@@ -89,6 +90,20 @@ it('rejects incompatible roles, changed guide versions, and relabelled criteria 
     await expect(fixture({ goal, acceptance: criterion, acceptanceRoleGuides: [{ criterion, roleKey, version }] }))
       .rejects.toThrow('invalid-goal-workflow-acceptance-role-guides');
   }
+});
+
+it('keeps long CEO acceptance in executor and independent reviewer context', async () => {
+  const checks = Array.from({ length: 9 }, (_, index) => `第${index + 1}项验收${'合成要求'.repeat(15)}`);
+  const f = await fixture({ ceoPlan: true, acceptance: checks.join('\n') });
+  const child = f.dispatch();
+  expect(f.store.getHandoff(child).goal.length).toBeLessThan(500);
+  const executing = JSON.parse(f.workflow.getTaskContextForPrompt(f.start(child)).split('\n')[1]);
+  expect(executing.acceptanceItems.map(item => item.criterion)).toEqual(checks);
+  f.complete(child, 'Synthetic result awaits review');
+  const assignment = f.workflow.update({ handoffId: f.root.id, action: 'assign-review', stepId: f.step.id, reviewerAgentId: f.reviewer.id });
+  expect(f.store.getHandoff(assignment.reviewHandoffId).goal.length).toBeLessThan(500);
+  const reviewing = JSON.parse(f.workflow.getTaskContextForPrompt(f.start(assignment.reviewHandoffId)).split('\n')[1]);
+  expect(reviewing.acceptanceItems).toEqual(executing.acceptanceItems);
 });
 
 it('binds dispatch-time scenarios and later evidence to the same acceptance item', async () => {
