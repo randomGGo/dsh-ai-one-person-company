@@ -45,6 +45,37 @@ it('keeps automatic CEO steps focused on deliverables even when a template match
   expect(buildCeoPlanPrompt({ goal, ceoPlanScope: scope })).toContain('沿用匹配的分工、交付和复核步骤');
 });
 
+it('only lets an automatic budget revision group existing titles, checks and required files in order', () => {
+  const snapshot = { purpose: 'query', goal: '交付两个合成脚本', ceoPlanScope: {
+    automated: true, cards: [], members: [], clarification: '沿用原路径',
+    budgetRetry: { maxSteps: 1, plan: {
+      kind: 'existing', reason: '沿用合成业务', cardId: 'original-card', ownerId: 'original-agent',
+      steps: ['first.ps1', 'second.ps1'].map(file => ({ title: '编写 ' + file, acceptance: '核对 ' + file + ' 的内容',
+        executionKind: 'file_write', requiredFiles: [file] })),
+    } },
+  } };
+  const prompt = buildCeoPlanPrompt(snapshot);
+  expect(prompt).toContain('合并为不超过 1 个执行步骤');
+  expect(prompt).toContain('沿用原路径');
+  const revision = { kind: 'revision', groups: [[1, 2]] };
+  expect(JSON.parse(parseExecutionOutput(JSON.stringify(revision), snapshot).summary)).toMatchObject({
+    kind: 'existing', cardId: 'original-card', ownerId: 'original-agent',
+    steps: [{ title: '编写 first.ps1、编写 second.ps1', acceptance: '核对 first.ps1 的内容\n核对 second.ps1 的内容',
+      requiredFiles: ['first.ps1', 'second.ps1'] }],
+  });
+  expect(() => normalizeCeoPlanResponse({ ...revision, cardId: 'other-card' }, snapshot)).toThrow('ceo-plan-invalid-revision');
+  for (const groups of [[[1]], [[1, 1]], [[2, 1]], [[1], []]]) {
+    expect(() => normalizeCeoPlanResponse({ ...revision, groups }, snapshot))
+      .toThrow('ceo-plan-invalid-revision');
+  }
+  const tooLong = structuredClone(snapshot);
+  tooLong.ceoPlanScope.budgetRetry.plan.steps[0].acceptance = '前'.repeat(240);
+  tooLong.ceoPlanScope.budgetRetry.plan.steps[1].acceptance = '后'.repeat(240);
+  expect(normalizeCeoPlanResponse(revision, tooLong)).toEqual(tooLong.ceoPlanScope.budgetRetry.plan);
+  expect(() => parseExecutionOutput(JSON.stringify({ version: 1, metrics: [], summary: JSON.stringify(snapshot.ceoPlanScope.budgetRetry.plan) }), snapshot))
+    .toThrow('直接查询任务不得回写指标');
+});
+
 it('reads direct CEO plan JSON and preserves the legacy response contract', () => {
   const plan = { kind: 'question', reason: '交付对象不明', question: '这份指南给谁使用？' };
   const json = JSON.stringify(plan);

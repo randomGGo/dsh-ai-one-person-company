@@ -117,14 +117,49 @@ it('reserves enough requests for later stages or pauses before starting an under
     const ceo = await begin(target.id);
     await complete(ceo.handoffId, { kind: 'existing', reason: '沿用已有项目', cardRef: 'C1',
       steps: deliverables.map(title => ({ title, checks: ['独立交付可核对的正文'] })) });
-    return { ceo, state: await read(target.id) };
+    return { target, ceo, state: await read(target.id) };
   };
   const allowed = await run(['Windows 操作卡', '版本发布说明']);
   expect(allowed.state.automation.status).toBe('in-progress');
   expect(store.getNativeTextAuthorization(allowed.state.receipt.firstTaskId).maxModelRequests).toBe(3);
   const blocked = await run(['Windows 操作卡', '版本发布说明', '试用支持分流卡']);
-  expect(blocked.state).toMatchObject({ automation: { status: 'needs-approval', reason: 'execution-budget' }, receipt: { firstTaskId: null } });
-  expect(starts).toEqual([allowed.ceo.handoffId, allowed.state.receipt.firstTaskId, blocked.ceo.handoffId]);
+  expect(blocked.state).toMatchObject({ status: 'working', scope: { budgetRetry: { maxSteps: 2 } } });
+  await complete(blocked.state.handoffId, { kind: 'revision', groups: [[1], [2], [3]] });
+  expect(await read(blocked.target.id)).toMatchObject({ automation: { status: 'needs-approval', reason: 'execution-budget' },
+    receipt: { firstTaskId: null } });
+  expect(starts).toEqual([allowed.ceo.handoffId, allowed.state.receipt.firstTaskId, blocked.ceo.handoffId, blocked.state.handoffId]);
+});
+
+it('replans an over-split operation card once inside the original handoff and keeps the original business and assignee', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const target = await save('给 AI一人公司 写一页合成安全升级操作卡，先核对前置和回退，再写正文交独立复核，只写操作卡，不实际升级。');
+  const ceo = await begin(target.id);
+  const steps = [
+    { title: '核对前置与回退并写入卡片', checks: ['列出前置和回退条件'] },
+    { title: '撰写一页操作卡正文', checks: ['一页写清操作和结果'] },
+    { title: '交独立复核', checks: ['由独立复核人检查步骤'] },
+    { title: '交付可直接使用的版本', checks: ['保留原操作限制'] },
+  ];
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿用原业务', cardRef: 'C1', steps });
+  const retry = await read(target.id);
+  expect(retry.handoffId).not.toBe(ceo.handoffId);
+  expect(retry).toMatchObject({ status: 'working', automation: { status: 'planning' },
+    scope: { budgetRetry: { maxSteps: 2, plan: { kind: 'existing' } } } });
+  expect(starts).toEqual([ceo.handoffId, retry.handoffId]);
+  expect(store.getNativeTextAuthorization(retry.handoffId)).toMatchObject({ provider: 'fixed-provider', model,
+    maxModelRequests: 1, allowArchiveExcerpts: false, allowDshFileTools: false });
+  const original = retry.scope.budgetRetry.plan;
+  await complete(retry.handoffId, { kind: 'revision', groups: [[1, 2, 3, 4]] });
+  const assigned = await read(target.id);
+  expect(assigned).toMatchObject({ status: 'applied', automation: { status: 'in-progress' },
+    receipt: { targetId: target.id, cardId: original.cardId, firstTaskId: expect.any(String) } });
+  expect(starts).toEqual([ceo.handoffId, retry.handoffId, assigned.receipt.firstTaskId]);
+  expect(store.getHandoff(assigned.receipt.firstTaskId).agentId).toBe(original.ownerId);
+  expect(createGoalWorkflowService(store).get(assigned.receipt.handoffId).steps).toEqual([expect.objectContaining({
+    title: steps.map(step => step.title).join('、'), acceptance: steps.flatMap(step => step.checks).join('\n'),
+  })]);
+  expect(store.db.prepare('SELECT max_model_requests FROM workbench_goal_workflow_continuations WHERE root_handoff_id=?')
+    .get(assigned.receipt.handoffId)).toMatchObject({ max_model_requests: 7 });
 });
 
 it.each(['existing','new'])('retries a wrong %s plan once without asking when the original business is clear', async kind => {

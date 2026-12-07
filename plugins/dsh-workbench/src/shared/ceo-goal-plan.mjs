@@ -22,7 +22,7 @@ export function ceoBusinessChoiceNames(cards) {
     && !cards.some(other => other.id !== card.id && (other.title === name || other.projectName === name)))).filter(Boolean);
 }
 export function canRetryCeoBusiness(state) {
-  return state?.status === 'question' && state.scope?.automated && !state.scope.businessRetry
+  return state?.status === 'question' && state.scope?.automated && !state.scope.businessRetry && !state.scope.budgetRetry
     && !state.proposal?.decision && Object.values(CEO_BUSINESS_CLARIFICATION).includes(state.proposal?.reason)
     && (state.proposal.reason !== CEO_BUSINESS_CLARIFICATION.ambiguous || ceoBusinessChoiceNames(state.scope.cards).length > 0);
 }
