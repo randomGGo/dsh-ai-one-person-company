@@ -7,6 +7,7 @@ import { isRegisteredTestReport, WORKFLOW_RUN_FIELDS, workflowReviewForAgent, wo
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances, returnableWorkflowDeliverySteps } from '../shared/workflow-delivery-acceptance.mjs';
 import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution, workflowExecutionProgress, workflowReviewProgress, workflowReturnedReviewHandoffId, workflowRootBinding as bindingForRoot } from '../shared/active-workflow-step.mjs';
 import { goalWorkflowOwnerSaveMatches } from '../shared/goal-workflow-owner-save.mjs';
+import { ceoGoalRouting } from './ceo-goal-routing.mjs';
 import { inspectRequiredFiles, manualFileReviewSessionIssue, manualFileSourceSettings, normalizeRequiredFiles, samePath } from './workflow-file-delivery.mjs';
 
 const WORKFLOW_DDL = `
@@ -1098,6 +1099,9 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
           '「原始交办核对」项只在 acceptanceItems 已列出时填写。存在该项时用它记录其余遗漏和矛盾。没有该项时，未单列的缺项写入 note，并将最相关的已有检查项标为不通过或待核实。evidence 写具体原要求和正文原句，冲突时引用冲突的两处原句。',
         ] : []),
         '若交付只要求可直接粘贴的代码，检查整段结果，普通文字或 Markdown 围栏属于交付缺陷。',
+        ...(packet.goal && ceoGoalRouting(packet.goal)?.kind === 'software' ? [
+          '代码涉及输入校验时，静态推演刚好合法和最接近合法的无效值，例如少或多一个字符、末尾空格或换行、非法字符和空值。核对实际语言对长度、正则锚点及大小写的语义。以代码的实际返回为准；注释和正则的表面写法不能证明边界已覆盖。不声称已运行代码。',
+        ] : []),
         ...(packet.precedingStep?.summary ? ['precedingStep.summary 是上一步已验收的正文，供核对本步内容的来源。'] : []),
         ...(packet.ownerReturnNote ? ['涉及负责人明确更正的事实，以 ownerReturnNote 为准。'] : []),
         ...(step.acceptanceItems?.some(item => item.scenario || item.roleGuide) ? ['按已有 scenario 和 roleGuide 核对对应验收项；缺少实际运行记录时不声称已运行。'] : []),
