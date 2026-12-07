@@ -3,6 +3,8 @@ export const WORKFLOW_SCENARIO_FIELD_LIMIT = 300;
 export const GOAL_WORKFLOW_MAX_STEPS = 12;
 export const GOAL_WORKFLOW_CHILD_GOAL_LIMIT = 500;
 export const GOAL_WORKFLOW_RESULT_SUMMARY_LIMIT = 4000;
+export const GOAL_WORKFLOW_REVIEW_NOTE_LIMIT = 1000;
+export const GOAL_WORKFLOW_REVIEW_EVIDENCE_LIMIT = 2000;
 
 export function handoffResultSummaryLimit(snapshot) {
   return snapshot?.purpose !== 'query' && snapshot?.workflowContext?.version === 1

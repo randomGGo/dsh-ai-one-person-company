@@ -67,7 +67,8 @@ async function fixture() {
   const read = targetId => call('getCeoGoalPlan', { targetId });
   const complete = async (id, response) => {
     const task = store.getHandoff(id);
-    const output = parseExecutionOutput(JSON.stringify(response), task.snapshot);
+    const { sessionId, requestId } = task.execution;
+    const output = parseExecutionOutput(JSON.stringify(response), task.snapshot, store.getNativeReviewResultSummaryLimit(id, sessionId, requestId));
     product.completeNativeExecutionResult(id, task.execution.sessionId, output, task.execution.requestId);
     await product.onHandoffTerminal(id);
   };
@@ -289,6 +290,31 @@ it.each(['malformed', 'wrong-check', 'extra-check', 'revoked'])('cannot use a %s
   expect(workflow.get(root).steps[0].status).toBe('submitted');
   expect(workflow.get(root).steps[0].review).toBeUndefined();
   expect(starts).toHaveLength(3);
+});
+
+it('keeps a long bound review receipt separate from the ordinary deliverable size', async () => {
+  const { store, save, begin, read, complete, product, starts } = await fixture();
+  const target = await save('替 AI一人公司 写公开安装提示，只交正文');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '用已有业务', cardRef: 'C1', steps: oneStep });
+  const root = (await read(target.id)).receipt.handoffId;
+  const executorId = starts.at(-1);
+  const executor = store.getHandoff(executorId);
+  expect(store.getNativeReviewResultSummaryLimit(executorId, executor.execution.sessionId, executor.execution.requestId)).toBeNull();
+  await complete(executorId, { version: 1, summary: '待复核的正文', metrics: [] });
+  const workflow = createGoalWorkflowService(store);
+  const reviewer = store.getHandoff(starts.at(-1));
+  const { sessionId, requestId } = reviewer.execution;
+  expect(store.getNativeReviewResultSummaryLimit(reviewer.id, sessionId, 'wrong-request')).toBeNull();
+  expect(await product.authorizeNativeModelRequest({ attemptId: randomUUID(), sessionId, requestId,
+    provider: 'fixed-provider', model })).toMatchObject({ authorized: true });
+  const checks = workflow.get(root).steps[0].acceptanceItems.map(item => ({ itemId: item.id, status: 'passed', evidence: '已核实。'.repeat(255) }));
+  const summary = JSON.stringify({ decision: 'accept', note: '逐项核对', checks });
+  expect(summary.length).toBeGreaterThan(2000);
+  expect(() => parseExecutionOutput(JSON.stringify({ version: 1, summary, metrics: [] }), reviewer.snapshot)).toThrow('超过 2000 字符');
+  await complete(reviewer.id, { version: 1, summary, metrics: [] });
+  expect(store.getHandoff(reviewer.id).execution.result.summary).toBe(summary);
+  expect(workflow.get(root).steps[0]).toMatchObject({ status: 'accepted', review: { decision: 'accept', checks } });
 });
 
 it('preserves both mixed review findings as pending and does not automatically rework', async () => {

@@ -2,7 +2,7 @@ import { readFailedReviewRecoverySourceEvidence, verifyFailedReviewRecoveryBindi
 import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { suggestGoalWorkflow } from '../shared/goal-workflow-suggestions.mjs';
-import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, GOAL_WORKFLOW_RESULT_SUMMARY_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowTaskGoal, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
+import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, GOAL_WORKFLOW_RESULT_SUMMARY_LIMIT, GOAL_WORKFLOW_REVIEW_NOTE_LIMIT, GOAL_WORKFLOW_REVIEW_EVIDENCE_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowTaskGoal, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 import { isRegisteredTestReport, WORKFLOW_RUN_FIELDS, workflowReviewForAgent, workflowRunChecks, workflowRunFileEvidence, workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances, returnableWorkflowDeliverySteps } from '../shared/workflow-delivery-acceptance.mjs';
 import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution, workflowExecutionProgress, workflowReviewProgress, workflowReturnedReviewHandoffId, workflowRootBinding as bindingForRoot } from '../shared/active-workflow-step.mjs';
@@ -1583,7 +1583,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
         }
 
         if (!['accept', 'rework', 'pending_verification', 'check_failed'].includes(input.decision)) throw new Error('invalid-goal-workflow-decision');
-        const note = text(input.note, 1000, 'invalid-goal-workflow-review-note');
+        const note = text(input.note, GOAL_WORKFLOW_REVIEW_NOTE_LIMIT, 'invalid-goal-workflow-review-note');
         const currentAttempt = step.attempts.at(-1);
         const digest = currentAttempt?.result ? createHash('sha256').update(JSON.stringify(currentAttempt.result)).digest('hex') : null;
         let checks;
@@ -1641,7 +1641,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
               }
             }
             return { itemId: item.id, criterion: item.criterion, status: inputCheck.status,
-              evidence: text(inputCheck.evidence, 2000, 'invalid-goal-workflow-review-evidence'),
+              evidence: text(inputCheck.evidence, GOAL_WORKFLOW_REVIEW_EVIDENCE_LIMIT, 'invalid-goal-workflow-review-evidence'),
               ...(method ? { method } : {}), ...(fileVersion ? { fileVersion: fileVersion.toLowerCase() } : {}),
               ...(runEvidence ? { runEvidence } : {}) };
           });
