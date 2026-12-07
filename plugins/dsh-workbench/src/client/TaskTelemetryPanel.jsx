@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { elapsedMilliseconds, formatElapsed, nativeObservedOutputRate, taskQueueRequestedAt } from '../shared/task-telemetry.mjs';
+import { elapsedMilliseconds, formatElapsed, formatTokenCount, formatTokenUsage, nativeObservedOutputRate, taskQueueRequestedAt, tokenInputDisplay } from '../shared/task-telemetry.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 
 function duration(start, end) {
@@ -22,15 +22,11 @@ function taskTokenUsage(telemetry) {
   return { native: null, usage: native == null ? telemetry?.tokenUsage : null };
 }
 
-function tokenCount(usage, key) {
-  return Number.isSafeInteger(usage?.[key]) && usage[key] >= 0 ? usage[key].toLocaleString() : '未提供';
-}
-
 export function TaskTokenUsage({ handoff, onOpen }) {
   const { native, usage } = taskTokenUsage(handoff.execution?.telemetry);
   return <section className="handoff-box" aria-label="本任务 Token 用量">
     <p><b>Token 用量</b> · {usage
-      ? `输入 ${tokenCount(usage, 'inputTokens')} · 输出 ${tokenCount(usage, 'outputTokens')} · 总计 ${tokenCount(usage, 'totalTokens')}`
+      ? formatTokenUsage(usage, native !== null)
       : '暂无可核对的用量'}{native?.status === 'partial' && '（部分记录）'}
       {native?.attemptCount > 0 && ` · ${native.knownAttemptCount}/${native.attemptCount} 次有回执`}</p>
     <button className="text-link" type="button" onClick={onOpen}>查看耗时与模型回执</button>
@@ -49,6 +45,7 @@ export function TaskTelemetryPanel({ handoff, onReadReceipts, formatDate }) {
   const executionDuration = elapsedMilliseconds(execution.startedAt, liveEnd);
   const { native: nativeUsage, usage: tokenUsage } = taskTokenUsage(telemetry);
   const hasNativeUsage = nativeUsage !== null;
+  const input = tokenInputDisplay(tokenUsage, hasNativeUsage);
   const authorizationCoverage = hasNativeUsage ? nativeUsage.authorizationCoverage : null;
   const observedRate = hasNativeUsage ? nativeObservedOutputRate(nativeUsage) : null;
   const tokenLabel = hasNativeUsage ? nativeUsage.status === 'partial' ? '已知回执小计' : '已记录请求' : '本次执行';
@@ -81,12 +78,12 @@ export function TaskTelemetryPanel({ handoff, onReadReceipts, formatDate }) {
       {(firstVisibleAt || finalPhaseDuration !== null) && <div><dt>{finalPhase}</dt><dd>{formatElapsed(finalPhaseDuration)}</dd></div>}
       {hasNativeUsage && <div><dt>最长模型队列等待</dt><dd>{modelQueueTimes.length
         ? `${receiptDuration(modelQueueTimes.reduce((longest, value) => Math.max(longest, value), 0))}（${modelQueueTimes.length}/${nativeUsage.attemptCount} 次有记录）` : '未记录'}</dd></div>}
-      <div><dt>{tokenLabel}输入 token</dt><dd>{tokenCount(tokenUsage, 'inputTokens')}</dd></div>
-      <div><dt>{tokenLabel}输出 token</dt><dd>{tokenCount(tokenUsage, 'outputTokens')}</dd></div>
-      <div><dt>{tokenLabel}总 token</dt><dd>{tokenCount(tokenUsage, 'totalTokens')}</dd></div>
+      <div><dt>{tokenLabel}{input.label} token</dt><dd>{input.amount}</dd></div>
+      <div><dt>{tokenLabel}输出 token</dt><dd>{formatTokenCount(tokenUsage?.outputTokens)}</dd></div>
+      <div><dt>{tokenLabel}总 token</dt><dd>{formatTokenCount(tokenUsage?.totalTokens)}</dd></div>
       {hasNativeUsage && [['cacheReadTokens', '缓存读取'], ['cacheWriteTokens', '缓存写入'], ['reasoningTokens', '推理']]
         .filter(([key]) => tokenUsage?.[key] != null)
-        .map(([key, label]) => <div key={key}><dt>{tokenLabel}{label} token</dt><dd>{tokenCount(tokenUsage, key)}</dd></div>)}
+        .map(([key, label]) => <div key={key}><dt>{tokenLabel}{label} token</dt><dd>{formatTokenCount(tokenUsage[key])}</dd></div>)}
       <div><dt>纯生成速度</dt><dd>未测</dd></div>
       <div><dt>观测平均输出速率</dt><dd>{observedRateLabel(observedRate)}</dd></div>
     </dl>
@@ -166,7 +163,6 @@ function ModelRequestReceipts({ handoff, read, formatDate = value => value }) {
       {current?.status === 'failed' && <p className="notice notice-error" role="alert">{current.message}</p>}
     </>;
   };
-  const count = value => Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString() : '未提供';
   return <details className="task-model-receipts" aria-label="模型请求回执">
     <summary>模型请求回执与历史</summary>
     <button className="button" type="button" aria-disabled={Boolean(loading)} onClick={(event) => { void load(null, event.currentTarget); }}>{page ? '重新读取回执' : '读取本任务回执'}</button>
@@ -176,7 +172,7 @@ function ModelRequestReceipts({ handoff, read, formatDate = value => value }) {
       const current = receipt.sessionId === handoff.execution?.sessionId && receipt.requestId === handoff.execution?.requestId;
       return <li key={receipt.seq} tabIndex={-1}>
         <p><b>{receipt.provider} / {receipt.model}</b> · {current ? '当前执行' : '历史执行'} · 授权内第 {receipt.modelRequest} 次请求 · {receiptFinishLabel[receipt.finish] ?? '终态未知'}</p>
-        <p>{receiptUsageLabel[receipt.status] ?? '用量待核对'}{receipt.usage && ` · 输入 ${count(receipt.usage.inputTokens)} · 输出 ${count(receipt.usage.outputTokens)} · 总量 ${count(receipt.usage.totalTokens)} token`}</p>
+        <p>{receiptUsageLabel[receipt.status] ?? '用量待核对'}{receipt.usage && ` · ${formatTokenUsage(receipt.usage, true, '总量')} token`}</p>
         <p>模型队列等待 {receiptDuration(receipt.modelQueueMilliseconds)} · 请求发出到观察到结束 {receiptDuration(receipt.observedMilliseconds)}</p>
         <details><summary>请求归属与回执时间</summary>
           <p>Session <code>{receipt.sessionId}</code> · 请求 <code>{receipt.requestId}</code></p>

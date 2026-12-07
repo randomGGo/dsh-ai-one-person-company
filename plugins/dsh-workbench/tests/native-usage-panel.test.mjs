@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { TaskTelemetryPanel } from '../src/client/TaskTelemetryPanel.jsx';
+import { TaskTelemetryPanel, TaskTokenUsage } from '../src/client/TaskTelemetryPanel.jsx';
 
 function render(nativeModelUsage, tokenUsage = null) {
   return renderToStaticMarkup(createElement(TaskTelemetryPanel, { handoff: { execution: {
@@ -32,10 +32,30 @@ describe('native usage in the folded task telemetry panel', () => {
     const html = render({ ...native, status: 'partial', knownAttemptCount: 1,
       usage: { inputTokens: 120, outputTokens: 0 } });
     expect(html).toContain('1/2 有有效回执');
-    expect(html).toContain('已知回执小计输入 token');
+    expect(html).toContain('已知回执小计未缓存输入 token');
     expect(html).toContain('已知回执小计输出 token</dt><dd>0');
     expect(html).toContain('总 token</dt><dd>未提供');
     expect(html).not.toContain('已记录请求均有回执');
+  });
+
+  it('includes cached input in both the visible summary and expanded details', () => {
+    const nativeModelUsage = { ...native, status: 'partial', attemptCount: 7, knownAttemptCount: 6,
+      usage: { inputTokens: 12_343, outputTokens: 3_910, totalTokens: 109_309, cacheReadTokens: 93_056 } };
+    const html = renderToStaticMarkup(createElement(TaskTokenUsage, { handoff: {
+      execution: { telemetry: { nativeModelUsage } },
+    } }));
+    expect(html).toContain('输入 105,399（含缓存 93,056） · 输出 3,910 · 总计 109,309');
+    expect(html).toContain('6/7 次有回执');
+    expect(render(nativeModelUsage)).toContain('输入 token</dt><dd>105,399（含缓存 93,056）');
+  });
+
+  it('keeps known uncached input when an exact full input cannot be reconciled', () => {
+    const html = render({ ...native, usage: {
+      inputTokens: 120, outputTokens: 30, totalTokens: 155, cacheReadTokens: 10, cacheWriteTokens: 2,
+    } });
+    expect(html).toContain('未缓存输入 token</dt><dd>120');
+    expect(html).toContain('缓存读取 token</dt><dd>10');
+    expect(html).toContain('缓存写入 token</dt><dd>2');
   });
 
   it('keeps unknown native receipts unknown instead of displaying an old local count', () => {

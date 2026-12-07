@@ -24,6 +24,29 @@ export function normalizeDshStreamUsage(usage) {
   return Object.values(normalized).some(value => value > 0) ? normalized : null;
 }
 
+export function formatTokenCount(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString('zh-CN') : '未提供';
+}
+
+export function tokenInputDisplay(usage, native) {
+  const input = { label: '输入', amount: formatTokenCount(usage?.inputTokens) };
+  if (!native || input.amount === '未提供') return input;
+  const counters = normalizeDshStreamUsage(usage);
+  const uncached = { ...input, label: '未缓存输入' };
+  if (counters?.totalTokens == null) return uncached;
+  const fullInput = counters.totalTokens - counters.outputTokens;
+  const cachedInput = fullInput - counters.inputTokens;
+  // DSH's input counter excludes both cache buckets. Some requests omit a zero bucket.
+  if (cachedInput < (counters.cacheReadTokens ?? 0) + (counters.cacheWriteTokens ?? 0)) return uncached;
+  return { ...input, amount: formatTokenCount(fullInput)
+    + (cachedInput > 0 ? `（含缓存 ${formatTokenCount(cachedInput)}）` : '') };
+}
+
+export function formatTokenUsage(usage, native, totalLabel = '总计') {
+  const input = tokenInputDisplay(usage, native);
+  return `${input.label} ${input.amount} · 输出 ${formatTokenCount(usage.outputTokens)} · ${totalLabel} ${formatTokenCount(usage.totalTokens)}`;
+}
+
 // An observed dispatch-to-finish rate includes response wait and stream consumption.
 // It is not the provider's pure generation speed or a whole-task billing total.
 export function nativeObservedOutputRate(native) {

@@ -46,7 +46,7 @@ it('opens task diagnostics destinations and retries older model receipts in plac
     const diagnostics = p.locator('.task-diagnostics');
     if (!await diagnostics.locator('summary').isVisible()) await p.getByText('任务记录与设置', { exact: true }).press('Enter');
     const usage = p.getByRole('region', { name: '本任务 Token 用量' });
-    await usage.getByText(/输入 123 · 输出 45 · 总计 未提供（部分记录） · 1\/2 次有回执/u).waitFor();
+    await usage.getByText(/未缓存输入 123 · 输出 45 · 总计 未提供（部分记录） · 1\/2 次有回执/u).waitFor();
     const platform = p.locator('#task-diagnostic-platform-receipt-task');
     const platformSummary = platform.locator(':scope > summary');
     expect(await platformSummary.isVisible()).toBe(false);
