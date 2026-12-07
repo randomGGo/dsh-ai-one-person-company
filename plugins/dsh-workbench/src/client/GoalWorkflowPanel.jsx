@@ -207,7 +207,8 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   const projectName = handoff.snapshot.card?.projectName;
   const planStatus = planSave?.scope === scope ? planSave : null;
   const planLocked = Boolean(planDraft?.needsReadback || ['saving', 'checking'].includes(planStatus?.phase));
-  const reworkStepKey = JSON.stringify(workflow?.steps.map(step => step.id) ?? []);
+  const fileReworkSteps = workflow?.steps.filter(step => step.requiredFiles?.length) ?? [];
+  const reworkStepKey = JSON.stringify(fileReworkSteps.map(step => step.id));
   const initialReworkRead = useMemo(() => createInitialReworkReader(scope.adapter, scope.handoffId, JSON.parse(reworkStepKey)), [scope, reworkStepKey]);
   const readError = currentRead?.error;
   const loading = currentRead === null;
@@ -1264,7 +1265,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
             inspectAttemptFile={inspectAttemptFile} onViewHandoff={onViewHandoff} />}
         </li>;
       })}</ol>
-      {workflow.steps.filter(step => step.requiredFiles?.length).map(step => <RecoveredReviewReworkPanel key={`${handoff.id}:${step.id}`}
+      {fileReworkSteps.map(step => <RecoveredReviewReworkPanel key={`${handoff.id}:${step.id}`}
         adapter={adapter} handoffId={handoff.id} step={step} initialRead={initialReworkRead} agents={agents} busy={busy}
         onViewHandoff={typeof onViewHandoff === 'function' ? (id, expectedAgentId, trigger) => onViewHandoff({ id, cardId: handoff.cardId },
           { preserveSameCardDraft: true, expectedAgentId, trigger }) : undefined} />)}
