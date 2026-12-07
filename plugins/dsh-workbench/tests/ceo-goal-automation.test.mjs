@@ -461,6 +461,7 @@ it.each([
   ['外发动作', '把这张安全升级操作卡对外发给试用者。'],
   ['发给试用者', '把这张操作卡发给试用者。'],
   ['写完再外发', '写一份操作卡，然后把卡对外发给试用者。'],
+  ['省略收件人的外发', '写一份对外发给试用者的通知草稿，用户决定后再发送。'],
 ])('keeps %s unlaunched before a decision', async (_label, goal) => {
   const { save, begin, read, complete, starts } = await fixture();
   const target = await save(goal);
@@ -511,6 +512,8 @@ it('requires an external delivery decision even when CEO only asks where to file
 
 it.each([
   '写一份对外发给试用者的通知草稿。',
+  '写一份对外发给试用者的通知草稿，先不要发送。',
+  '写一份对外发给试用者的通知草稿，之后由我发送。',
   '只写操作卡，不对外发给试用者。',
   '写一份追加预算的审批草稿。',
   '请只起草一份正式上线方案，实际操作待我决定。',
@@ -532,8 +535,20 @@ it.each([
   '写一份正式上线方案，然后上线。',
   '写一份上线发布方案草稿之后正式上线。',
   '追加预算 300 元，记录成审批草稿。',
+  '写一份发给客户的邮件草稿，我确认后，发送。',
+  '写一份发给客户的通知草稿，随后发送这份草稿。',
+  '写一份对外发给客户的通知草稿，再发送给客户。',
+  '把这份通知发送给试用者。',
 ])('keeps the decision when the same request also asks for action: %s', goal => {
   expect(ceoGoalRequiresDecision(goal)).toBe(true);
+});
+
+it.each([
+  '整理说明，再发送给内部测试 Agent。',
+  '写一份发给试用者的通知草稿，再发给我查看。',
+  '写一份发给试用者的通知草稿，再发送给内部审核员。',
+])('does not treat internal handoffs as external delivery: %s', goal => {
+  expect(ceoGoalRequiresDecision(goal)).toBe(false);
 });
 
 it('recognizes code maintenance, scripts and video as work types without treating research as execution', () => {
