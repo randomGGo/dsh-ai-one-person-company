@@ -1061,7 +1061,8 @@ export class HandoffExecutor {
       const planningQuery = snapshot?.purpose === 'query' && (snapshot.ceoPlanScope || snapshot.ceoStaffingScope)
         && authorization?.allowDshFileTools === false && authorization.allowArchiveExcerpts === false;
       const textRework = authorization?.goalWorkflowStage?.recoveredTextRework === true;
-      const toolFree = authorization?.goalWorkflowStage?.finalTextReview === true || planningQuery;
+      const toolFree = authorization?.goalWorkflowStage?.finalTextReview === true
+        || authorization?.goalWorkflowStage?.toolFreeExecutor === true || planningQuery;
       if ((toolFree || textRework) && typeof agent.ctx.tools?.restrict !== 'function') {
         throw new Error('native-text-tool-restriction-unavailable');
       }

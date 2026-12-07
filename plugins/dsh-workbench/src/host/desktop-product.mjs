@@ -1486,6 +1486,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       if (continuationTask) {
         if (!store.isGoalWorkflowContinuationTaskValid(continuationTask, handoff, grant, { allowBudgetExhausted: true })) return false;
         if (input.handoffId !== handoff.id) return false;
+        if (grant.goalWorkflowStage?.toolFreeExecutor) return false;
         if (grant.goalWorkflowStage?.recoveredTextRework) {
           return workflowTool && ['read','ask-owner','wait-external'].includes(input.operation);
         }

@@ -42,6 +42,20 @@ const videoOutput = /(?:做|制作|拍摄|生成|剪(?:辑|出)?|渲染|输出|�
 const inlineCodeOnly = /^(?:(?:最终|最后)\s*)?(?:(?:只|仅)(?:需|要)?(?:交(?:付)?|给(?:我)?|贴(?:出)?|输出|提供)|直接贴(?:出)?)\s*(?:完整(?:的)?\s*)?(?:函数(?:的)?\s*)?(?:源代码|源码|代码)(?:\s*(?:正文|文本))?$/u;
 const codeWorkspaceAction = /(?:读(?:取)?|查看|检查|修改|编辑|写入|保存到|落盘到).{0,24}(?:工作区|仓库|目录|文件|[\\/]|\.[a-z0-9]{1,8}\b)/iu;
 
+export function ceoGoalRequestsToolFreeOutput(goal) {
+  const clauses = goal.split(/[，,。！？；;\n]/u).map(clause => clause.trim());
+  if (clauses.some(clause => /^(?:请\s*)?(?:(?:先|并|再)\s*)?(?:联网|搜索|查阅|查询|读取|调用.{0,15}工具)/u.test(clause))) {
+    return false;
+  }
+  if (clauses.some(clause => /^(?:不(?:用|使用|调用)|无需(?:使用|调用)|禁止(?:使用|调用))(?:任何)?工具$/u.test(clause))) {
+    return true;
+  }
+  const noFileIO = clauses.includes('不读写文件')
+    || clauses.includes('不读取文件') && clauses.includes('不写入文件');
+  return clauses.some(clause => inlineCodeOnly.test(clause)) && noFileIO
+    && clauses.some(clause => /^(?:不|无需|禁止)(?:运行|执行)(?:代码|脚本)?$/u.test(clause));
+}
+
 export function ceoGoalRouting(goal) {
   const trimmed = goal.trim();
   if (nonExecution.test(trimmed)) return null;
