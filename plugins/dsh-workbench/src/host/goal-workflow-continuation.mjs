@@ -309,11 +309,15 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       const reviewTask = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(recovered.handoffId);
       const stage = plan?.steps?.find(step => step.id === recovered.stepId);
       const native = store.getNativeTextAuthorization(recovered.handoffId);
+      const execution = store.getHandoff(recovered.handoffId)?.execution;
       if (!recovered.textOnly || fileTools || previous.reason !== 'failed-review-recovery-finished'
         || stage?.status !== 'accepted' || stage.review?.decision !== 'accept' || stage.review?.reviewTask?.handoffId !== recovered.handoffId
-        || reviewTask?.status !== 'completed' || reviewTask.grant_id !== previous.grant_id
-        || native?.authorizationId !== reviewTask.authorization_id || !native.revokedAt
-        || store.getHandoff(recovered.handoffId)?.execution.status !== 'completed') {
+        || reviewTask?.status !== 'completed' || reviewTask.activation_state !== 'started' || reviewTask.grant_id !== previous.grant_id
+        || native?.authorizationId !== reviewTask.authorization_id || !native.revokedAt || !native.goalWorkflowStage?.finalTextReview
+        || execution?.status !== 'completed' || execution.queue?.state !== 'done' || !execution.promptIntentAt
+        || execution.sessionId !== reviewTask.session_id || execution.sessionId !== stage.review.reviewTask.sessionId
+        || execution.requestId !== stage.review.reviewTask.requestId || execution.promptIntentSessionId !== execution.sessionId
+        || execution.promptIntentRequestId !== execution.requestId || execution.promptIntentAuthorizationId !== native.authorizationId) {
         throw new Error('failed-review-recovery-explicit-scope-required');
       }
       verifyFailedReviewRecoveryBinding(store, previousPolicy, recovered.handoffId, { allowDecided: true });
