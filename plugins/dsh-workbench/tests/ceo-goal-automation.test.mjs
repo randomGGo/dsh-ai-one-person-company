@@ -130,9 +130,11 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
     role: 'reviewer', goal: target.goal, result: { summary: '合成交付内容' },
   });
   expect(context).toContain('用户交办原文');
-  expect(context).toContain('没有依据的产品名、界面入口、状态、等待时长或操作建议');
+  expect(context).toContain('产品名、入口、状态、计数和复试建议须有依据');
   expect(context).toContain('工作台收到本回合的最终答复后会登记决定');
-  expect(context).toContain('不调用工作区、终端、工作台状态或档案记忆工具');
+  expect(context).toContain('不调用工具');
+  expect(context).not.toContain('workbench_manage_goal_workflow');
+  expect(context).not.toContain('fileVersion');
   expect(starts).toHaveLength(3);
   store.db.prepare('UPDATE workbench_native_text_authorizations SET expires_at=? WHERE handoff_id=?')
     .run(Date.now() - 1, reviewHandoff.id);
