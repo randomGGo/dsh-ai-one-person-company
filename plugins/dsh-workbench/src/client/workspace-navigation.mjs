@@ -378,7 +378,9 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
       const reviewRound = reviewProgress.reviewRound > 1 ? `第 ${reviewProgress.reviewRound} 次复核` : '首次复核';
       const reason = [activeStep.title, deliveryRound, reviewRound].filter(Boolean).join(' · ');
       const reviewActions = workflowReviewActivity(reviewProgress.status, reviewProgress.reviewerName || undefined);
-      if (Array.isArray(reviewActions)) return { ...describe(reviewActions, { reason,
+      const missingConclusion = reviewProgress.status === 'failed' && reviewProgress.resultMissing === true;
+      if (Array.isArray(reviewActions)) return { ...describe(missingConclusion
+        ? ['复核回合已结束，未收到复核结论', '可打开本次复核的 DSH 会话核对，原交付仍可查看', '负责人'] : reviewActions, { reason,
         nextAction: { ...taskAction(button, 'workflow'), stepId: activeStep.stepId } }), displayStatus: 'workflow_followup',
         recentAt: activeStep.recordedAt ?? null };
     }

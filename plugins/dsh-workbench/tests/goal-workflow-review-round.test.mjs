@@ -46,10 +46,13 @@ async function fixture() {
 
 describe('independent failed review round reservation', () => {
   it('projects only the review task bound to the current step and result into the workspace summary', async () => {
-    const { store, workflow, root, stepId, options } = await fixture();
+    const { store, workflow, root, stepId, oldId, options } = await fixture();
     const active = (handoffs = store.listHandoffs()) => workflow.listActiveWorkflowSteps(handoffs).find(step => step.handoffId === root.id);
     const progress = (reviewRound, status) => ({ reviewerAgentId: options.reviewerAgentId, reviewRound, status });
     expect(active()?.reviewProgress).toEqual(progress(1, 'failed'));
+    store.db.prepare('UPDATE workbench_handoffs SET execution_diagnostic_json=? WHERE id=?')
+      .run(JSON.stringify({ reasonKind: 'completed', code: 'RESULT_TEXT_MISSING', retry: null, maxRetries: null }), oldId);
+    expect(active()?.reviewProgress).toEqual({ ...progress(1, 'failed'), resultMissing: true });
     const next = workflow.reserveFailedReviewRound(root.id, stepId, options, () => {});
     expect(active()?.reviewProgress).toEqual(progress(2, 'pending'));
     expect(activeWorkflowStep(workflow.get(root.id))?.reviewProgress).toEqual(progress(2, 'pending'));

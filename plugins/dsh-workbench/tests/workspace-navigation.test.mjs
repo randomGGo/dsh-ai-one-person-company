@@ -578,6 +578,9 @@ describe('workspace navigation data views', () => {
       .toMatchObject({ label: '待负责人核对', responsible: '负责人' });
     expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: { ...step.reviewProgress, status: 'failed' } } }))
       .toMatchObject({ label: '复核失败，待负责人核对', responsible: '负责人', waiting: true });
+    expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: { ...step.reviewProgress, status: 'failed', resultMissing: true } } }))
+      .toMatchObject({ label: '复核回合已结束，未收到复核结论', next: '可打开本次复核的 DSH 会话核对，原交付仍可查看',
+        nextAction: { stepId: 'step', label: '查看待复核步骤', section: 'workflow' } });
     expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: { ...step.reviewProgress, status: 'queued_paused' } } }))
       .toMatchObject({ label: '复核已暂停，待负责人恢复', responsible: '负责人' });
     expect(describeTodoActivity(handoff, { activeStep: { ...step, reviewProgress: undefined } }))
