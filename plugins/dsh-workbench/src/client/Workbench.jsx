@@ -19,7 +19,7 @@ import { overviewDesktopLayout } from './overview-desktop-layout.mjs';
 import { todoSplitLayout } from './todo-split-layout.mjs';
 import { AiWorkspacePage, AgentSettingsPage, DailyReport, ExecutionPermissionPanel, HandoffReviewPanel, OsActionProposalPanel, OverviewCardList, ProjectOverview, TaskReadScopePanel, TodoPage, TopicExplorationPanel } from './WorkspacePages.jsx';
 import { ManagedSessionChoicePanel, NativeTextAuthorizationPanel, OrdinaryExecutionPreparationPanel, managedSessionChoiceBinding, supportsManagedSessionChoice } from './NativeSessionPanels.jsx';
-import { CeoGoalPlan } from './CeoGoalPlan.jsx';
+import { CeoGoalPlan, CeoTaskTokenUsage } from './CeoGoalPlan.jsx';
 import { ReferenceSuggestionsPanel } from './ReferenceSuggestionsPanel.jsx';
 import { HandoffCardSearch, HandoffCardSelect, HandoffComposer, suggestHandoffIntent } from './HandoffComposer.jsx';
 import { CardRunHistory } from './CardRunHistory.jsx';
@@ -4502,6 +4502,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     && !workspace.unreadableHandoffs.some(({ handoffId }) => handoffId === archivedHandoff.id);
   const todoSplit = activeTab === 'todo' && !editingCard && (!selectedCard || Boolean(selectedHandoffId));
   const selectedTask = selectedHandoffId ? workspace.handoffs.find((item) => item.id === selectedHandoffId) : null;
+  const selectedCeoTarget = selectedTask && workspace.unassignedTargets.find(target =>
+    target.ceoPlanApplied && target.handoffId === selectedTask.id);
   const selectedQuestion = selectedTask?.snapshot?.purpose === 'query';
   const selectedAttribution = attributionGoals.has(selectedTask?.id);
   const standaloneQuestion = activeTab === 'todo' && selectedQuestion && selectedTask.cardId === null;
@@ -5504,6 +5506,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {renderTaskSession(selectedTask)}
           {activeSessionTasks.map(({ task, label }) => renderTaskSession(task, label))}
         </section>}
+        {todoTaskHeading && selectedCeoTarget && typeof adapter.getCeoGoalPlan === 'function'
+          && <CeoTaskTokenUsage key={selectedTask.id} adapter={adapter} targetId={selectedCeoTarget.id} handoffId={selectedTask.id} />}
         {selectedQueryConversation}
         {(showEvidenceShortcut || otherHistoryCount > 0) && <nav className="task-history-shortcut" aria-label="任务详情快捷入口">
           {showEvidenceShortcut && <button className="button" type="button"

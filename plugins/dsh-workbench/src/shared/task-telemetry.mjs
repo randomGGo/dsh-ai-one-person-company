@@ -20,7 +20,8 @@ export function normalizeDshStreamUsage(usage) {
     if (!Number.isSafeInteger(usage[key]) || usage[key] < 0) return null;
     normalized[key] = usage[key];
   }
-  return normalized;
+  // DSH emits an all-zero usage object even when a nonempty request gets no provider usage.
+  return Object.values(normalized).some(value => value > 0) ? normalized : null;
 }
 
 // An observed dispatch-to-finish rate includes response wait and stream consumption.

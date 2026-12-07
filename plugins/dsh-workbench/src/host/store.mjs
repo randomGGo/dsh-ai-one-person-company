@@ -3253,6 +3253,32 @@ export class WorkbenchStore {
     return summary;
   }
 
+  getNativeTaskTokenUsage(handoffIds) {
+    const binding = JSON.stringify([...new Set(handoffIds)]);
+    const rows = this.db.prepare(`SELECT r.handoff_id,r.model_request,r.provider_id,r.model_id,r.usage_status,r.finish_status,r.usage_json
+      FROM workbench_native_model_usage_receipts r WHERE r.handoff_id IN (SELECT value FROM json_each(?))
+      ORDER BY r.receipt_seq`).all(binding);
+    const dispatched = this.db.prepare(`SELECT handoff_id,SUM(model_requests) AS count FROM workbench_native_text_authorizations
+      WHERE handoff_id IN (SELECT value FROM json_each(?)) GROUP BY handoff_id`).all(binding);
+    const rowsByTask = new Map();
+    for (const row of rows) {
+      const group = rowsByTask.get(row.handoff_id) ?? [];
+      group.push(row);
+      rowsByTask.set(row.handoff_id, group);
+    }
+    const dispatchedByTask = new Map(dispatched.map(row => [row.handoff_id, row.count]));
+    const project = (receipts, usedRequests) => {
+      const { knownAttemptCount, status, usage } = this.summarizeNativeModelUsage(receipts, {
+        usedRequests, recordedReceipts: receipts.length,
+      });
+      return { requests: Math.max(usedRequests, receipts.length), knownRequests: knownAttemptCount, status, usage };
+    };
+    return {
+      total: project(rows, dispatched.reduce((sum, row) => sum + row.count, 0)),
+      byTask: new Map(handoffIds.map(id => [id, project(rowsByTask.get(id) ?? [], dispatchedByTask.get(id) ?? 0)])),
+    };
+  }
+
   isWorkbenchSession(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId) return false;
     return Boolean(this.workbenchSessionLookup.get(sessionId, sessionId, sessionId));
