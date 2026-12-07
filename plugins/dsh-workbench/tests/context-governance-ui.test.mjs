@@ -177,8 +177,11 @@ it('shows saved progress first and connects recovery to the current task progres
       await page.getByRole('button',{name:'核对原会话：合成接续任务'}).press('Enter');
       const continuation = page.locator('#task-continuation-task');
       const continuationHeading = continuation.getByRole('heading',{name:'续作中断任务'});
-      await page.getByRole('button',{name:'查看如何续作'}).press('Enter');
+      expect(await page.evaluate(() => window.fixture.calls.filter(([name]) => name === 'inspect'))).toEqual([]);
+      await page.getByRole('region',{name:'当前任务进展',exact:true})
+        .getByRole('button',{name:'检查原任务续作条件',exact:true}).press('Enter');
       await continuationHeading.and(page.locator(':focus')).waitFor();
+      await continuation.getByRole('alert').filter({hasText:'此任务还没有保存进展'}).waitFor();
       expect(await page.evaluate(() => window.fixture.calls.some(([name]) => ['approve','start'].includes(name)))).toBe(false);
       const recovery = page.locator('#task-diagnostic-recovery-task');
       const recoverySummary = recovery.locator('summary').first();
@@ -187,8 +190,6 @@ it('shows saved progress first and connects recovery to the current task progres
       await recovery.getByRole('link',{name:'前往续作核对'}).press('Enter');
       await continuationHeading.and(page.locator(':focus')).waitFor();
       const inspect = continuation.getByRole('button',{name:'检查续作条件'});
-      await inspect.press('Enter');
-      await continuation.getByRole('alert').filter({hasText:'此任务还没有保存进展'}).waitFor();
       const progress = page.locator('#task-diagnostic-progress-task');
       const progressSummary = progress.getByText('进展与会话接续',{exact:true});
       await continuation.getByRole('button',{name:'补充任务进展'}).press('Enter');
@@ -198,19 +199,18 @@ it('shows saved progress first and connects recovery to the current task progres
       await progress.getByRole('textbox',{name:'下一步',exact:true}).fill('核对剩余内容');
       await progress.getByRole('button',{name:'保存进展'}).press('Enter');
       await progress.getByText(/已保存进展 · 第 1 版/).waitFor();
-      await progress.getByRole('button',{name:'回到续作核对'}).press('Enter');
-      await continuationHeading.and(page.locator(':focus')).waitFor();
-      expect(await page.evaluate(() => window.fixture.calls.filter(([name]) => name === 'inspect' || name === 'save')))
-        .toEqual([['inspect','task'],['save','task',0]]);
-
       await page.evaluate(() => { window.fixture.reason = 'archive-maintenance-pending'; });
-      await inspect.press('Enter');
+      const returnAndCheck = progress.getByRole('button',{name:'返回并重新检查续作条件',exact:true});
+      await returnAndCheck.press('Enter');
+      await continuationHeading.and(page.locator(':focus')).waitFor();
       await continuation.getByRole('alert').filter({hasText:'档案更新未通过核对'}).waitFor();
+      expect(await page.evaluate(() => window.fixture.calls.filter(([name]) => name === 'inspect' || name === 'save')))
+        .toEqual([['inspect','task'],['save','task',0],['inspect','task']]);
       await continuation.getByRole('button',{name:'查看接续资料'}).press('Enter');
       await progressSummary.and(page.locator(':focus')).waitFor();
-      await progress.getByRole('button',{name:'回到续作核对'}).press('Enter');
-
       await page.evaluate(() => { window.fixture.reason = 'task-continuation-outcome-unknown'; });
+      await returnAndCheck.press('Enter');
+      await continuation.getByRole('alert').filter({hasText:'本次操作的结果待核对'}).waitFor();
       await inspect.press('Enter');
       await continuation.getByRole('alert').filter({hasText:'本次操作的结果待核对'}).waitFor();
       expect(await continuation.getByRole('button',{name:/任务进展|接续资料|开始续作/}).count()).toBe(0);
