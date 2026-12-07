@@ -763,7 +763,7 @@ it('reuses the exact previously approved card workspace for a later code task an
       steps: [{ ...oneStep[0], executionKind: 'file_write', requiredFiles: ['fixture.py'] }] });
     return { target, state: await read(target.id) };
   }
-  const first = await routedCode('甲');
+  const first = await routedCode('，交付 fixture.py。只在测试工作区新建这一个文件。');
   expect(first.state.automation.status).toBe('needs-workspace');
   const root = first.state.receipt.handoffId;
   const { workspaceId, permissionPreset } = workspaceSelection;
@@ -771,6 +771,8 @@ it('reuses the exact previously approved card workspace for a later code task an
   const preview = await call('previewGoalWorkflowContinuation', { handoffId: root, fileTools });
   const grant = await call('issueGoalWorkflowContinuation', { handoffId: root, fileTools, expectedPreviewDigest: preview.previewDigest,
     maxDispatches: preview.maxDispatches, maxModelRequests: 8, expiresAt: Date.now() + 60_000 });
+  const firstTaskId = (await read(first.target.id)).receipt.firstTaskId;
+  expect(store.getNativeTextAuthorization(firstTaskId).goalWorkflowStage).toMatchObject({ onlyWriteFile: 'fixture.py' });
   await call('approveCeoProjectWorkspace', { cardId: card.id, sourceHandoffId: root, sourceGrantId: grant.grantId,
     expiresAt: Date.now() + 60_000 });
   const second = await routedCode('乙');
