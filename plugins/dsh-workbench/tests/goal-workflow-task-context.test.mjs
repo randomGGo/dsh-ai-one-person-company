@@ -116,7 +116,8 @@ it('binds dispatch-time scenarios and later evidence to the same acceptance item
 });
 
 it('tells the executor that result JSON follows real work and reports only authorized evidence', async () => {
-  const f = await fixture();
+  const f = await fixture({ steps: [{ title: 'Write a result file', acceptance: 'File exists',
+    executionKind: 'file_write', requiredFiles: ['result.txt'] }] });
   const child = f.dispatch();
   const context = f.workflow.getTaskContextForPrompt(f.start(child));
   expect(JSON.parse(context.split('\n')[1])).toMatchObject({ role: 'executor', title: 'Write a result file' });
@@ -124,6 +125,8 @@ it('tells the executor that result JSON follows real work and reports only autho
   expect(context).toContain('JSON只是结果封装，不会执行任务或保存文件');
   expect(context).toContain('测试脚本存在或模型叙述当作文件落地/测试已运行的证据');
   expect(context).toContain('目标不明确或工具未获授权时停止并如实报告阻塞');
+  expect(context).toContain('成功写入并回读确认必交文件后，下一步直接返回最终JSON');
+  expect(context).toContain('把它写为未验证并提交已完成的部分');
 });
 
 it('freezes only the accepted immediate predecessor summary into the matching executor attempt', async () => {

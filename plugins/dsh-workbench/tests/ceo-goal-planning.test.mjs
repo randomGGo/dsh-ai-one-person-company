@@ -34,6 +34,17 @@ it('normalizes a bounded clarification contract and keeps ordinary requests on t
   expect(explicit).toContain('用户确认改写前不得生成执行拟案');
 });
 
+it('keeps automatic CEO steps focused on deliverables even when a template matches', () => {
+  const goal = '写一页安装指南，先核对资料，交独立复核后交付';
+  const scope = { cards: [], members: [], clarification: '' };
+  const automatic = buildCeoPlanPrompt({ goal, ceoPlanScope: { ...scope, automated: true } });
+  expect(automatic).toContain('将所需的资料核对、撰写和整理合成一个执行步骤');
+  expect(automatic).toContain('自动派发会为每步安排独立复核');
+  expect(automatic).toContain('代码验收保留用户明确要求的实际运行');
+  expect(automatic).toContain('将匹配的模板内容用于成果和验收');
+  expect(buildCeoPlanPrompt({ goal, ceoPlanScope: scope })).toContain('沿用匹配的分工、交付和复核步骤');
+});
+
 it('reads direct CEO plan JSON and preserves the legacy response contract', () => {
   const plan = { kind: 'question', reason: '交付对象不明', question: '这份指南给谁使用？' };
   const json = JSON.stringify(plan);
