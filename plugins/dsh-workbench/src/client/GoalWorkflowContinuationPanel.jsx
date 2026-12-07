@@ -830,7 +830,11 @@ export function FailedReviewRecoveryPanel({ adapter, handoff, workflow, grant, a
   const lock = useRef(false);
   const epoch = useRef(0);
   const recovery = receipt ?? grant?.policy?.failedReviewRecovery ?? null;
-  const failedSteps = workflow.steps.filter((step) => step.status === 'submitted' && step.reviewAssignment?.status === 'failed');
+  const unrecordedTextReview = grant?.status === 'paused' && grant.reason === 'independent-review-did-not-accept'
+    && !grant.policy?.failedReviewRecovery && (grant.policy?.finalTextReview || grant.policy?.routineRework?.finalTextReview);
+  const failedSteps = workflow.steps.filter((step) => step.status === 'submitted' && !step.review
+    && (step.reviewAssignment?.status === 'failed' || unrecordedTextReview && step.reviewAssignment?.status === 'completed'
+      && step.executionKind === 'local_text' && !step.requiredFiles?.length));
   const binding = JSON.stringify(workflow.steps.map((step) => [step.id, step.status, step.attempt, step.reviewAssignment]));
   useEffect(() => { epoch.current += 1; setPreview(null); setWorking(false); return () => { epoch.current += 1; }; }, [handoff.id, binding]);
   useEffect(() => {

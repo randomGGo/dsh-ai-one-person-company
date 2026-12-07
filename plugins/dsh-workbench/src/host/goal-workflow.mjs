@@ -2059,7 +2059,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
   // Host-only reservation: the continuation service owns permission issuance and startup.
   // The callback joins the same transaction, so no orphan review is visible if reservation fails.
   function reserveFailedReviewRound(handoffId, stepId, options, callback) {
-    if (!ownKeysAre(options, ['sourceReviewHandoffId', 'expectedResultDigest', 'reviewRound', 'requestId', 'reviewerAgentId', 'grantId'],
+    if (!ownKeysAre(options, ['sourceReviewHandoffId', 'expectedResultDigest', 'reviewRound', 'requestId', 'reviewerAgentId', 'grantId', 'unrecordedTextReview'],
       ['sourceReviewHandoffId', 'expectedResultDigest', 'reviewRound', 'requestId', 'reviewerAgentId', 'grantId'])
       || !Number.isSafeInteger(options.reviewRound) || options.reviewRound < 2
       || !/^[a-f0-9]{64}$/.test(options.expectedResultDigest ?? '')
@@ -2075,7 +2075,8 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       const currentDigest = attempt?.result ? createHash('sha256').update(JSON.stringify(attempt.result)).digest('hex') : null;
       if (!sourceAssignment || sourceAssignment.root_handoff_id !== handoffId || sourceAssignment.step_id !== stepId
         || sourceAssignment.review_round + 1 !== options.reviewRound || sourceAssignment.reviewer_agent_id !== options.reviewerAgentId
-        || !source || source.agentId !== options.reviewerAgentId || source.execution.status !== 'failed'
+        || !source || source.agentId !== options.reviewerAgentId || source.execution.status !== (options.unrecordedTextReview === true ? 'completed' : 'failed')
+        || options.unrecordedTextReview === true && (step?.executionKind !== 'local_text' || step.requiredFiles?.length || !source.execution.result)
         || workflow?.status !== 'active' || step?.status !== 'submitted' || step.review || attempt?.review
         || sourceAssignment.attempt !== step.attempt || attempt?.attempt !== step.attempt
         || sourceAssignment.result_digest !== options.expectedResultDigest || currentDigest !== options.expectedResultDigest

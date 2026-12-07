@@ -48,15 +48,19 @@ export function readFailedReviewRecoverySourceEvidence(store, binding, { allowTe
   }
   const failedGrant = failed && store.getNativeTextAuthorization(failed.id);
   const sourceGrant = source && store.getNativeTextAuthorization(source.id);
-  const queue = failed && store.db.prepare('SELECT state FROM workbench_execution_queue WHERE handoff_id=?').get(failed.id);
+  const queue = failed && store.db.prepare('SELECT state,scope_binding_sha256 FROM workbench_execution_queue WHERE handoff_id=?').get(failed.id);
+  const unrecorded = binding.unrecordedTextReview === true;
+  if (unrecorded && (!binding.textOnly || !failed?.execution.result || !failed.execution.completedAt
+    || !failed.execution.promptIntentAt || !/^[a-f0-9]{64}$/.test(queue?.scope_binding_sha256 ?? ''))) fail();
   const fileRetirement = binding.retireTerminalFileAuthorizations === true;
   const canRetire = allowTerminalAuthorizationRetirement && (binding.textOnly || fileRetirement)
     && source?.execution.queue?.state === 'done';
   if (!source || source.execution.status !== 'completed' || !source.execution.result
     || source.execution.sessionId !== binding.sourceSessionId || source.execution.requestId !== binding.sourceRequestId
-    || !failed || failed.execution.status !== 'failed' || failed.execution.result !== null
+    || !failed || failed.execution.status !== (unrecorded ? 'completed' : 'failed') || !unrecorded && failed.execution.result !== null
     || !failed.execution.sessionId || !failed.execution.requestId || queue?.state !== 'done'
-    || !parent || parent.root_handoff_id !== binding.rootHandoffId || parent.status !== 'paused' || parent.reason !== 'stage-failed'
+    || !parent || parent.root_handoff_id !== binding.rootHandoffId || parent.status !== 'paused'
+    || parent.reason !== (unrecorded ? 'independent-review-did-not-accept' : 'stage-failed')
     || failed.agentId !== binding.reviewerAgentId || source.agentId === failed.agentId
     || sourceTask?.grant_id !== executorGrantId || failedTask?.grant_id !== parent.grant_id
     || sourceTask.root_handoff_id !== binding.rootHandoffId || failedTask.root_handoff_id !== binding.rootHandoffId
@@ -97,11 +101,14 @@ export function readFailedReviewRecoverySourceEvidence(store, binding, { allowTe
     })) fail();
   }
   const terminal = store.db.prepare(`SELECT event_json FROM workbench_goal_workflow_continuation_events
-    WHERE grant_id=? AND task_handoff_id=? AND task_request_id=? AND session_id=? AND event_type='task-terminal-failed'`).all(
-    parent.grant_id, failed.id, failedTask.request_id, failed.execution.sessionId);
-  if (!terminal.some((row) => JSON.parse(row.event_json).sourceExecutionRequestId === failed.execution.requestId)) fail();
+    WHERE grant_id=? AND task_handoff_id=? AND task_request_id=? AND session_id=? AND event_type=?`).all(
+    parent.grant_id, failed.id, failedTask.request_id, failed.execution.sessionId,
+    unrecorded ? 'task-terminal-completed' : 'task-terminal-failed');
+  // Earlier builds only saved the exact completed turn and finished queue row for an unrecorded text review.
+  if ((!unrecorded || terminal.length) && !terminal.some((row) => JSON.parse(row.event_json).sourceExecutionRequestId === failed.execution.requestId)) fail();
   return { sourceExecution: source.execution, sourceSnapshot: source.snapshot, failedExecution: failed.execution,
     failedSnapshot: failed.snapshot, sourceTask, failedTask, parent, sourceGrant, failedGrant, terminal,
+    ...(unrecorded ? { completedReviewQueue: queue } : {}),
     ...(executorParent || binding.textOnly || fileRetirement ? { executorParent, executorTerminal } : {}),
     sourceChoice: store.getManagedSessionExecutionChoice(source.id), failedChoice: store.getManagedSessionExecutionChoice(failed.id) };
 }
@@ -167,11 +174,13 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
     const policy = parent && JSON.parse(parent.policy_json);
     const assignment = step?.reviewAssignment;
     if (!root || plan?.status !== 'active' || !step || step.status !== 'submitted' || step.review
-      || !assignment || assignment.status !== 'failed' || !parent || policy.failedReviewRecovery
+      || !assignment || !parent || policy.failedReviewRecovery
       || goalWorkflowPlanDigest(plan) !== parent.plan_digest || hash(root.snapshot) !== policy.snapshotDigest
       || policy.deferDiscoveryUntilClaim
       || step.attempts?.at(-1)?.discoveryEvidence) fail();
     const textOnly = step.executionKind === 'local_text' && !step.requiredFiles?.length && supportsTextReview(policy);
+    const unrecordedTextReview = textOnly && assignment.status === 'completed' && parent.reason === 'independent-review-did-not-accept';
+    if (assignment.status !== 'failed' && !unrecordedTextReview) fail();
     if (!textOnly && (!step.requiredFiles?.length || policy.fileTools?.version !== 1)) fail();
     if (store.db.prepare(`SELECT 1 FROM workbench_goal_workflow_continuation_tasks WHERE root_handoff_id=?
       AND status IN ('launch_claimed','queued','running','unknown','failed','cancelled') LIMIT 1`).get(handoffId)) fail();
@@ -190,6 +199,7 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
       sourceRequestId: source?.execution.requestId, reviewerAgentId: assignment.reviewerAgentId,
       resultDigest: assignment.resultDigest, usedModelRequests: parent.model_requests, usedDispatches: parent.dispatches,
       ...(textOnly ? { textOnly: true } : {}),
+      ...(unrecordedTextReview ? { unrecordedTextReview: true } : {}),
       ...(routeChange ? { routeChange: { previous: previousRoute, next: nextRoute } } : {}) };
     if (hash(step.result) !== binding.resultDigest || step.attempts?.at(-1)?.resultDigest !== binding.resultDigest) fail();
     const submittedBy = step.result?.submittedBy;
@@ -275,6 +285,7 @@ export function createFailedReviewRecovery({ store, workflow, resolveRoute, issu
     const reserve = () => workflow.reserveFailedReviewRound(input.handoffId, input.stepId, {
       sourceReviewHandoffId: current.sourceReviewHandoffId, expectedResultDigest: current.resultDigest,
       reviewRound: current.reviewRound, requestId, reviewerAgentId: current.reviewerAgentId, grantId,
+      ...(current.unrecordedTextReview ? { unrecordedTextReview: true } : {}),
     }, ({ handoff }) => {
       if (hash(latest(store,input.handoffId)) !== current.parentStamp
         || hash(readFailedReviewRecoverySourceEvidence(store,b)) !== b.sourceEvidenceDigest
