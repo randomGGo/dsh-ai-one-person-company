@@ -189,6 +189,67 @@ it('recovers progress automatically after a transient read failure', async () =>
   }, { clock: true });
 });
 
+it('restores a running task’s Token receipts after a temporary read timeout without any clicks', async () => {
+  await withPlanPage(`
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { CeoTaskTokenUsage } from './CeoGoalPlan.jsx';
+    const receipt = (status, requests, totalTokens) => ({
+      receipt: { handoffId: 'root' }, automation: { status },
+      tokens: { status: 'complete', requests, knownRequests: requests, stages: [],
+        usage: { inputTokens: totalTokens - 200, outputTokens: 200, totalTokens } },
+    });
+    window.receiptReads = 0;
+    const adapter = { getCeoGoalPlan: async ({ targetId }) => {
+      if (targetId !== 'target-1') throw new Error('Wrong target');
+      if (++window.receiptReads === 1) return receipt('in-progress', 1, 1200);
+      if (window.receiptReads === 2) return new Promise(resolve => {
+        window.finishOldRead = () => resolve(receipt('in-progress', 2, 1500));
+      });
+      return receipt('awaiting-acceptance', 3, 2600);
+    } };
+    createRoot(document.getElementById('root')).render(<CeoTaskTokenUsage adapter={adapter}
+      targetId="target-1" handoffId="root" />);
+  `, async page => {
+    const usage = page.getByLabel('本次交办 Token 用量');
+    await usage.getByText(/1\/1 次有回执/u).waitFor();
+    await page.clock.runFor(2600);
+    await page.waitForFunction(() => window.receiptReads === 2);
+    await page.clock.runFor(15000);
+    await page.getByRole('status').filter({ hasText: '正在自动重试' }).waitFor({ timeout: 1500 });
+    await page.getByRole('button', { name: '重试读取用量' }).waitFor({ state: 'hidden', timeout: 1500 });
+    await usage.getByText(/1\/1 次有回执/u).waitFor({ timeout: 1500 });
+    await page.clock.runFor(2600);
+    await usage.getByText(/3\/3 次有回执/u).waitFor({ timeout: 1500 });
+    await page.evaluate(() => window.finishOldRead());
+    await page.clock.runFor(5000);
+    await usage.getByText(/3\/3 次有回执/u).waitFor({ timeout: 1500 });
+    await page.getByRole('button', { name: '重试读取用量' }).waitFor({ state: 'hidden', timeout: 1500 });
+    if (await page.evaluate(() => window.receiptReads) !== 3) throw new Error('Finished receipt kept polling');
+  }, { clock: true });
+});
+
+it('offers a manual receipt check if the automatic retry also fails', async () => {
+  await withPlanPage(`
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { CeoTaskTokenUsage } from './CeoGoalPlan.jsx';
+    window.receiptReads = 0;
+    const adapter = { getCeoGoalPlan: async () => {
+      if (++window.receiptReads < 3) throw new Error('Receipt temporarily unavailable');
+      return { receipt: { handoffId: 'root' }, tokens: { status: 'complete', requests: 1, knownRequests: 1, stages: [] } };
+    } };
+    createRoot(document.getElementById('root')).render(<CeoTaskTokenUsage adapter={adapter}
+      targetId="target-1" handoffId="root" />);
+  `, async page => {
+    await page.getByRole('status').filter({ hasText: '正在自动重试' }).waitFor();
+    await page.clock.runFor(7500);
+    if (await page.evaluate(() => window.receiptReads) !== 2) throw new Error('Failed receipt kept polling');
+    await page.getByRole('button', { name: '重试读取用量' }).click();
+    await page.getByLabel('本次交办 Token 用量').getByText(/1\/1 次有回执/u).waitFor();
+  }, { clock: true });
+});
+
 it('opens the real CEO planning session while external delivery remains pending', async () => {
   await withPlanPage(`
     import React from 'react';

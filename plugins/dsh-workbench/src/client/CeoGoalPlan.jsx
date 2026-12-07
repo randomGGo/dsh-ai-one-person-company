@@ -403,32 +403,43 @@ function CeoTokenUsage({ tokens }) {
 
 export function CeoTaskTokenUsage({ adapter, targetId, handoffId }) {
   const [tokens, setTokens] = useState(null);
-  const [unavailable, setUnavailable] = useState(false);
+  const [readStatus, setReadStatus] = useState('loading');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
-    const controller = new AbortController();
+    let cancelled = false;
+    let retried = false;
+    let controller;
     let timer;
     const read = async () => {
+      controller = new AbortController();
       try {
         const plan = await readWithDeadline(() => adapter.getCeoGoalPlan({ targetId }), controller);
-        if (controller.signal.aborted) return;
+        if (cancelled) return;
+        retried = false;
         const matches = plan.receipt?.handoffId === handoffId;
         setTokens(matches ? plan.tokens : null);
-        setUnavailable(!matches || !plan.tokens);
+        setReadStatus(matches && plan.tokens ? 'available' : 'unavailable');
         if (matches && plan.automation?.status === 'in-progress') timer = setTimeout(read, 2500);
-      } catch (reason) {
-        if (!controller.signal.aborted || reason?.name === 'TimeoutError') setUnavailable(true);
+      } catch {
+        if (cancelled) return;
+        setReadStatus(retried ? 'unavailable' : 'retrying');
+        if (!retried) {
+          retried = true;
+          timer = setTimeout(read, 2500);
+        }
       }
     };
     void read();
-    return () => { controller.abort(); clearTimeout(timer); };
+    return () => { cancelled = true; controller.abort(); clearTimeout(timer); };
   }, [adapter, targetId, handoffId, retry]);
   return <>
     {tokens && <CeoTokenUsage tokens={tokens} />}
-    {unavailable ? <div className="handoff-box">
+    {readStatus === 'retrying' && <p role="status">暂时无法读取最新的交办 Token 用量，正在自动重试。</p>}
+    {readStatus === 'unavailable' && <div className="handoff-box">
       <p role="status">暂时无法读取最新的交办 Token 用量。</p>
-      <button className="text-link" type="button" onClick={() => { setUnavailable(false); setRetry(value => value + 1); }}>重试读取用量</button>
-    </div> : !tokens && <p role="status">正在读取交办 Token 用量…</p>}
+      <button className="text-link" type="button" onClick={() => { setReadStatus('loading'); setRetry(value => value + 1); }}>重试读取用量</button>
+    </div>}
+    {readStatus === 'loading' && !tokens && <p role="status">正在读取交办 Token 用量…</p>}
   </>;
 }
 
