@@ -208,6 +208,52 @@ it('finishes two plain-text steps and one routine rework with six native model d
   expect(starts).toHaveLength(7);
 });
 
+it('continues an independently returned text step with one explicit renewal and the original review method', async () => {
+  const { store, save, begin, read, complete, product, starts, call, workspaceSelection } = await fixture();
+  const target = await save('替 AI一人公司 写一张公开安装卡，只交文字正文');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿用业务', cardRef: 'C1', steps: oneStep });
+  const handoffId = (await read(target.id)).receipt.handoffId;
+  const workflow = createGoalWorkflowService(store);
+  const step = () => workflow.get(handoffId).steps[0];
+  const finish = async summary => {
+    const id = starts.at(-1);
+    const { execution } = store.getHandoff(id);
+    expect(await product.authorizeNativeModelRequest({ attemptId: randomUUID(), sessionId: execution.sessionId,
+      requestId: execution.requestId, provider: 'fixed-provider', model })).toMatchObject({ authorized: true });
+    await complete(id, { version: 1, summary, metrics: [] });
+  };
+  const assessment = decision => JSON.stringify({ decision, note: '查对条件与正文',
+    checks: step().acceptanceItems.map(item => ({ itemId: item.id, status: decision === 'rework' ? 'rework' : 'passed',
+      evidence: '核对了两段正文。' })) });
+  await finish('第一份原稿');
+  await finish(assessment('rework'));
+  await finish('第二份原稿');
+  await finish(assessment('rework'));
+  expect(step()).toMatchObject({ status: 'rework', attempt: 2 });
+  const originalAttempts = structuredClone(step().attempts);
+  const originalGrant = await call('getGoalWorkflowContinuation', handoffId);
+  expect(originalGrant).toMatchObject({ reason: 'dispatch-budget-exhausted', dispatches: 4, modelRequests: 4 });
+  const preview = await call('previewGoalWorkflowContinuation', { handoffId });
+  expect(preview).toMatchObject({ finalTextReview: true, usedModelRequests: 4, recommendedModelRequests: 6,
+    usedDispatches: 4, maxDispatches: 6 });
+  const { workspaceId, permissionPreset } = workspaceSelection;
+  const filePreview = await call('previewGoalWorkflowContinuation', { handoffId, fileTools: { workspaceId, permissionPreset } });
+  expect(filePreview).not.toHaveProperty('recommendedModelRequests');
+  expect(filePreview).not.toHaveProperty('finalTextReview');
+  expect(starts).toHaveLength(5);
+  await call('issueGoalWorkflowContinuation', { handoffId, expectedPreviewDigest: preview.previewDigest,
+    maxDispatches: preview.maxDispatches, maxModelRequests: preview.recommendedModelRequests, expiresAt: Date.now() + 60_000 });
+  expect(step()).toMatchObject({ attempt: 3 });
+  await finish('修订合成正文');
+  const native = store.getNativeTextAuthorization(starts.at(-1));
+  expect(native).toMatchObject({ allowDshFileTools: false, goalWorkflowStage: { role: 'reviewer', finalTextReview: true } });
+  await finish(assessment('accept'));
+  expect(step().status).toBe('accepted');
+  expect(step().attempts.slice(0, 2)).toEqual(originalAttempts);
+  expect(await call('getGoalWorkflowContinuation', handoffId)).toMatchObject({ status: 'complete', dispatches: 6, modelRequests: 6 });
+});
+
 it.each(['malformed', 'wrong-check', 'revoked'])('cannot use a %s native text review to advance a workflow', async variant => {
   const { store, save, begin, read, complete, product, starts } = await fixture();
   const target = await save('替 AI一人公司 写公开安装提示，只交正文');

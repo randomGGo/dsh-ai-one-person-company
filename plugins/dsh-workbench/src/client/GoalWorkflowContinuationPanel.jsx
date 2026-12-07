@@ -307,7 +307,7 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
         && value.usedModelRequests >= 0 && value.usedModelRequests + 2 <= 100) {
         setMaxModelRequests(current => current || String(value.usedModelRequests + 2));
       }
-      if (ceoBudgetRequired && Number.isSafeInteger(value.recommendedModelRequests)) {
+      if ((ceoBudgetRequired || automaticTextRenewal) && Number.isSafeInteger(value.recommendedModelRequests)) {
         setMaxModelRequests(current => current || String(value.recommendedModelRequests));
       }
       setMaxDispatches((current) => Number.isSafeInteger(Number(current)) && Number(current) > usedDispatches
@@ -516,7 +516,9 @@ export function GoalWorkflowContinuationPanel({ adapter, handoff, workflow, agen
   const stageActionsDisabled = stageBusy || Boolean(readError);
   const formBusy = busy || issueLocked;
   const fileChoicesAvailable = Boolean(fileOptions?.workspaces?.length && fileOptions?.permissionPresets?.length);
-  const automaticTextRenewal = renewing && grant?.reason === 'owner-delivery-returned'
+  const automaticTextRenewal = renewing && (grant?.reason === 'owner-delivery-returned'
+    || ['dispatch-budget-exhausted','model-request-budget-exhausted'].includes(grant?.reason)
+      && workflow.steps.some(step => step.status === 'rework' && step.review?.reviewedBy?.source === 'agent' && step.review?.reviewTask?.handoffId))
     && (grant.policy?.finalTextReview === true || grant.policy?.routineRework?.finalTextReview === true)
     && !grant.policy?.fileTools && !requiresFileWorkspace && !fileToolsEnabled && !incompatibleStage && !unsupportedStage
     && workflow.steps.filter(step => step.status !== 'accepted').length === 1
