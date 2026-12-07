@@ -107,6 +107,12 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   const review = await read(target.id);
   expect(review.executionProgress).toMatchObject({ phase: 'running', agentName: '任务拆分与验收 Agent', sessionId: expect.any(String) });
   expect(store.getNativeTextAuthorization(review.executionProgress.handoffId).maxModelRequests).toBe(2);
+  const reviewHandoff = store.getHandoff(review.executionProgress.handoffId);
+  const context = createGoalWorkflowService(store).getTaskContextForPrompt({ handoff: reviewHandoff,
+    sessionId: reviewHandoff.execution.sessionId, requestId: reviewHandoff.execution.requestId });
+  expect(JSON.parse(context.split('\n')[1])).toMatchObject({ role: 'reviewer', result: { summary: '合成交付内容' } });
+  expect(context).toContain('第一步使用 workbench_manage_goal_workflow 的 review 操作登记');
+  expect(context).toContain('不调用工作区、终端、工作台状态或档案记忆工具');
   expect(starts).toHaveLength(3);
 });
 
