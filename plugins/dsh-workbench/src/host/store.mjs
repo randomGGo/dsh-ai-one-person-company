@@ -2793,11 +2793,11 @@ export class WorkbenchStore {
       FROM workbench_unassigned_target_attribution_handoffs attribution WHERE attribution.target_id=target.id
     ) AS attribution_handoff_ids, EXISTS(
       SELECT 1 FROM workbench_ceo_goal_plans plan WHERE plan.target_id=target.id AND plan.receipt_json IS NOT NULL
-    ) AS ceo_plan_applied, EXISTS(
-      SELECT 1 FROM workbench_ceo_goal_automation automation
+    ) AS ceo_plan_applied, (
+      SELECT automation.pause_reason FROM workbench_ceo_goal_automation automation
       JOIN workbench_ceo_goal_plans plan ON plan.target_id=automation.target_id AND plan.handoff_id=automation.plan_handoff_id
-      WHERE plan.target_id=target.id AND plan.receipt_json IS NOT NULL AND automation.pause_reason='needs-file-workspace'
-    ) AS ceo_workspace_required` : '';
+      WHERE plan.target_id=target.id AND plan.receipt_json IS NOT NULL
+    ) AS ceo_pause_reason` : '';
     const join = includeHandoffIds ? 'LEFT JOIN workbench_unassigned_target_handoffs link ON link.target_id=target.id' : '';
     return this.db.prepare(`SELECT target.*${projection} FROM workbench_unassigned_targets target
       ${join} ORDER BY target.created_at DESC`).all()
@@ -2806,7 +2806,9 @@ export class WorkbenchStore {
         if (!includeHandoffIds) return target;
         const attributionHandoffIds = JSON.parse(row.attribution_handoff_ids);
         return { ...target, handoffId: row.handoff_id, attributionHandoffId: attributionHandoffIds[0] ?? null, attributionHandoffIds,
-          ...(row.ceo_plan_applied && { ceoPlanApplied: true }), ...(row.ceo_workspace_required && { ceoWorkspaceRequired: true }) };
+          ...(row.ceo_plan_applied && { ceoPlanApplied: true }),
+          ...(row.ceo_pause_reason === 'needs-file-workspace' && { ceoWorkspaceRequired: true }),
+          ...(row.ceo_pause_reason === 'execution-budget' && { ceoBudgetRequired: true }) };
       });
   }
 

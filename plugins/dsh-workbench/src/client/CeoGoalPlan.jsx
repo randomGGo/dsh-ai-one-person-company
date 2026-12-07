@@ -115,9 +115,10 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
 
   useEffect(() => {
     const receipt = planState?.receipt;
+    const awaitingScope = phase === 'needs-workspace' && planState?.automation?.reason === 'needs-file-workspace'
+      || phase === 'needs-approval' && planState?.automation?.reason === 'execution-budget';
     if (!openWorkspaceOnNeeded || busy || working || workspaceOpenAttempted.current
-      || planState?.status !== 'applied' || phase !== 'needs-workspace'
-      || planState.automation.reason !== 'needs-file-workspace'
+      || planState?.status !== 'applied' || !awaitingScope
       || receipt?.targetId !== targetId || !receipt.handoffId || !receipt.cardId || receipt.firstTaskId) return;
     workspaceOpenAttempted.current = true;
     void operate(() => onApplied(receipt, planHeading.current, true));

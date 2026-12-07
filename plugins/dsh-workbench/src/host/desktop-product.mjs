@@ -98,7 +98,7 @@ function isControlledInterruptedHandoff(store, handoffId) {
     && Boolean(store.db.prepare('SELECT 1 AS found FROM workbench_ceo_controlled_occurrences WHERE handoff_id=? LIMIT 1').get(handoffId));
 }
 
-function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assignedTaskControl, contextGovernance, archiveMaintenance, archiveMaintenanceDispatch, archiveInbox, historyReadGrants, taskDelegationBudget, nativeTextAuthorization, taskMemoryService, taskContinuation, executionPlatformPreflight, unassignedTargetHandoff, ceoManualOperations, topicCandidateHandoff, publicTopicSearchAuthorization, agentDiscoveryProposals, ceoScheduleAdapter, ceoScheduleIntake, ceoControlledPatrol, ceoLifecyclePatrol, previewCeoControlledPatrolGrant, issueCeoControlledPatrolGrant, managedSessionChoice, nativeSessionSettings, nativeUndispatchedRetry, readWorkspaceBinding }) {
+function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assignedTaskControl, contextGovernance, archiveMaintenance, archiveMaintenanceDispatch, archiveInbox, historyReadGrants, taskDelegationBudget, nativeTextAuthorization, taskMemoryService, taskContinuation, executionPlatformPreflight, unassignedTargetHandoff, ceoManualOperations, topicCandidateHandoff, publicTopicSearchAuthorization, agentDiscoveryProposals, ceoScheduleAdapter, ceoScheduleIntake, ceoControlledPatrol, ceoLifecyclePatrol, previewCeoControlledPatrolGrant, issueCeoControlledPatrolGrant, managedSessionChoice, nativeSessionSettings, nativeUndispatchedRetry, readWorkspaceBinding, getRememberedWorkspace }) {
   function resolveContinuationFileTools(input) {
     if (input === undefined || input === null) return null;
     if (!hasExactKeys(input, ['workspaceId', 'permissionPreset'])) throw new Error('invalid-goal-workflow-continuation-file-tools');
@@ -116,6 +116,19 @@ function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assi
     if (!handoff) throw new Error('handoff-not-found');
     if (handoff.cardId) store.requireActiveCard(handoff.cardId);
     return handoff;
+  }
+  function resolveContinuationWorkspace(input, handoff) {
+    const fileTools = resolveContinuationFileTools(input.fileTools);
+    if (input.rememberedWorkspaceScopeId === undefined) return { fileTools };
+    const rememberedWorkspaceScopeId = requireString(input.rememberedWorkspaceScopeId, 'invalid-ceo-project-workspace-scope-id');
+    const verifyIssueScope = () => {
+      const scope = getRememberedWorkspace(handoff.cardId);
+      return Boolean(fileTools && scope?.scopeId === rememberedWorkspaceScopeId
+        && JSON.stringify(scope.selection) === JSON.stringify(fileTools)
+        && (input.expiresAt === undefined || input.expiresAt <= scope.expiresAt));
+    };
+    if (!verifyIssueScope()) throw new Error('needs-file-workspace');
+    return { fileTools, rememberedWorkspaceScopeId, verifyIssueScope };
   }
   function isDiscoveryCeoInboxTask(handoffId) {
     return Boolean(store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_agent_discovery_ceo_inbox'").get()
@@ -157,24 +170,24 @@ function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assi
     },
     previewGoalWorkflowContinuation(...args) {
       if (args.length !== 1 || !isPlainRecord(args[0])
-        || Reflect.ownKeys(args[0]).some((key) => !['handoffId','assigneeAgentIds','reviewerAgentIds','deferDiscoveryUntilClaim','fileTools'].includes(key))
+        || Reflect.ownKeys(args[0]).some((key) => !['handoffId','assigneeAgentIds','reviewerAgentIds','deferDiscoveryUntilClaim','fileTools','rememberedWorkspaceScopeId'].includes(key))
         || typeof args[0].handoffId !== 'string'
         || args[0].deferDiscoveryUntilClaim !== undefined && typeof args[0].deferDiscoveryUntilClaim !== 'boolean') throw new Error('invalid-goal-workflow-continuation-preview');
-      const fileTools = resolveContinuationFileTools(args[0].fileTools);
-      requireActiveHandoffCard(args[0].handoffId);
+      const handoff = requireActiveHandoffCard(args[0].handoffId);
+      const { fileTools, rememberedWorkspaceScopeId } = resolveContinuationWorkspace(args[0], handoff);
       return ownerRecoveryEvidenceForParent(args[0].handoffId).then((ownerRecoveryEvidence) => goalWorkflowContinuation.preview(
         requireString(args[0].handoffId, 'invalid-handoff-id'),
         { assigneeAgentIds: args[0].assigneeAgentIds ?? {}, reviewerAgentIds: args[0].reviewerAgentIds ?? {},
-          deferDiscoveryUntilClaim: isDiscoveryCeoInboxTask(args[0].handoffId) || (args[0].deferDiscoveryUntilClaim ?? false), ownerRecoveryEvidence, fileTools }));
+          deferDiscoveryUntilClaim: isDiscoveryCeoInboxTask(args[0].handoffId) || (args[0].deferDiscoveryUntilClaim ?? false), ownerRecoveryEvidence, fileTools, rememberedWorkspaceScopeId }));
     },
     issueGoalWorkflowContinuation(...args) {
       if (args.length !== 1 || !isPlainRecord(args[0])
-        || Reflect.ownKeys(args[0]).some((key) => !['handoffId','assigneeAgentIds','reviewerAgentIds','deferDiscoveryUntilClaim','fileTools',
+        || Reflect.ownKeys(args[0]).some((key) => !['handoffId','assigneeAgentIds','reviewerAgentIds','deferDiscoveryUntilClaim','fileTools','rememberedWorkspaceScopeId',
           'expectedPreviewDigest','expiresAt','maxModelRequests','maxDispatches'].includes(key))) throw new Error('invalid-goal-workflow-continuation-issue');
-      const fileTools = resolveContinuationFileTools(args[0].fileTools);
-      requireActiveHandoffCard(args[0].handoffId);
+      const handoff = requireActiveHandoffCard(args[0].handoffId);
+      const workspace = resolveContinuationWorkspace(args[0], handoff);
       return ownerRecoveryEvidenceForParent(args[0].handoffId).then((ownerRecoveryEvidence) => goalWorkflowContinuation.issue(
-        { ...args[0], fileTools, deferDiscoveryUntilClaim: isDiscoveryCeoInboxTask(args[0].handoffId) || (args[0].deferDiscoveryUntilClaim ?? false), ownerRecoveryEvidence }));
+        { ...args[0], ...workspace, deferDiscoveryUntilClaim: isDiscoveryCeoInboxTask(args[0].handoffId) || (args[0].deferDiscoveryUntilClaim ?? false), ownerRecoveryEvidence }));
     },
     previewFailedGoalWorkflowReview(...args) {
       if (args.length !== 1 || !hasExactKeys(args[0], ['handoffId', 'stepId'])) throw new Error('invalid-failed-review-preview');
@@ -2122,7 +2135,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL }) : null;
   const coreActions = createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assignedTaskControl, contextGovernance, archiveMaintenance, archiveMaintenanceDispatch, archiveInbox, historyReadGrants, taskDelegationBudget, nativeTextAuthorization, taskMemoryService, taskContinuation, executionPlatformPreflight, unassignedTargetHandoff, ceoManualOperations, topicCandidateHandoff, publicTopicSearchAuthorization, agentDiscoveryProposals, ceoScheduleAdapter, ceoScheduleIntake,
     ceoControlledPatrol, ceoLifecyclePatrol, previewCeoControlledPatrolGrant, issueCeoControlledPatrolGrant, managedSessionChoice, nativeSessionSettings, nativeUndispatchedRetry,
-    readWorkspaceBinding: extensionProduct.readWorkspaceBinding });
+    readWorkspaceBinding: extensionProduct.readWorkspaceBinding,
+    getRememberedWorkspace: cardId => projectWorkspace.get(cardId) });
   const executionPermissionActions = {
     revokeOsActionProposal(...args) {
       if (args.length !== 1 || !hasExactKeys(args[0], ['proposalId', 'confirmed']) || args[0].confirmed !== true) {

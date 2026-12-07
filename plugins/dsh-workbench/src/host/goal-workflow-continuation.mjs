@@ -601,9 +601,13 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     const remainingDispatches = plan.steps.filter((step) => ['planned','rework'].includes(step.status)).length * 2
       + plan.steps.filter((step) => step.status === 'dispatched' || step.status === 'submitted').length;
     const previousStamp = previousGrantStamp(previous);
+    const recommendedModelRequests = !previous && plan.steps.every(step => step.status === 'planned')
+      ? Math.min(100, Math.max(8, plan.steps.length * (fileToolsBinding ? 8 : minimumRoutineStepRequests(false)))) : null;
     return { ...policy, planDigest, usedDispatches, usedModelRequests, maxDispatches: usedDispatches + remainingDispatches + (routineRework ? 2 : 0),
       previousGrant: previousStamp, ...(ownerRecoveryEvidence ? { ownerRecoveryEvidence } : {}),
-      previewDigest: digest({ policy, planDigest, previousGrant: previousStamp, ownerRecoveryEvidence }) };
+      ...(recommendedModelRequests ? { recommendedModelRequests } : {}),
+      previewDigest: digest({ policy, planDigest, previousGrant: previousStamp, ownerRecoveryEvidence,
+        ...(rememberedWorkspaceScopeId ? { rememberedWorkspaceScopeId } : {}) }) };
   }
 
   function get(handoffId) {
