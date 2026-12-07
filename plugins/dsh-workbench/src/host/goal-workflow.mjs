@@ -2,7 +2,7 @@ import { verifyFailedReviewRecoveryBinding } from './failed-review-recovery.mjs'
 import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { suggestGoalWorkflow } from '../shared/goal-workflow-suggestions.mjs';
-import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowTaskGoal, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
+import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, GOAL_WORKFLOW_RESULT_SUMMARY_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowTaskGoal, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 import { isRegisteredTestReport, WORKFLOW_RUN_FIELDS, workflowReviewForAgent, workflowRunChecks, workflowRunFileEvidence, workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution, workflowExecutionProgress, workflowReviewProgress, workflowRootBinding as bindingForRoot } from '../shared/active-workflow-step.mjs';
@@ -1310,7 +1310,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
           ? child.execution.status === 'completed' && child.execution.result
             ? { ...child.execution.result, source: 'workbench_execution', submittedBy: actor }
             : null
-          : { source: actor.source, actorId: actor.actorId, summary: text(input.summary, 4000, 'invalid-goal-workflow-summary'), submittedAt: new Date().toISOString(),
+          : { source: actor.source, actorId: actor.actorId, summary: text(input.summary, GOAL_WORKFLOW_RESULT_SUMMARY_LIMIT, 'invalid-goal-workflow-summary'), submittedAt: new Date().toISOString(),
             ...(recoveredFiles ? { recoveredFiles } : {}) };
         if (!result) throw new Error('goal-workflow-result-required');
         step.result = result;
