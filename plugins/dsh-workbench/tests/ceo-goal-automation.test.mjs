@@ -468,13 +468,29 @@ it.each(['写一份对外发给试用者的通知草稿。', '只写操作卡，
 });
 
 it('recognizes code maintenance, scripts and video as work types without treating research as execution', () => {
-  for (const goal of ['写一个自动整理 CSV 的 Python 脚本', '给库存项目加一个导出按钮', '修一下登录报错并补测试', '开发一个库存管理小程序']) {
+  for (const goal of ['写一个自动整理 CSV 的 Python 脚本', '给库存项目加一个导出按钮', '修一下登录报错并补测试', '修复升级后启动异常', '开发一个库存管理小程序']) {
     expect(ceoGoalRouting(goal)).toMatchObject({ kind: 'software', needsWorkspace: true });
   }
   expect(ceoGoalRouting('为青石门店写视频脚本和分镜')).toMatchObject({ kind: 'video', needsWorkspace: false });
   expect(ceoGoalRouting('调研如何写 Python 脚本')).toBeNull();
 });
 
+it('starts an operation-card revision about upgrade errors without asking for a file workspace', async () => {
+  const { store, save, begin, read, complete, starts } = await fixture();
+  const support = await store.createAgent({ name: 'Windows 安装支持 Agent', roleLabel: '技术支持' });
+  const card = store.saveCard({ title: 'Windows 试用支持', projectName: 'Windows 试用支持', description: '',
+    responsibleAgentId: support.id });
+  const goal = '在现有「Windows 试用支持」业务修订一页公开的安全升级操作卡，只交一份正文，由原技术支持岗位执行并独立复核。保留原文和步骤，修改处置说明：升级后核对异常时，停止升级并联系维护者，由维护者确认是否回退；已回退后任一核对异常，停止操作、保留现场并联系维护者，不得提示再回退。独立复核须逐项检查第三、四节一致；末句若仍把任何核对不符一律引向回退，必须退回并指出原句。只改文案，无文件操作，无安装，无外发。';
+  const target = await save(goal);
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', cardId: card.id, ownerId: support.id, reason: '操作卡文案',
+    steps: [{ title: '修订卡片异常处置', checks: ['区分升级异常和回退之后仍异常'] }] });
+  const assigned = await read(target.id);
+  expect(assigned).toMatchObject({ status: 'applied', automation: { status: 'in-progress' }, receipt: { cardId: card.id } });
+  expect(starts).toEqual([ceo.handoffId, assigned.receipt.firstTaskId]);
+  expect(store.getHandoff(assigned.receipt.firstTaskId).agentId).toBe(support.id);
+  expect(store.getNativeTextAuthorization(assigned.receipt.firstTaskId)).toMatchObject({ allowDshFileTools: false });
+});
 
 it.each([
   ['帮「合成门店」写一段视频脚本和分镜，内容介绍代码怎么启动', { kind: 'video', projectName: '合成门店', needsWorkspace: false }],
