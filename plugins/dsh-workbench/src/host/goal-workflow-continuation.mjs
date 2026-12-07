@@ -384,7 +384,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     const participants = {};
     const boundPlan = [];
     const namedFileOnly = plan.steps.length === 1 && !deferDiscovery && root.goal.split(/[，。；！？\n]/u).some(clause =>
-      /^(?:只|仅)(?:在[^，。；！？]{1,32})?(?:写|新增|修改)(?:这|该)?(?:一|1)个文件$/u.test(clause.trim()));
+      /^(?:只|仅)(?:在[^，。；！？]{1,32})?(?:写|新建|新增|修改)(?:这|该)?(?:一|1)个文件$/u.test(clause.trim()));
     for (const step of plan.steps) {
       if (['accepted','dispatched','submitted'].includes(step.status)) {
         const priorStep = previousPolicy?.plan?.find((item) => item.id === step.id);
