@@ -188,6 +188,7 @@ it('freezes only the accepted immediate predecessor summary into the matching ex
   expect(f.workflow.getTaskContextForPrompt(nextInput)).toContain('不授予文件、资料、工具或写入权限');
   expect(f.workflow.getTaskContextForPrompt(nextInput)).toContain('precedingStep.summary 就是本次接手的已复核成果正文');
   expect(f.workflow.getTaskContextForPrompt(nextInput)).toContain('省略“本次仅写文案”“未实际操作”等执行说明');
+  expect(f.workflow.getTaskContextForPrompt(nextInput)).toContain('summary 仅含代码；必要的用法写入代码注释');
   f.store.db.prepare("UPDATE workbench_handoffs SET execution_prompt_intent_authorization_id='different-grant' WHERE id=?").run(firstHandoff);
   expect(() => f.workflow.getTaskContextForPrompt(nextInput)).toThrow('goal-workflow-predecessor-grant-changed');
   f.store.db.prepare('UPDATE workbench_handoffs SET execution_prompt_intent_authorization_id=? WHERE id=?')
@@ -201,6 +202,7 @@ it('freezes only the accepted immediate predecessor summary into the matching ex
     role: 'reviewer', precedingStep: { ...nextPacket.precedingStep, separateExecutionSession: true },
   });
   expect(reviewContext).toContain('用它核对接手的来源内容');
+  expect(reviewContext).toContain('无法直接粘贴运行的普通文字或 Markdown 围栏属于交付缺陷');
   const setNextSession = f.store.db.prepare('UPDATE workbench_handoffs SET execution_session_id=?,execution_prompt_intent_session_id=? WHERE id=?');
   setNextSession.run(firstInput.sessionId, firstInput.sessionId, nextHandoff);
   const sameSession = JSON.parse(f.workflow.getTaskContextForPrompt(nextReviewInput).split('\n')[1]);
