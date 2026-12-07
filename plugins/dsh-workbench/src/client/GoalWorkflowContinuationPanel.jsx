@@ -817,13 +817,14 @@ export function FailedReviewRecoveryView({ failedSteps = [], preview, recovery, 
     style={{ minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere', display: 'grid', gap: 8, fontSize: 13 }}>
     <h4>仅重开失败的独立审核</h4>
     <p>保留原失败记录、会话和累计用量，只让原独立审核 Agent 重新只读核对同一份成果。CEO 与执行者零新增启动，不自动返工。</p>
-    <p>此处需要单独授权 1 次启动。{preview?.textOnly || recovery?.textOnly ? '原审核模型只核对已提交的文字成果，最多 1 次模型请求。' : '最多 4 次模型请求，若成果有文件，会使用授权范围内的文件内容。'}</p>
+    <p>此处需要单独授权 1 次启动。{preview?.textOnly || recovery?.textOnly ? '本轮只核对已提交的文字成果，最多 1 次模型请求。' : '最多 4 次模型请求，若成果有文件，会使用授权范围内的文件内容。'}</p>
     {!recovery && failedSteps.map((step) => <button key={step.id} type="button" className="button" disabled={busy}
       onClick={() => onPreview(step.id)}>核对“{step.title}”的审核恢复范围</button>)}
     {preview && !recovery && <>
       <p>此前累计：{preview.usedDispatches} 次启动、{preview.usedModelRequests} 次模型请求。</p>
       <p>审核 Agent：{agents.find((agent) => agent.id === preview.reviewerAgentId)?.name ?? preview.reviewerAgentId}</p>
-      {preview.participant && <p>模型渠道：{preview.participant.provider} / {preview.participant.model}</p>}
+      {preview.routeChange ? <p>本次改用 {preview.routeChange.next.provider} / {preview.routeChange.next.model}。原复核使用 {preview.routeChange.previous.provider} / {preview.routeChange.previous.model}。</p>
+        : preview.participant && <p>模型渠道：{preview.participant.provider} / {preview.participant.model}</p>}
       {preview.files?.root && <p>只读工作区：{preview.files.root}</p>}
       <ul>{(Array.isArray(preview.files) ? preview.files : preview.files?.files ?? []).map((file) => <li key={file.path}>{file.path} · {file.size} 字节</li>)}</ul>
       <details><summary>冻结证据</summary><p>原审核任务：{preview.sourceReviewHandoffId}</p><p>成果摘要：{preview.resultDigest}</p></details>
@@ -831,10 +832,13 @@ export function FailedReviewRecoveryView({ failedSteps = [], preview, recovery, 
         <label>本次新增模型请求上限<input type="number" min="1" max={maxRequests} value={requests} disabled={busy || maxRequests === 1} onChange={(event) => onRequests(event.target.value)} /></label>
         <label>本次授权有效期（分钟）<input type="number" min="1" max="1440" value={minutes} disabled={busy} onChange={(event) => onMinutes(event.target.value)} /></label>
       </div>
-      <button type="button" className="button button-primary" disabled={busy || !boundsValid} onClick={onApprove}>批准本次审核范围（暂不启动）</button>
+      <button type="button" className="button button-primary" disabled={busy || !boundsValid} onClick={onApprove}>
+        {preview.routeChange ? '批准本次改用新模型（暂不启动）' : '批准本次审核范围（暂不启动）'}
+      </button>
     </>}
     {recovery && <>
       <p>审核恢复记录：{recovery.recoveryId}；本次最多新增 {recovery.additionalModelRequests ?? recovery.maxModelRequests ?? '已批准的'} 次模型请求、1 次启动。</p>
+      {recovery.routeChange && <p>本次已批准 {recovery.routeChange.next.provider} / {recovery.routeChange.next.model}。</p>}
       <p role="status">{recovery.status === 'queued' ? '审核已排队，等待空闲执行槽位；不会重复派发，可取消本次流程。' : recovery.status === 'cancelled' ? '本次审核恢复已取消，不会自动重新启动。' : approved ? '范围已批准，审核尚未启动。刷新或重新打开不会自动启动。' : '审核恢复已进入处理或终态，请刷新阶段状态核对；不会自动重复启动。'}</p>
       {approved && <button type="button" className="button button-primary" disabled={busy} onClick={onStart}>使用本次新授权启动一次只读审核</button>}
     </>}
