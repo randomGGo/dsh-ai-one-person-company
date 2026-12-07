@@ -53,6 +53,7 @@ export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
     '{"kind":"new","reason":"用户要求新建","title":"松溪仓库库存记录","projectName":"松溪仓库","memberRef":null,"missingRole":"库存记录员","steps":[{"title":"制作库存记录表","checks":["列出物品名称、数量和盘点日期"]}]}',
     '仅在用户要求适配具体岗位且候选没有合适人员时，memberRef 填 null，missingRole 填岗位名称；通用协调者不替代指定岗位。未要求专岗的一般文字交付可选择有对应能力、项目范围相符的成员，例如通用项目管理；missingRole 填 null。',
     '简单目标通常只安排一步，直接产出用户所需的交付物，不把建卡、招人或确认当成执行步骤。验收逐项覆盖目标，确保结果可核对。reason 最多 240 字，每步标题及验收合计最多 480 字。提交前逐项对照目标和补充，确认每一项都有可核对的验收条目；缺漏先自行补齐。用 steps[].checks 字符串数组逐条写验收，每条表达一个检查点。清单有顺序要求时说明先后，报名说明写提交方式，涉及推荐数量时写判断依据，未完成项写后续处理人。仅明确要求落盘文件时才填 executionKind: "file_write" 和相对路径 requiredFiles。不要声称已执行。',
+    '文件交付字段写在对应步骤里。例如 "steps":[{"title":"编写校验脚本","checks":["能区分校验结果"],"executionKind":"file_write","requiredFiles":["check.ps1"]}]。',
     ...(scope.automated ? [
       '自动派发会为每步安排独立复核并记录结果。每个执行步骤都要产出可单独验收的成果；送复核、等待确认和交付已完成的成果由工作流处理，不列为新的执行步骤。如果目标只要求一份成果（例如一页操作卡），将所需的资料核对、撰写和整理合成一个执行步骤，把内容要求和顺序写进验收。',
       '代码验收保留用户明确要求的实际运行。若目标仅要求编写文件和实现指定行为，把行为及可静态核对的条件列为验收；不自行增加必须启动终端或执行脚本的前置条件。',
@@ -142,5 +143,13 @@ export function normalizeCeoPlanResponse(value, { goal, ceoPlanScope: scope }) {
     : null;
   const owners = scope.automated && scope.routing ? [selected, assigned] : [assigned, selected];
   const owner = present(value.missingRole) ? null : owners.find(member => member && eligible(member));
-  return normalizeCeoGoalPlan({ ...value, ownerId: owner?.id ?? null, cardId: card?.id, steps: stepsWithChecks(value.steps) });
+  const steps = stepsWithChecks(value.steps);
+  if (scope.automated && value.executionKind === 'file_write' && Array.isArray(steps)
+    && steps.every(step => step?.executionKind === undefined && step?.requiredFiles === undefined)) {
+    const files = normalizeRequiredFiles(value.requiredFiles);
+    const namedFiles = input.replaceAll('\\', '/');
+    if (steps.length !== 1 || !files || !files.every(file => namedFiles.includes(file))) throw new Error('ceo-plan-invalid');
+    steps[0] = { ...steps[0], executionKind: 'file_write', requiredFiles: files };
+  }
+  return normalizeCeoGoalPlan({ ...value, ownerId: owner?.id ?? null, cardId: card?.id, steps });
 }

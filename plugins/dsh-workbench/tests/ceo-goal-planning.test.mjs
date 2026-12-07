@@ -69,8 +69,8 @@ it('only lets an automatic budget revision group existing titles, checks and req
       .toThrow('ceo-plan-invalid-revision');
   }
   const tooLong = structuredClone(snapshot);
-  tooLong.ceoPlanScope.budgetRetry.plan.steps[0].acceptance = '前'.repeat(240);
-  tooLong.ceoPlanScope.budgetRetry.plan.steps[1].acceptance = '后'.repeat(240);
+  tooLong.ceoPlanScope.budgetRetry.plan.steps[0].acceptance = '前'.repeat(510);
+  tooLong.ceoPlanScope.budgetRetry.plan.steps[1].acceptance = '后'.repeat(510);
   expect(normalizeCeoPlanResponse(revision, tooLong)).toEqual(tooLong.ceoPlanScope.budgetRetry.plan);
   expect(() => parseExecutionOutput(JSON.stringify({ version: 1, metrics: [], summary: JSON.stringify(snapshot.ceoPlanScope.budgetRetry.plan) }), snapshot))
     .toThrow('直接查询任务不得回写指标');
@@ -87,6 +87,21 @@ it('reads direct CEO plan JSON and preserves the legacy response contract', () =
     .toEqual({ summary: json, metrics: [] });
   expect(() => parseExecutionOutput(JSON.stringify({ ...plan, metrics: [{ id: 'any' }] }), snapshot)).toThrow('不得回写指标');
   expect(() => parseExecutionOutput(json, { purpose: 'query' })).toThrow('不符合结构化结果格式');
+});
+
+it('recovers an explicitly requested file attached to a single automatic CEO step with long acceptance', () => {
+  const snapshot = { purpose: 'query', goal: '为合成项目编写并交付 Verify-PilotPackage.ps1',
+    ceoPlanScope: { automated: true, clarification: '', cards: [{ id: 'workspace-card', projectName: '合成项目' }],
+      members: [{ id: 'workspace-owner', projectName: '合成项目' }] } };
+  const checks = Array.from({ length: 9 }, (_, index) => `第${index + 1}项验收${'合成要求'.repeat(15)}`);
+  const response = { kind: 'existing', reason: '合成项目', cardRef: 'C1', memberRef: 'M1',
+    steps: [{ title: '编写校验脚本', checks }], executionKind: 'file_write', requiredFiles: ['Verify-PilotPackage.ps1'] };
+  const parsed = JSON.parse(parseExecutionOutput(JSON.stringify(response), snapshot).summary);
+  expect(parsed.steps[0]).toMatchObject({ acceptance: checks.join('\n'), executionKind: 'file_write',
+    requiredFiles: ['Verify-PilotPackage.ps1'] });
+  expect(() => normalizeCeoPlanResponse({ ...response, requiredFiles: ['unrequested.ps1'] }, snapshot)).toThrow('ceo-plan-invalid');
+  expect(() => normalizeCeoPlanResponse({ ...response, steps: [...response.steps, { title: '另一步', checks: ['合成验收'] }] }, snapshot))
+    .toThrow('ceo-plan-invalid');
 });
 it('resolves card and member references within the frozen scope', () => {
   const step = { title: '整理清单', acceptance: '列出各项' };
@@ -498,7 +513,7 @@ describe('CEO goal planning service', () => {
     completePlan(store, prepared, plan);
     const ready = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff: targetHandoff, isOwnerAction: () => true })
       .getCeoGoalPlan({ targetId: target.id });
-    const failingWorkflow = { update(input) {
+    const failingWorkflow = { ...goalWorkflow, update(input) {
       if (input.action === 'dispatch') throw new Error('synthetic-dispatch-failure');
       return goalWorkflow.update(input);
     } };

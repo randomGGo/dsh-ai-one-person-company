@@ -1,4 +1,4 @@
-import { GOAL_WORKFLOW_CHILD_GOAL_LIMIT, GOAL_WORKFLOW_MAX_STEPS, goalWorkflowAcceptanceLines } from './goal-workflow-acceptance.mjs';
+import { GOAL_WORKFLOW_MAX_STEPS, goalWorkflowAcceptanceLines } from './goal-workflow-acceptance.mjs';
 
 export const CEO_DECISION_LABELS = Object.freeze({
   direction: '方向变更',
@@ -79,7 +79,6 @@ export function normalizeCeoGoalPlan(input) {
     const executionKind = step?.executionKind ?? 'local_text';
     const files = step.requiredFiles;
     if (!['local_text', 'file_write'].includes(executionKind)
-      || `分步：${title}。验收：${acceptance}`.length > GOAL_WORKFLOW_CHILD_GOAL_LIMIT
       || goalWorkflowAcceptanceLines(acceptance).length > 20
       || files !== undefined && (!Array.isArray(files) || files.length > 20)
       || (executionKind === 'file_write') !== Boolean(files?.length)) {

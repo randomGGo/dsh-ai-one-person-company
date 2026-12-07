@@ -3,6 +3,12 @@ export const WORKFLOW_SCENARIO_FIELD_LIMIT = 300;
 export const GOAL_WORKFLOW_MAX_STEPS = 12;
 export const GOAL_WORKFLOW_CHILD_GOAL_LIMIT = 500;
 
+export function goalWorkflowTaskGoal({ title, acceptance }, role = 'executor') {
+  const prefix = role === 'reviewer' ? `独立复核：${title}。` : `分步：${title}。验收：`;
+  const goal = prefix + acceptance;
+  return goal.length <= GOAL_WORKFLOW_CHILD_GOAL_LIMIT ? goal : prefix + '请逐项按当前工作流保存的完整验收条件处理。';
+}
+
 export function goalWorkflowAcceptanceLines(acceptance) {
   return acceptance.split(/\r?\n/u).map((criterion) => criterion.trim()).filter(Boolean);
 }

@@ -201,7 +201,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       store.updateUnassignedTargetCard({ targetId, cardId: card.id, expectedCardId: expected.card_id });
       const root = unassignedTargetHandoff.create(targetId);
       const steps = automated ? plan.steps.map(step => ({ ...step, assigneeId: plan.ownerId, reviewerAgentId })) : plan.steps;
-      const workflow = goalWorkflow.update({ handoffId: root.id, action: 'plan', acceptanceMode: 'itemized', steps });
+      const workflow = goalWorkflow.planFromCeo(root.id, steps);
       let firstTaskId = null;
       if (!automated) {
         const dispatched = goalWorkflow.update({ handoffId: root.id, action: 'dispatch',

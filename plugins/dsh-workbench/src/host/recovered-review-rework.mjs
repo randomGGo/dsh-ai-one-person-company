@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { goalWorkflowAgentContextDigest, goalWorkflowPlanDigest } from '../shared/goal-workflow-plan.mjs';
+import { goalWorkflowTaskGoal } from '../shared/goal-workflow-acceptance.mjs';
 import { verifyFailedReviewRecoveryBinding, readFailedReviewRecoverySourceEvidence } from './failed-review-recovery.mjs';
 import { snapshotFailedReviewFiles } from './failed-review-files.mjs';
 import { goalWorkflowRequestIdFor } from './goal-workflow.mjs';
@@ -436,7 +437,7 @@ function createService({ store, workflow, resolveRoute, isOwnerAction = () => fa
       || assignment.review_round !== historic.reviewRound || assignment.result_digest !== historic.resultDigest || assignment.reviewer_agent_id !== scope.reviewerAgentId) fail();
     if (store.db.prepare("SELECT 1 FROM workbench_goal_workflow_continuation_tasks WHERE root_handoff_id=? AND status!='completed' LIMIT 1").get(historic.rootHandoffId)) fail();
     const raw = store.db.prepare('SELECT * FROM workbench_handoffs WHERE id=?').get(scope.handoffId), pending = store.getHandoff(scope.handoffId);
-    const expectedGoal = `分步：${step.title}。验收：${step.acceptance}`;
+    const expectedGoal = goalWorkflowTaskGoal(step);
     const expectedRequest = goalWorkflowRequestIdFor(historic.rootHandoffId,historic.stepId,scope.target.targetAttempt);
     const snapshot = pending?.snapshot, liveCard = root && store.getCard(root.cardId);
     if (!raw || raw.request_id !== expectedRequest || scope.requestId !== expectedRequest || pending.goal !== expectedGoal

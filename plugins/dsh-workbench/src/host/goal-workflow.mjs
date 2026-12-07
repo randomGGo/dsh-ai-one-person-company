@@ -2,7 +2,7 @@ import { verifyFailedReviewRecoveryBinding } from './failed-review-recovery.mjs'
 import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { suggestGoalWorkflow } from '../shared/goal-workflow-suggestions.mjs';
-import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
+import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines, goalWorkflowTaskGoal, goalWorkflowRoleGuideCriterion, WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 import { isRegisteredTestReport, WORKFLOW_RUN_FIELDS, workflowReviewForAgent, workflowRunChecks, workflowRunFileEvidence, workflowRunReproductionValid, workflowRunScopeMatches } from '../shared/workflow-run-reproduction.mjs';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { activeWorkflowStep, canShowActiveWorkflowStep, isIdleTaskExecution, workflowExecutionProgress, workflowReviewProgress, workflowRootBinding as bindingForRoot } from '../shared/active-workflow-step.mjs';
@@ -56,8 +56,8 @@ const REVIEW_CHECK_STATUSES = new Set(['passed', 'rework', 'pending_verification
 const WORKFLOW_MAY_REFERENCE_TASK = `(instr(workflow.workflow_json, ?) > 0 OR instr(workflow.workflow_json, char(92) || 'u') > 0)`;
 const workflowTaskNeedle = (id) => typeof id === 'string' && /^[A-Za-z0-9_.:-]+$/.test(id) ? JSON.stringify(id) : '';
 
-function independentReviewGoal({ title, acceptance }) {
-  return `独立复核：${title}。${acceptance}`;
+function independentReviewGoal(step) {
+  return goalWorkflowTaskGoal(step, 'reviewer');
 }
 export const WORKFLOW_EXECUTION_KINDS = Object.freeze(['local_text', 'archive_read', 'file_write', 'external_send', 'publish', 'terminal', 'spend', 'change_permissions', 'change_direction']);
 const EXECUTION_KINDS = new Set(WORKFLOW_EXECUTION_KINDS);
@@ -1049,7 +1049,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
 
   const OWNER_ACTOR = Object.freeze({ actorId: null, source: 'owner' });
 
-  function applyUpdate(input, actor, { afterSave = null, readWorkspaceBinding = null } = {}) {
+  function applyUpdate(input, actor, { afterSave = null, readWorkspaceBinding = null, fromCeo = false } = {}) {
     if (!ownKeysAre(input, ['handoffId', 'action', 'steps', 'stepId', 'agentId', 'reviewerAgentId', 'summary', 'decision', 'note', 'checks', 'attempt', 'resultDigest', 'acceptanceMode', 'discoverySubjectId', 'ownerSave'], ['handoffId', 'action'])) throw new Error('invalid-goal-workflow-update');
     const binding = rootBinding(text(input.handoffId, 80, 'invalid-handoff-id'));
     const action = input.action;
@@ -1088,8 +1088,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
             .get(binding.handoffId, actor.grantId, plannedStep.id, attempt, agentId, Date.now());
         if (!authorizedGlobalAssignee) throw new Error('goal-workflow-assignee-project-required');
       }
-      const childGoal = `分步：${plannedStep.title}。验收：${plannedStep.acceptance}`;
-      if (childGoal.length > 500) throw new Error('goal-workflow-acceptance-exceeds-handoff-limit');
+      const childGoal = goalWorkflowTaskGoal(plannedStep);
       const stepIndex = workflow.steps.findIndex((item) => item.id === plannedStep.id);
       const previous = stepIndex > 0 ? workflow.steps[stepIndex - 1] : null;
       let precedingStep = null;
@@ -1225,7 +1224,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
           const acceptance = text(step.acceptance, 1000, 'invalid-goal-workflow-acceptance');
           const executionKind = step.executionKind ?? 'local_text';
           if (!EXECUTION_KINDS.has(executionKind)) throw new Error('invalid-goal-workflow-execution-kind');
-          if (`分步：${title}。验收：${acceptance}`.length > GOAL_WORKFLOW_CHILD_GOAL_LIMIT) throw new Error('goal-workflow-step-exceeds-handoff-limit');
+          if (!fromCeo && `分步：${title}。验收：${acceptance}`.length > GOAL_WORKFLOW_CHILD_GOAL_LIMIT) throw new Error('goal-workflow-step-exceeds-handoff-limit');
           const criteria = input.acceptanceMode === 'itemized' ? goalWorkflowAcceptanceLines(acceptance) : null;
           if (criteria && (!criteria.length || criteria.length > 20)) throw new Error('invalid-goal-workflow-acceptance-items');
           let acceptanceItems = buildAcceptanceItems(criteria, step.acceptanceScenarios);
@@ -1546,6 +1545,10 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
 
   function update(input, readWorkspaceBinding) { return applyUpdate(input, OWNER_ACTOR, { readWorkspaceBinding }); }
 
+  function planFromCeo(handoffId, steps) {
+    return applyUpdate({ handoffId, action: 'plan', acceptanceMode: 'itemized', steps }, OWNER_ACTOR, { fromCeo: true });
+  }
+
   function recordDeliveryAcceptance(input, verifyFiles) {
     const invalid = 'invalid-goal-workflow-delivery-acceptance';
     if (!ownKeysAre(input, ['handoffId', 'stepId', 'attempt', 'resultDigest', 'fileVersion', 'fileEvidence', 'note'],
@@ -1643,8 +1646,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       || liveCard.responsibleAgentId !== binding.snapshot.card?.responsibleAgentId) throw new Error('goal-workflow-card-ownership-changed');
     const attempt = step.attempt + 1;
     const requestId = goalWorkflowRequestIdFor(binding.handoffId, step.id, attempt);
-    const childGoal = `分步：${step.title}。验收：${step.acceptance}`;
-    if (childGoal.length > 500) throw new Error('goal-workflow-acceptance-exceeds-handoff-limit');
+    const childGoal = goalWorkflowTaskGoal(step);
     let child;
     store.createHandoff({ requestId, goal: childGoal, cardId: binding.cardId, agentId: assigneeId }, (created) => {
       const current = get(binding.handoffId);
@@ -1683,8 +1685,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
     const card = store.getCard(binding.cardId);
     if (!card || card.projectName !== binding.snapshot.card?.projectName || card.responsibleAgentId !== binding.snapshot.card?.responsibleAgentId) throw new Error('goal-workflow-card-ownership-changed');
     const attempt = sourceAttempt + 1, requestId = goalWorkflowRequestIdFor(handoffId, stepId, attempt);
-    const goal = `分步：${step.title}。验收：${step.acceptance}`;
-    if (goal.length > 500) throw new Error('goal-workflow-acceptance-exceeds-handoff-limit');
+    const goal = goalWorkflowTaskGoal(step);
     if (store.db.prepare('SELECT 1 FROM workbench_handoffs WHERE request_id=?').get(requestId)) throw new Error('rework-reservation-request-occupied');
     return store.createHandoff({ requestId, goal, cardId: binding.cardId, agentId: assigneeId }, (child) => {
       const current = get(handoffId), target = current?.steps?.find((s) => s.id === stepId), live = store.getCard(binding.cardId);
@@ -1908,7 +1909,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
     return result.reviewHandoffId ? store.getHandoff(result.reviewHandoffId) : null;
   }
 
-  return { get, listPendingDeliveryAcceptances, listCompletedWorkflowHandoffIds, listCompletedDeliverySummaries, listActiveWorkflowSteps, getCurrentDispatchedAttempt, inspectManualFileSession, assertManualFileExecutionReady, getTaskContextForPrompt, getReviewAssignment, getCollectionAssignment, createCollectionHandoff, isCurrentDispatchedChild, suggest, update, updateAsAgent, recordDeliveryAcceptance,
+  return { get, listPendingDeliveryAcceptances, listCompletedWorkflowHandoffIds, listCompletedDeliverySummaries, listActiveWorkflowSteps, getCurrentDispatchedAttempt, inspectManualFileSession, assertManualFileExecutionReady, getTaskContextForPrompt, getReviewAssignment, getCollectionAssignment, createCollectionHandoff, isCurrentDispatchedChild, suggest, update, planFromCeo, updateAsAgent, recordDeliveryAcceptance,
     dispatchAuthorized, captureCompletedChild, captureAssignedTaskResult, assignContinuationReview, reserveFailedReviewRound,
     captureCompletedExternalResult, getCompletedSourceOrigin, captureCompletedDiscoveryEvidence, createDiscoveryReviewContainer,
     bindDiscoveryReview, captureCompletedDiscoveryReview, dispatchPendingAuthorized, reserveApprovedReworkHandoff, reserveActivatedReworkReview };
