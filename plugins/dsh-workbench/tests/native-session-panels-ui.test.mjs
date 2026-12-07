@@ -281,6 +281,10 @@ it('distinguishes authorization and preview timeouts from an empty grant, then r
             if (++window.previewReads === 1) return new Promise(resolve => {
               window.releaseOldPreview = () => resolve({ provider: 'fixture', model: 'stale' });
             });
+            if (window.failAutomaticPreview) {
+              window.failAutomaticPreview = false;
+              return Promise.reject(new Error('preview unavailable'));
+            }
             return Promise.resolve({ provider: 'fixture', model: 'current', snapshotDigest: 'fixture-revised',
               previewDigestWithoutArchive: 'text-only', previewDigestWithArchive: 'archive-only',
               previewDigestWithoutArchiveWithDshFileTools: 'file-only', previewDigestWithArchiveWithDshFileTools: 'files-and-archive',
@@ -305,9 +309,11 @@ it('distinguishes authorization and preview timeouts from an empty grant, then r
         function mount(mode, status = 'active', expiresAt = activeGrant.expiresAt, followup = false) {
           window.revocationMode = mode;
           returnedGrant = mode ? { ...activeGrant, status, expiresAt } : undefined;
-          const currentHandoff = followup ? { ...handoff,
+          const continuation = mode === 'workflow-recovery';
+          const currentHandoff = continuation ? { ...handoff, execution: { status: 'interrupted' } } : followup ? { ...handoff,
             snapshot: { purpose: 'query', queryThread: { threadId: 'synthetic-thread', turnNumber: 2 } } } : handoff;
           root.render(<NativeTextAuthorizationPanel key={mode ?? 'reads'} adapter={adapter} handoff={currentHandoff}
+            continuation={continuation} autoPreview={continuation}
             onIssuedAndAnswer={followup ? () => { ++window.authorizationWrites; } : null}
             onContinueToSession={() => {}}
             formatDate={value => new Date(value).toLocaleString()}
@@ -443,6 +449,22 @@ it('distinguishes authorization and preview timeouts from an empty grant, then r
     const issuedDuration = issued[0].expiresAt - await page.evaluate(() => Date.now());
     expect(issuedDuration).toBeGreaterThan(7_190_000);
     expect(issuedDuration).toBeLessThanOrEqual(7_200_000);
+
+    const counters = () => page.evaluate(() => [window.previewReads, window.authorizationWrites]);
+    const [priorReads, priorWrites] = await counters();
+    await page.evaluate(() => {
+      window.failAutomaticPreview = true;
+      window.mountRevocation('workflow-recovery');
+    });
+    await page.getByText('本次续作授权：已授权', { exact: true }).waitFor();
+    expect(await counters()).toEqual([priorReads, priorWrites]);
+    await revoke.click();
+    await page.getByRole('alert').filter({ hasText: '读取续作授权范围失败' }).waitFor();
+    expect(await counters()).toEqual([priorReads + 1, priorWrites + 1]);
+    expect(await page.getByRole('button', { name: '保存续作授权' }).count()).toBe(0);
+    await page.getByRole('button', { name: '重试读取续作授权范围' }).click();
+    await page.getByRole('button', { name: '保存续作授权' }).waitFor();
+    expect(await counters()).toEqual([priorReads + 2, priorWrites + 1]);
   } finally {
     await browser.close();
   }
