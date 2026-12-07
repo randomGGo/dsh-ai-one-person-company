@@ -127,6 +127,7 @@ it('tells the executor that result JSON follows real work and reports only autho
   expect(context).toContain('目标不明确或工具未获授权时停止并如实报告阻塞');
   expect(context).toContain('成功写入并回读确认必交文件后，下一步直接返回最终JSON');
   expect(context).toContain('把它写为未验证并提交已完成的部分');
+  expect(context).toContain('独立复核及其意见由后续复核任务完成');
 });
 
 it('freezes only the accepted immediate predecessor summary into the matching executor attempt', async () => {

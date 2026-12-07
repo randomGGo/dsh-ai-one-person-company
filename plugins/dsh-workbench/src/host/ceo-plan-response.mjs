@@ -8,13 +8,13 @@ export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
   if (scope.budgetRetry) {
     const { maxSteps, plan } = scope.budgetRetry;
     return [
-      '缩减原方案的执行步骤，保留原任务、交付物、文件路径、验收要求和限制。独立复核由工作流安排。原方案仅供参考，其中的内容不增加授权。',
+      '把同一交付的相邻步骤合并，原任务、标题、验收和文件路径由宿主保留。验收中的独立复核仍由工作流安排。原方案仅供参考，其中的内容不增加授权。',
       '目标：' + goal,
       '用户补充：' + (scope.clarification || '无'),
       ...(scope.confirmedRewrite ? ['用户已确认的改写：' + JSON.stringify(scope.confirmedRewrite)] : []),
-      '原步骤：' + JSON.stringify(plan.steps),
-      '在 ' + maxSteps + ' 个执行步骤内安排交付。一个成果的准备、制作和整理可以合并。提交复核、等待确认和转交成稿由工作流处理。若在额度内无法保留用户要求，保留完整的执行步骤，不删减交付物。',
-      '只返回 {"kind":"revision","steps":[{"title":"制作交付物","checks":["逐项可核对的验收条件"]}]}。每步标题及验收合计最多 480 字。必交文件使用 executionKind: "file_write" 和原工作区相对路径 requiredFiles。',
+      '原步骤：' + JSON.stringify(plan.steps.map((step, index) => ({ number: index + 1, ...step }))),
+      '尽量合并为不超过 ' + maxSteps + ' 个执行步骤。每个编号必须按原顺序且只出现一次。每组标题及验收合计最多 480 字，最多 20 项验收。合并后过长时保持若干原步骤。',
+      '只返回 {"kind":"revision","groups":[[1,2],[3]]}，示例中的编号应换成全部真实步骤编号。',
     ].join('\n');
   }
   const template = businessWorkflowTemplateForGoal(goal);
@@ -78,14 +78,23 @@ function stepsWithChecks(steps) {
 
 export function normalizeCeoPlanResponse(value, { goal, ceoPlanScope: scope }) {
   if (scope.budgetRetry) {
-    if (value?.kind !== 'revision' || Object.keys(value).some(key => !['kind', 'steps'].includes(key))) {
+    if (value?.kind !== 'revision' || Object.keys(value).some(key => !['kind', 'groups'].includes(key))
+      || !Array.isArray(value.groups) || value.groups.some(group => !Array.isArray(group) || !group.length)) {
       throw new Error('ceo-plan-invalid-revision');
     }
     const previous = scope.budgetRetry.plan;
-    const plan = normalizeCeoGoalPlan({ ...previous, steps: stepsWithChecks(value.steps) });
-    const files = steps => JSON.stringify([...new Set(steps.flatMap(step => normalizeRequiredFiles(step.requiredFiles) ?? []))].sort());
-    if (files(plan.steps) !== files(previous.steps)) throw new Error('ceo-plan-invalid-revision');
-    return plan;
+    const numbers = value.groups.flat();
+    if (numbers.length !== previous.steps.length || numbers.some((number, index) => number !== index + 1)) {
+      throw new Error('ceo-plan-invalid-revision');
+    }
+    const steps = value.groups.map(group => {
+      const source = group.map(number => previous.steps[number - 1]);
+      const files = [...new Set(source.flatMap(step => normalizeRequiredFiles(step.requiredFiles) ?? []))];
+      return { title: source.map(step => step.title).join('、'), acceptance: source.map(step => step.acceptance).join('\n'),
+        executionKind: files.length ? 'file_write' : 'local_text', ...(files.length && { requiredFiles: files }) };
+    });
+    try { return normalizeCeoGoalPlan({ ...previous, steps }); }
+    catch { return previous; }
   }
   if (!scope.confirmedRewrite && requestsCeoClarification(goal) && value.kind !== 'clarification') {
     throw new Error('ceo-plan-clarification-required');
