@@ -4,6 +4,7 @@ import { businessWorkflowTemplateForGoal } from '../shared/business-workflow-tem
 import { canAssignCardAgent } from '../shared/saved-goal.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS } from '../shared/goal-workflow-acceptance.mjs';
+import { formatTokenUsage } from '../shared/task-telemetry.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { nativeTextAuthorizationStatus } from './actions.mjs';
 
@@ -384,10 +385,9 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
 }
 
 function CeoTokenUsage({ tokens }) {
-  const count = value => value == null ? '未提供' : value.toLocaleString('zh-CN');
   const coverage = record => `${record.knownRequests}/${record.requests} 次有回执`;
   const amount = record => record.usage
-    ? `输入 ${count(record.usage.inputTokens)} · 输出 ${count(record.usage.outputTokens)} · 总计 ${count(record.usage.totalTokens)}`
+    ? formatTokenUsage(record.usage, true)
     : '用量未提供';
   return <details className="handoff-box" aria-label="本次交办 Token 用量">
     <summary>交办 Token 用量 · {amount(tokens)}{tokens.status === 'partial' && '（部分记录）'}
