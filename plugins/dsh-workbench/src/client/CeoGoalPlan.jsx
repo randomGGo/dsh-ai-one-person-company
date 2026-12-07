@@ -359,6 +359,10 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       <p role="status">{planState.receipt.firstTaskId ? '方案已落实到任务。' : '方案已保存，可查看任务和待处理事项。'}</p>
       <CeoPlanProgress progress={planState.executionProgress} adapter={adapter} />
       {planState.progress?.sessionId && <CeoPlanProgress progress={planState.progress} adapter={adapter} label="CEO 拟案会话" />}
+      {button('核对方案进度', () => operate(async () => {
+        await check();
+        setProgressCheckedAt(new Date());
+      }))}
       {button(planState.receipt.firstTaskId ? '查看第一步任务' : '查看任务与方案', event => {
         const trigger = event.currentTarget;
         return operate(() => onApplied(planState.receipt, trigger));
@@ -436,9 +440,12 @@ function CeoPlanProgress({ progress, checkedAt = null, adapter, label = '任务�
     pending_authorization: '等待本任务所需授权',
   };
   const reviewPhase = progress.role === 'reviewer' ? { running: '正在复核', completed: '复核会话已结束' }[progress.phase] : null;
+  const missingResult = progress.resultMissing
+    ? (progress.role === 'reviewer' ? '复核回合已结束，未收到复核结论' : 'DSH 回合已结束，未收到任务结果正文')
+    : null;
   const staffingPhase = label === '人事查岗进度' && progress.phase === 'completed' ? '查岗已完成' : null;
   return <section aria-label={label} className="ceo-plan-progress">
-    <p role="status">{staffingPhase ?? reviewPhase ?? phaseLabels[progress.phase] ?? progress.phase}{progress.agentName ? ` · ${progress.agentName}` : ''}</p>
+    <p role="status">{missingResult ?? staffingPhase ?? reviewPhase ?? phaseLabels[progress.phase] ?? progress.phase}{progress.agentName ? ` · ${progress.agentName}` : ''}</p>
     {checkedAt && <small>已核对进度 · {checkedAt.toLocaleTimeString()}</small>}
     {progress.sessionId && <>
       <button type="button" className="button" disabled={opening || typeof adapter.openHandoffSession !== 'function'} onClick={async () => {
@@ -477,6 +484,7 @@ function CeoAutomationProgress({ automation, staffing, adapter }) {
     'video-output-unavailable': '当前 DSH 未连接可用的视频剪辑或渲染工具。原目标和方案已保留，成片任务尚未启动。',
     'independent-review-did-not-accept': '独立复核尚未通过，请查看原复核会话。',
     'independent-review-result-unknown': '独立复核结果待核实，请查看原复核会话。',
+    'stage-failed': '当前步骤未完成，可在原任务中核对已有成果和会话。',
     'progress-unconfirmed': '执行状态暂时无法确认，可核对原任务记录。',
   };
   return <section aria-label="自动安排进度">

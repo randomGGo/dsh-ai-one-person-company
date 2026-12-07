@@ -565,6 +565,23 @@ describe('DSH execution adapter', () => {
     expect(store.getCard(card.id).metrics[0].source).toBe('manual');
   });
 
+  it('reports a completed DSH round with no final text without accepting the non-text content', async () => {
+    const requestId = 'review-request';
+    const failed = [];
+    const completed = [];
+    const collect = createEventCollector({ requestId, snapshot: {},
+      complete: (result) => completed.push(result), fail: (error, diagnostic) => failed.push({ error, diagnostic }) });
+    await collect({ type: 'turn/start', seq: 1, data: { turn: 1 } });
+    await collect({ type: 'user/message', seq: 2, data: { source: { kind: 'user', rpcId: requestId } } });
+    await collect({ type: 'assistant/message', seq: 3, data: { turn: 1, message: {
+      content: [{ type: 'thinking', thinking: 'fixture reasoning only' }],
+    } } });
+    await collect({ type: 'turn/end', seq: 4, data: { turn: 1, reason: { kind: 'completed' } } });
+    expect(completed).toEqual([]);
+    expect(failed).toEqual([{ error: 'DSH 回合已结束，未收到任务结果正文。',
+      diagnostic: expect.objectContaining({ reasonKind: 'completed', code: 'RESULT_TEXT_MISSING' }) }]);
+  });
+
   it('freezes direct-query purpose and rejects metric output while preserving ordinary signatures', async () => {
     const { store } = openStore();
     const { card, handoff } = await createHandoff(store);

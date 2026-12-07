@@ -35,6 +35,8 @@ it('keeps progress visible after a status check and opens the linked DSH session
         const routing = { kind: 'software', projectName: '代码项目' };
         let state = { status: 'working', handoffId: progress.handoffId, progress, routing };
         window.applyPlan = () => { state = { ...state, status: 'applied', businessName: '合成库存项目', receipt: { firstTaskId: 'first-task' } }; };
+        window.failReview = () => { state = { ...state, automation: { status: 'blocked', reason: 'stage-failed' },
+          executionProgress: { role: 'reviewer', phase: 'failed', resultMissing: true, handoffId: 'review-task', sessionId: 'review-session' } }; };
         const adapter = {
           getCeoGoalPlan: async () => state,
           refreshHandoff: async () => ({}),
@@ -55,6 +57,12 @@ it('keeps progress visible after a status check and opens the linked DSH session
     await page.evaluate(() => window.applyPlan());
     await page.getByRole('button', { name: '核对方案进度' }).click();
     await page.getByText('业务归属 · 合成库存项目', { exact: true }).waitFor();
+    await page.evaluate(() => window.failReview());
+    await page.getByRole('button', { name: '核对方案进度' }).click();
+    const review = page.getByRole('region', { name: '任务进度', exact: true });
+    await review.getByText('复核回合已结束，未收到复核结论', { exact: true }).waitFor();
+    await review.getByRole('button', { name: '打开 DSH 会话' }).click();
+    await page.waitForFunction(() => window.openedHandoffId === 'review-task');
   });
 });
 

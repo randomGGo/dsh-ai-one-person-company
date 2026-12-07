@@ -31,6 +31,7 @@ export function createCeoGoalAutomation({
     const sessionCreated = execution.sessionId && store.getAgentSessionState({ employeeId: task.agentId, taskId: task.id })
       ?.some(binding => binding.isCurrent && binding.sessionId === execution.sessionId);
     return { handoffId: task.id, phase: execution.status, agentName: task.snapshot.agent?.name ?? null,
+      ...(execution.status === 'failed' && execution.diagnostic?.code === 'RESULT_TEXT_MISSING' ? { resultMissing: true } : {}),
       ...(sessionCreated ? { sessionId: execution.sessionId } : {}) };
   }
 
@@ -108,8 +109,9 @@ export function createCeoGoalAutomation({
       const executionProgress = stageProgress && { ...stageProgress, role: reviewId ? 'reviewer' : 'executor' };
       const grant = continuation.get(state.receipt.handoffId);
       if (grant && row.pause_reason !== 'progress-unconfirmed') {
+        const stageBlocked = grant.reason === 'stage-failed' || grant.reason?.startsWith('independent-review');
         automationState = { status: grant.status === 'complete' ? 'awaiting-acceptance'
-          : grant.status === 'active' ? 'in-progress' : grant.reason?.startsWith('independent-review') ? 'blocked' : 'needs-approval',
+          : grant.status === 'active' ? 'in-progress' : stageBlocked ? 'blocked' : 'needs-approval',
           reason: grant.reason ?? null };
       } else if (!row.pause_reason) {
         automationState = advancing.has(targetId) ? { status: 'in-progress' } : { status: 'blocked', reason: 'progress-unconfirmed' };
