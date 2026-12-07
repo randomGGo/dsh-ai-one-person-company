@@ -1,4 +1,4 @@
-import { CEO_BUSINESS_CLARIFICATION, ceoBusinessChoiceNames, normalizeCeoGoalPlan, requestsCeoClarification } from '../shared/ceo-goal-plan.mjs';
+import { CEO_BUSINESS_CLARIFICATION, ceoBusinessChoiceNames, ceoGoalRequiresSeparateSteps, normalizeCeoGoalPlan, requestsCeoClarification } from '../shared/ceo-goal-plan.mjs';
 import { businessWorkflowTemplateForGoal } from '../shared/business-workflow-templates.mjs';
 import { normalizeRequiredFiles } from './workflow-file-delivery.mjs';
 
@@ -80,11 +80,12 @@ function stepsWithChecks(steps) {
 
 export function normalizeCeoPlanResponse(value, { goal, ceoPlanScope: scope }) {
   if (scope.budgetRetry) {
+    const previous = scope.budgetRetry.plan;
+    if (ceoGoalRequiresSeparateSteps(goal)) return previous;
     if (value?.kind !== 'revision' || Object.keys(value).some(key => !['kind', 'groups'].includes(key))
       || !Array.isArray(value.groups) || value.groups.some(group => !Array.isArray(group) || !group.length)) {
       throw new Error('ceo-plan-invalid-revision');
     }
-    const previous = scope.budgetRetry.plan;
     const numbers = value.groups.flat();
     if (numbers.length !== previous.steps.length || numbers.some((number, index) => number !== index + 1)) {
       throw new Error('ceo-plan-invalid-revision');

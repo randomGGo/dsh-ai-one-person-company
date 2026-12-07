@@ -64,6 +64,10 @@ it('only lets an automatic budget revision group existing titles, checks and req
       requiredFiles: ['first.ps1', 'second.ps1'] }],
   });
   expect(() => normalizeCeoPlanResponse({ ...revision, cardId: 'other-card' }, snapshot)).toThrow('ceo-plan-invalid-revision');
+  for (const goal of ['第二步换一个 DSH 会话读取原文件', '第一步独立复核通过后，第二步再写说明']) {
+    expect(normalizeCeoPlanResponse(revision, { ...snapshot, goal })).toEqual(snapshot.ceoPlanScope.budgetRetry.plan);
+  }
+  expect(normalizeCeoPlanResponse(revision, { ...snapshot, goal: '交付两个脚本。不用换一个 DSH 会话。' }).steps).toHaveLength(1);
   for (const groups of [[[1]], [[1, 1]], [[2, 1]], [[1], []]]) {
     expect(() => normalizeCeoPlanResponse({ ...revision, groups }, snapshot))
       .toThrow('ceo-plan-invalid-revision');

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ORG_LIMITS } from '../../../../src/shared/org-types.ts';
 import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
-import { canRetryCeoBusiness } from '../shared/ceo-goal-plan.mjs';
+import { canRetryCeoBusiness, ceoGoalRequiresSeparateSteps } from '../shared/ceo-goal-plan.mjs';
 import { canAssignCardAgent } from '../shared/saved-goal.mjs';
 import { PREVIEW_TASK_WORKFLOW_AGENT_ID } from './preview-company-roles.mjs';
 import { canExecuteCeoSpecialty, ceoGoalRequiresDecision, ceoStaffingRole } from './ceo-goal-routing.mjs';
@@ -280,7 +280,7 @@ export function createCeoGoalAutomation({
     }
     if (scope.routing?.requiresVideoOutput) { markPaused.run('video-output-unavailable', targetId); return; }
     const perStep = minimumRoutineStepRequests(workspaceNeeded);
-    if (!row.staff_handoff_id && !state.staffedOwnerId && !scope.businessRetry && !scope.budgetRetry
+    if (!row.staff_handoff_id && !state.staffedOwnerId && !scope.businessRetry && !scope.budgetRetry && !ceoGoalRequiresSeparateSteps(goal)
       && proposal.steps.length * perStep > ROUTINE_MODEL_REQUESTS) {
       const maxReplannedSteps = Math.floor((ROUTINE_MODEL_REQUESTS - 1) / perStep);
       const retried = replacePlan(targetId, row.plan_handoff_id, scope.clarification, maxReplannedSteps);
