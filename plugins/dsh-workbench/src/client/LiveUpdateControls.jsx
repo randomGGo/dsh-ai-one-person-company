@@ -50,7 +50,7 @@ const ACTIVITY_REASONS = new Set([
 ]);
 
 export function LiveUpdateControls({ connection, candidate, clientBuildTime, disabled = false, allowRefresh = true,
-  compactBeforeInstall = false, operationRequest = null, onOpenRecoveryGuide }) {
+  compactBeforeInstall = false, operationRequest = null, onOpenRecoveryGuide, onReviewTasks, needsTaskReview = false }) {
   const [state, setState] = useState(null);
   const [readProblem, setReadProblem] = useState(null);
   const [check, setCheck] = useState(0);
@@ -58,6 +58,8 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
   const current = useRef(null);
   const lastAppliedDigest = useRef(null);
   const operationPending = useRef(false);
+  const reviewTasks = useRef(onReviewTasks);
+  reviewTasks.current = onReviewTasks;
 
   useEffect(() => {
     const token = {};
@@ -74,6 +76,9 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
         operationPending.current = retry || value?.recoveryRequired === true;
         setState(value);
         setReadProblem(null);
+        if (value?.status === 'cancelled' && (value.reason === 'live-update-workspace-not-ready' || ACTIVITY_REASONS.has(value.reason))) {
+          void reviewTasks.current?.();
+        }
       } catch {
         if (current.current !== token) return;
         consecutiveFailures += 1;
@@ -146,6 +151,7 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
       : outcomeMessage || recovery || readProblem ? <span role="status">
       {readProblem === 'connection' ? '暂时无法连接更新服务。请在插件管理中确认更新协调插件已启用，再刷新升级状态。'
         : readProblem === 'result' ? '暂时无法确认升级结果。请刷新升级状态。'
+        : needsTaskReview && (workspaceCheckFailed || waitingForWork) ? '请打开下方中断的原任务核对执行结果，再试升级。'
         : outcomeMessage || '有一项升级尚未完成，可恢复工作台。'}
     </span> : <span>升级期间工作台会短暂停止操作。请先保存其他窗口里的草稿。</span>}
     <div className="release-update-actions">
