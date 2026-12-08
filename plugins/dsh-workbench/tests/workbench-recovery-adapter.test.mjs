@@ -410,7 +410,9 @@ describe('WorkbenchRecoveryAdapter', () => {
     const invalidDate = stoppedCheckpointRecord(randomUUID(), 'recovery-card', { createdAt: 'unknown-time' });
     const awaitingReview = stoppedCheckpointRecord(randomUUID(), 'recovery-card');
     awaitingReview.value.sourceEvidence.review = { status: 'pending_review' };
-    const sources = [running, incomplete, signedOff, invalidDate, awaitingReview];
+    const archived = stoppedCheckpointRecord(randomUUID(), 'recovery-card');
+    archived.value.sourceEvidence.sourceState = { kind: 'checkpoint', status: 'archived' };
+    const sources = [running, incomplete, signedOff, invalidDate, awaitingReview, archived];
     await new WorkbenchRecoveryAdapter(store).applyRecords({ mode: 'incremental', scopes: ['tasks'], records: sources, confirmed: true,
       archiveBindingId: binding.bindingId, sourceManifestDigest: 'f'.repeat(64) });
     for (const source of sources) {

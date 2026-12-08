@@ -1887,12 +1887,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setComposerFixedCard(true);
     setComposerOpen(true);
     setActiveTab('todo');
+    return true;
   };
 
   const openOperatingHandoff = (card, proposedGoal) => {
     if (busyRef.current || hasUnsavedDraft) { setError('请先处理当前草稿，再打开此项目交办。'); return; }
-    startCardHandoff(card);
+    if (!startCardHandoff(card)) return false;
     setGoal(String(proposedGoal).slice(0, 500));
+    return true;
   };
 
   const useDouyinProjectDraft = (draft) => {
@@ -5302,8 +5304,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 onStateChanged={() => { refreshOperatingAttention(); refreshCapabilities(); }}
                 defaultRepository={builtinGitHub ? RELEASE_REPOSITORY : undefined}
                 version={profile?.capabilities.find(item => item.capability === 'github')?.version ?? 2}
-                onCreateSuggestionHandoff={({ title, body, repository, evidence }) => openOperatingHandoff(card,
-                  [title, body, repository, ...evidence.map(item => item.url ?? item.source ?? '')].filter(Boolean).join('\n'))} />}
+                onOpenSuggestionHandoff={goal => openOperatingHandoff(card, goal)} />}
             {profile?.capabilities.some(item => item.capability === 'douyin') && workspace.douyinObservationCapability === true &&
               <ProjectDouyin key={card.id} adapter={adapter} card={card} onAction={openOperatingHandoff} onStateChanged={refreshOperatingAttention}
                 onCreateHandoffDraft={useDouyinProjectDraft} onViewLinkedHandoff={viewDouyinHandoff} />}

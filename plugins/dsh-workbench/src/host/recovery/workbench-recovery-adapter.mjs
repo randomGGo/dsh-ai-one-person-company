@@ -195,6 +195,7 @@ function recoveryContinuationBlockers(item, referenceChecks) {
   if (!UUID.test(item.id ?? '')) blockers.push('原任务编号不是可信 UUID');
   if (!['failed', 'interrupted'].includes(item.sourceStatus)
     || item.sourceEvidence?.execution?.status !== item.sourceStatus) blockers.push('来源任务没有明确停止状态');
+  if (['archived', 'deleted'].includes(item.sourceEvidence?.sourceState?.status)) blockers.push('来源任务已归档或删除');
   const reviewStates = ['pending_review', 'pending_user', 'accepted', 'rejected'];
   if (reviewStates.includes(item.sourceEvidence?.review?.status)
     || reviewStates.includes(item.sourceEvidence?.sourceState?.status)) blockers.push('来源已进入审核或签收流程');
@@ -228,6 +229,25 @@ function sourceEvidenceForHandoff(db, row) {
       }
     } catch { /* Keep other source details if a checkpoint is unreadable. */ }
   }
+  if (!evidence.checkpoint.nextStep && exists(db, 'workbench_archive_recovery_pending_tasks')) {
+    try {
+      const saved = JSON.parse(row.snapshot_json ?? 'null')?.archiveRecovery;
+      if (saved?.checkpoint) {
+        const rows = db.prepare(`SELECT source_task_id AS id,source_status AS sourceStatus,goal,card_id AS cardId,source_created_at AS createdAt,reason,
+          source_evidence_json AS sourceEvidenceJson,source_binding_id AS sourceBindingId,source_manifest_digest AS sourceManifestDigest
+          FROM workbench_archive_recovery_pending_tasks WHERE source_task_id=? AND source_binding_id=? AND source_manifest_digest=?`)
+          .all(row.id, saved.sourceBindingId, saved.sourceManifestDigest);
+        for (const { sourceEvidenceJson, ...item } of rows) {
+          const { sourceEvidence } = readStoredRecoveryEvidence(sourceEvidenceJson);
+          if (recoveryEvidenceDigest({ ...item, sourceEvidence }) !== saved.evidenceDigest) continue;
+          evidence.checkpoint = { ...sourceEvidence.checkpoint, ...saved.checkpoint };
+          evidence.sourceState = { kind: 'checkpoint', status: 'in_progress' };
+          evidence.deliverables = [...sourceEvidence.deliverables];
+          break;
+        }
+      }
+    } catch { /* Keep current state readable even if previously imported evidence is missing. */ }
+  }
   if (timestampIsValid(row.execution_completed_at)) evidence.execution.completedAt = row.execution_completed_at;
   try {
     const result = JSON.parse(row.execution_result_json ?? 'null');
@@ -252,6 +272,10 @@ function sourceEvidenceForHandoff(db, row) {
         if (Array.isArray(files)) evidence.deliverables.push(...files.map(file => ({ path: file.path, digest: file.digest, status: file.status })));
       } catch { /* Ignore malformed snapshots; never copy previews or bindings. */ }
     }
+  }
+  if (exists(db, 'workbench_task_archive')) {
+    const archived = db.prepare("SELECT disposition FROM workbench_task_archive WHERE kind='handoff' AND task_id=?").get(row.id);
+    if (archived) evidence.sourceState.status = archived.disposition;
   }
   return sanitizeSourceEvidence(evidence);
 }

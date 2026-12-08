@@ -9,7 +9,7 @@ function list(value) {
 }
 
 export function GitHubProjectObservations({ adapter, projectId, cardId, revision = 0, version = 2, defaultRepository, formatDate,
-  onCreateSuggestionHandoff, onStateChanged }) {
+  onOpenSuggestionHandoff, onStateChanged }) {
   const [binding, setBinding] = useState(null);
   const [observations, setObservations] = useState(null);
   const [sources, setSources] = useState([]);
@@ -84,15 +84,18 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
     setSuggestionBody(`请根据以下已读取证据判断是否需要后续行动：\n${evidence.length ? evidence.map(item => `- ${item}`).join('\n') : '- 暂无已读取的观察数据'}`);
   };
 
-  const submitSuggestion = () => run(async () => {
-    if (typeof onCreateSuggestionHandoff !== 'function') throw new Error('github-project-suggestion-unavailable');
-    const evidence = Object.entries(metrics).map(([metric, item]) => ({
-      metric, capturedAt: item.capturedAt, source: metric === 'stars' ? item.data?.url
-        : metric === 'releases' ? item.data?.[0]?.url : metric === 'feedback' ? item.data?.[0]?.url : source,
-    }));
-    await onCreateSuggestionHandoff({ projectId, cardId, repository: source,
-      title: suggestionTitle.trim(), body: suggestionBody.trim(), evidence });
-  }, '已提交到原项目交办。');
+  const openSuggestionHandoff = () => {
+    const observedAt = Object.entries(metrics).filter(([, item]) => item.capturedAt)
+      .map(([metric, item]) => `${METRIC_LABELS[metric]} ${item.capturedAt}`).join(' · ');
+    const goal = [suggestionTitle.trim(), source, observedAt, suggestionBody.trim()].filter(Boolean).join('\n');
+    if (goal.length > 500) {
+      setNotice('交办目标最多 500 字。请精简标题或建议后再打开，保留仓库和取数时间。');
+      return;
+    }
+    if (!onOpenSuggestionHandoff?.(goal)) {
+      setNotice('未打开项目交办。请先核对当前草稿或项目负责人。');
+    }
+  };
 
   return <section className="github-upgrade-panel" aria-label="GitHub 项目观察">
     <div className="project-progress-actions">
@@ -173,8 +176,8 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
         <summary>根据观察拟一条交办建议</summary>
         <label>标题 <input value={suggestionTitle} onChange={event => setSuggestionTitle(event.target.value)} maxLength={160} /></label>
         <label>建议与依据 <textarea value={suggestionBody} onChange={event => setSuggestionBody(event.target.value)} rows={5} maxLength={4000} /></label>
-        <button className="button button-primary" type="button" disabled={busy || !suggestionTitle.trim() || !suggestionBody.trim() || !onCreateSuggestionHandoff}
-          onClick={submitSuggestion}>交给 CEO</button>
+        <button className="button button-primary" type="button" disabled={busy || !suggestionTitle.trim() || !suggestionBody.trim() || !onOpenSuggestionHandoff}
+          onClick={openSuggestionHandoff}>打开项目交办</button>
       </details>
     </>}
   </section>;

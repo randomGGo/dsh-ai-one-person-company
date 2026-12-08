@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { createArchiveWorkspace } from '../src/host/archive-workspace.mjs';
@@ -14,18 +14,27 @@ it('opens the original task from a migrated archive only after the local Owner v
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-transfer-checkpoint-'));
   const sourceDir = path.join(root, 'source');
   const targetDir = path.join(root, 'target');
+  const nextDir = path.join(root, 'next');
   const archive = path.join(root, 'archive');
   fs.mkdirSync(path.join(archive, '00-入口'), { recursive: true });
   const source = new WorkbenchStore(sourceDir);
   const target = new WorkbenchStore(targetDir);
-  let src, dst;
+  const next = new WorkbenchStore(nextDir);
+  const resultFile = '00-入口/首段.md';
+  const resultText = '已完成的隔离文字';
+  fs.writeFileSync(path.join(archive, resultFile), resultText, 'utf8');
+  let src, dst, nextRecovery;
   try {
     ensureDefaultOrganization(source);
     ensureDefaultOrganization(target);
+    ensureDefaultOrganization(next);
     const sourceArchive = createArchiveWorkspace({ store: source, stateDir: sourceDir, discoveryRoots: [] });
     const targetArchive = createArchiveWorkspace({ store: target, stateDir: targetDir, discoveryRoots: [] });
     const a = await sourceArchive.bindArchiveLocation(archive);
     const b = await targetArchive.bindArchiveLocation(archive);
+    const nextArchive = createArchiveWorkspace({ store: next, stateDir: nextDir, discoveryRoots: [] });
+    const c = await nextArchive.bindArchiveLocation(archive);
+    nextRecovery = createArchiveRecoveryWorkspace({ store: next, archiveWorkspace: nextArchive, requireOwner() {}, autoUpdate: false });
     src = createArchiveRecoveryWorkspace({ store: source, archiveWorkspace: sourceArchive, requireOwner() {}, autoUpdate: false });
     dst = createArchiveRecoveryWorkspace({ store: target, archiveWorkspace: targetArchive, requireOwner() {}, autoUpdate: false });
     const card = source.saveCard({ title: '合成迁移项目', projectName: '合成迁移项目', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
@@ -34,7 +43,10 @@ it('opens the original task from a migrated archive only after the local Owner v
       execution_session_id='source-session',execution_request_id='source-execution-request' WHERE id=?`).run(old.id);
     source.db.exec('CREATE TABLE IF NOT EXISTS workbench_context_governance(handoff_id TEXT PRIMARY KEY,version INTEGER,checkpoint_json TEXT,updated_at TEXT)');
     source.db.prepare('INSERT INTO workbench_context_governance(handoff_id,version,checkpoint_json,updated_at) VALUES(?,1,?,?)')
-      .run(old.id, JSON.stringify({ stage: ' 已完成第一段 ', progress: '已保存第一段文字', nextStep: ' 从第二段继续 ' }), old.createdAt);
+      .run(old.id, JSON.stringify({ stage: ' 已完成第一段 ', progress: '已保存第一段文字', nextStep: ' 从第二段继续 ', evidenceRefs: [resultFile] }), old.createdAt);
+    source.db.exec('CREATE TABLE IF NOT EXISTS workbench_workflow_delivery_snapshots(id TEXT PRIMARY KEY,source_handoff_id TEXT NOT NULL,binding_json TEXT NOT NULL,files_json TEXT NOT NULL) STRICT');
+    source.db.prepare('INSERT INTO workbench_workflow_delivery_snapshots VALUES(?,?,?,?)').run(randomUUID(), old.id, '{}',
+      JSON.stringify([{ path: resultFile, status: 'verified', digest: createHash('sha256').update(resultText).digest('hex') }]));
     const scopes = ['projects', 'tasks'];
     const backed = await src.actions.backupArchiveRecovery({ bindingId: a.bindingId, scopes });
     await dst.actions.restoreArchiveRecovery({ bindingId: b.bindingId, scopes, mode: 'incremental', confirmed: true,
@@ -53,9 +65,23 @@ it('opens the original task from a migrated archive only after the local Owner v
     expect(buildExecutionPrompt(fresh.snapshot)).toContain('从第二段继续');
     expect((await dst.actions.prepareArchiveRecoveryTaskContinuation({ ...input, sourceStoppedConfirmed: true })).requestId).toBe(fresh.requestId);
     expect(target.db.prepare('SELECT count(*) AS count FROM workbench_handoffs WHERE id=?').get(old.id).count).toBe(1);
+
+    target.db.prepare("UPDATE workbench_handoffs SET execution_status='interrupted' WHERE id=?").run(old.id);
+    const reExported = await dst.actions.backupArchiveRecovery({ bindingId: b.bindingId, scopes, fingerprint: backed.manifest.fingerprint });
+    await nextRecovery.actions.restoreArchiveRecovery({ bindingId: c.bindingId, scopes, mode: 'incremental', confirmed: true,
+      fingerprint: reExported.manifest.fingerprint });
+    const reImported = await nextRecovery.actions.listArchiveRecoveryEvidence({ bindingId: c.bindingId });
+    const newest = reImported.tasks.find(task => task.id === old.id && task.sourceManifestDigest === reExported.manifest.fingerprint);
+    const reimportInput = { bindingId: c.bindingId, taskId: old.id, sourceBindingId: newest.sourceBindingId,
+      sourceManifestDigest: newest.sourceManifestDigest, expectedEvidenceDigest: newest.evidenceDigest, sourceStoppedConfirmed: true };
+    const continuedEvidence = await nextRecovery.actions.readArchiveRecoveryEvidenceTask(reimportInput);
+    expect(continuedEvidence).toMatchObject({ continuationReady: true, referenceChecks: [{ path: resultFile, verified: true }],
+      sourceEvidence: { checkpoint: { stage: '已完成第一段', nextStep: '从第二段继续' } } });
+    expect((await nextRecovery.actions.prepareArchiveRecoveryTaskContinuation(reimportInput)).id).toBe(old.id);
+    expect(next.getNativeTextAuthorization(old.id)).toBeNull();
   } finally {
-    await src?.close(); await dst?.close();
-    source.close(); target.close();
+    await src?.close(); await dst?.close(); await nextRecovery?.close();
+    source.close(); target.close(); next.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
