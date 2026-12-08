@@ -352,6 +352,47 @@ describe('LocalReleaseCenter update lifecycle', () => {
     } finally { await context.close(); }
   });
 
+
+  it('downloads and applies the confirmed online version from one upgrade click', async () => {
+    const name = 'one-click-online-update';
+    const digest = `sha256:${'a'.repeat(64)}`;
+    const available = { operationStatus: 'idle', channel: 'stable', currentVersion: '1.0.0',
+      latest: { version: '1.1.0', channel: 'stable', status: 'available' }, lastCheckOutcome: 'checked', updateAvailable: true,
+      dshCompatibility: '0.2.2-rc.5' };
+    const staged = { ...available, updateAvailable: false, stagedVersionRelation: 'newer',
+      latest: { ...available.latest, status: 'downloaded-and-verified' },
+      staged: { version: '1.1.0', channel: 'stable', status: 'pending-safe-install', archiveDigest: digest,
+        sourceVerification: 'github-release-metadata-and-asset-digest', receipt: { dshCompatibility: '0.2.2-rc.5', reviewedRecovery: true } } };
+    const states = new Map([[name, available]]);
+    const pendingDownload = Promise.withResolvers();
+    const { context, page, actionCalls } = await createHarness(states, new Map(), new Set(), new Map([[name, pendingDownload]]));
+    const applied = [];
+    let status = { status: 'idle' };
+    try {
+      await page.exposeFunction('readOnlineInstallStatus', () => status);
+      await page.exposeFunction('applyOnlineInstall', (digest) => {
+        applied.push(digest);
+        status = { status: 'accepted', recoveryRequired: false };
+        return { status: 'running' };
+      });
+      await page.evaluate((key) => {
+        const adapter = window.makeReleaseAdapter(key);
+        adapter.refreshUpdateMetadata = adapter.getUpdateState;
+        adapter.liveUpdate = { getStatus: window.readOnlineInstallStatus, applyStagedUpdate: window.applyOnlineInstall };
+        window.mountReleaseCenter(adapter);
+      }, name);
+      await page.getByRole('button', { name: '升级到 1.1.0', exact: true }).click();
+      await expect.poll(() => actionCalls.get(name)).toBe(1);
+      expect(applied).toEqual([]);
+      await page.getByRole('progressbar', { name: '正在准备下载…' }).waitFor();
+      states.set(name, staged);
+      pendingDownload.resolve(staged);
+      await expect.poll(() => applied).toEqual([digest]);
+      await page.getByRole('button', { name: '刷新 DSH 页面' }).waitFor();
+      expect(await page.getByRole('button', { name: '升级到 1.1.0', exact: true }).count()).toBe(0);
+    } finally { await context.close(); }
+  });
+
   it('keeps idle coordinator checks under installation help and promotes an active recovery', async () => {
     const name = 'missing-update-coordinator';
     const { context, page, actionCalls } = await createHarness(new Map([[name, {

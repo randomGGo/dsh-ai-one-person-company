@@ -47,6 +47,14 @@ function confirmedRelease(state) {
     && ['up-to-date', 'available', 'downloaded-and-verified'].includes(latest.status) ? latest : null;
 }
 
+function verifiedInstallCandidate(state) {
+  const staged = state?.staged;
+  return staged?.status === 'pending-safe-install' && state.stagedVersionRelation === 'newer'
+    && staged.channel === state.channel && staged.receipt?.dshCompatibility === state.dshCompatibility
+    && Boolean(state.dshCompatibility) && staged.sourceVerification === 'github-release-metadata-and-asset-digest'
+    && staged.receipt?.reviewedRecovery === true && /^sha256:[a-f0-9]{64}$/.test(staged.archiveDigest ?? '') ? staged : null;
+}
+
 const readUpdateState = (adapter, controller) => readWithDeadline(() => adapter.getUpdateState(), controller);
 const updateStateReadError = (error) => error?.name === 'TimeoutError' ? '获取更新状态超时。' : '暂时无法获取更新状态。';
 
@@ -88,6 +96,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const [pendingUpdateOperation, setPendingUpdateOperation] = useState(null);
   const [updatePollRevision, setUpdatePollRevision] = useState(0);
   const [retryRevision, setRetryRevision] = useState(0);
+  const [liveUpdateRequest, setLiveUpdateRequest] = useState(null);
   const updateGeneration = useRef(0);
   const updateReadSequence = useRef(0);
   const ownUpdateOperationStartedAt = useRef(0);
@@ -119,10 +128,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const checkedRelease = confirmedRelease(visibleUpdateState);
   const stagedDsh = staged?.receipt?.dshCompatibility;
   const incompatibleDsh = stagedDsh && visibleUpdateState?.dshCompatibility && stagedDsh !== visibleUpdateState.dshCompatibility;
-  const liveCandidate = staged?.status === 'pending-safe-install' && visibleUpdateState.stagedVersionRelation === 'newer'
-    && staged.channel === visibleUpdateState.channel && stagedDsh && stagedDsh === visibleUpdateState.dshCompatibility
-    && staged.sourceVerification === 'github-release-metadata-and-asset-digest' && staged.receipt?.reviewedRecovery === true
-    && /^sha256:[a-f0-9]{64}$/.test(staged.archiveDigest ?? '') ? staged : null;
+  const liveCandidate = verifiedInstallCandidate(visibleUpdateState);
   const canVerifyImportedPackage = visibleUpdateState?.importedPackageVerificationAvailable === true
     && typeof adapter.verifyImportedUpdatePackage === 'function' && staged?.status === 'pending-safe-install-source-unverified'
     && !staged.archiveDigest && visibleUpdateState.stagedVersionRelation === 'newer' && staged.channel === visibleUpdateState.channel
@@ -371,6 +377,24 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
     }
   };
 
+  const downloadTarget = !redownload && typeof adapter.liveUpdate?.applyStagedUpdate === 'function' ? checkedRelease : null;
+
+  const downloadUpdate = async () => {
+    const downloaded = await adapter.checkForUpdates();
+    if (!downloadTarget) return downloaded;
+    const candidate = verifiedInstallCandidate(downloaded);
+    if (!candidate) return downloaded;
+    if (candidate.version !== downloadTarget.version || candidate.channel !== downloadTarget.channel) {
+      return { ...downloaded, message: '发行版本已变化。请核对版本后再升级。' };
+    }
+    const result = await adapter.liveUpdate.applyStagedUpdate(candidate.archiveDigest);
+    setLiveUpdateRequest({ digest: candidate.archiveDigest });
+    if (!['running', 'accepted'].includes(result?.status)) {
+      return { ...downloaded, message: '更新包已校验。请查看下方的升级状态。' };
+    }
+    return { ...downloaded, message: '更新包已校验，正在升级。' };
+  };
+
   const checkVersion = () => {
     if (metadataInFlight.current?.adapter === adapter && metadataInFlight.current.generation === updateGeneration.current) return;
     if (waitingToRetry) return;
@@ -584,8 +608,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
               if (!onlineUpdateDisabled) checkVersion();
             }}>检查更新</button>
             {showDownload && !waitingToRetry && <button ref={attachDownloadButton} className={redownload || canVerifyImportedPackage ? 'button' : 'button button-primary'} type="button" aria-disabled={onlineUpdateDisabled} onClick={() => {
-              if (!onlineUpdateDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'preparing-download');
-            }}>{redownload ? '重新下载' : '下载更新'}</button>}
+              if (!onlineUpdateDisabled) void runUpdateAction(downloadUpdate, 'preparing-download');
+            }}>{downloadTarget ? `升级到 ${downloadTarget.version}` : redownload ? '重新下载' : '下载更新'}</button>}
           </> : <>
             <button ref={checkButton} className={installAction || canVerifyImportedPackage || showLegacyUpgradeHelp || rateLimitNotice ? 'button' : 'button button-primary'} type="button" aria-disabled={onlineUpdateDisabled} onClick={() => {
               if (!onlineUpdateDisabled) void runUpdateAction(() => adapter.checkForUpdates(), 'checking');
@@ -627,7 +651,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
           {!liveCandidate && !incompatibleDsh && <span>{stagedUsage(staged, visibleUpdateState)}</span>}
         </div>}
         {active && adapter.liveUpdate && <LiveUpdateControls connection={adapter.liveUpdate} candidate={liveCandidate}
-          clientBuildTime={builtAt} disabled={updateControlsDisabled} compactBeforeInstall onOpenRecoveryGuide={openRecoveryGuide} />}
+          clientBuildTime={builtAt} disabled={updateControlsDisabled} compactBeforeInstall
+          operationRequest={liveUpdateRequest} onOpenRecoveryGuide={openRecoveryGuide} />}
         <details className="release-options" ref={options}>
           <summary>高级选项与诊断</summary>
           <div className="release-options-content">

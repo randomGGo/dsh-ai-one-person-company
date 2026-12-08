@@ -46,7 +46,7 @@ const ACTIVITY_REASONS = new Set([
 ]);
 
 export function LiveUpdateControls({ connection, candidate, clientBuildTime, disabled = false, allowRefresh = true,
-  compactBeforeInstall = false, onOpenRecoveryGuide }) {
+  compactBeforeInstall = false, operationRequest = null, onOpenRecoveryGuide }) {
   const [state, setState] = useState(null);
   const [readProblem, setReadProblem] = useState(null);
   const [check, setCheck] = useState(0);
@@ -85,7 +85,7 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
       if (current.current === token) current.current = null;
       window.clearTimeout(timer);
     };
-  }, [connection, check]);
+  }, [connection, check, operationRequest]);
 
   useEffect(() => {
     setState(null);
@@ -146,7 +146,7 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
     </span> : <span>升级期间工作台会短暂停止操作。请先保存其他窗口里的草稿。</span>}
     <div className="release-update-actions">
       {workspaceCheckFailed && onOpenRecoveryGuide && <button className="button button-primary" type="button" onClick={onOpenRecoveryGuide}>查看处理办法</button>}
-      {candidate && !previouslyRestored && !recovery && !applyBlocked && !(state?.status === 'accepted' && candidate.archiveDigest === lastAppliedDigest.current) && <button className={workspaceCheckFailed ? 'button' : 'button button-primary'} type="button"
+      {candidate && !previouslyRestored && !recovery && !applyBlocked && !(state?.status === 'accepted' && (candidate.archiveDigest === lastAppliedDigest.current || candidate.archiveDigest === operationRequest?.digest)) && <button className={workspaceCheckFailed ? 'button' : 'button button-primary'} type="button"
         disabled={disabled || inProgress || readProblem}
         onClick={() => { void run(() => connection.applyStagedUpdate(candidate.archiveDigest), candidate.archiveDigest); }}>
         升级到 {candidate.version}
