@@ -112,23 +112,52 @@ it('reads the saved plan on the same click when the individual DSH session refre
     const cached = { status: 'working', handoffId: 'planning-task',
       progress: { handoffId: 'planning-task', phase: 'running', agentName: 'CEO Agent' } };
     let mine = cached;
-    window.finishPlan = () => { mine = { status: 'applied', businessName: '库存业务',
+    const finishPlan = () => { mine = { status: 'applied', businessName: '库存业务',
       receipt: { handoffId: 'root', firstTaskId: 'executor' },
       executionProgress: { handoffId: 'executor', phase: 'running', agentName: '代码 Agent', sessionId: 'executor-session' } }; };
     window.refreshes = 0;
     const adapter = { getCeoGoalPlan: async () => mine,
-      refreshHandoff: async () => { window.refreshes++; throw new Error('测试会话刷新失败'); },
+      refreshHandoff: async () => { window.refreshes++; finishPlan(); throw new Error('测试会话刷新失败'); },
       openHandoffSession: async (id) => { window.sessionHandoff = id; } };
     createRoot(document.getElementById('root')).render(<CeoGoalPlan adapter={adapter}
       target={{ id: 'target-1', goal: '合成任务', ceoGoalProgress: cached }} agents={[]} busy={false} canRequest={true}
       onDraftChange={() => {}} onApplied={() => {}} />);
   `, async page => {
     await page.getByRole('region', { name: 'CEO 拟案进度' }).waitFor();
-    await page.evaluate(() => window.finishPlan());
     await page.getByRole('button', { name: '核对方案进度' }).click();
     await page.getByRole('status').filter({ hasText: '已核对方案状态 · 方案已保存' }).waitFor({ timeout: 1500 });
     await page.getByRole('region', { name: '任务进度', exact: true }).getByRole('button', { name: '打开 DSH 会话' }).click();
     await page.waitForFunction(() => window.refreshes === 1 && window.sessionHandoff === 'executor');
+  }, { clock: true });
+});
+
+it('shows an already saved plan on one click without waiting on the previous DSH session', async () => {
+  await withPlanPage(`
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { CeoGoalPlan } from './CeoGoalPlan.jsx';
+    const working = { status: 'working', handoffId: 'planning-task',
+      progress: { handoffId: 'planning-task', phase: 'running', agentName: 'CEO Agent' } };
+    const applied = { status: 'applied', handoffId: 'planning-task', businessName: '库存业务',
+      receipt: { handoffId: 'root', firstTaskId: 'executor' },
+      executionProgress: { handoffId: 'executor', phase: 'running', agentName: '代码 Agent', sessionId: 'executor-session' } };
+    let reads = 0;
+    const adapter = { getCeoGoalPlan: () => ++reads === 1 ? Promise.resolve(working)
+      : new Promise(resolve => { window.returnSavedPlan = () => resolve(applied); }),
+      refreshHandoff: () => new Promise(() => { window.refreshStarted = true; }),
+      openHandoffSession: async id => { window.openedHandoffId = id; } };
+    createRoot(document.getElementById('root')).render(<CeoGoalPlan adapter={adapter}
+      target={{ id: 'target-1', goal: '合成任务' }} agents={[]} busy={false} canRequest={true}
+      onDraftChange={() => {}} onApplied={() => {}} />);
+  `, async page => {
+    await page.getByRole('button', { name: '核对方案进度' }).click();
+    await page.getByText('正在核对方案进度…', { exact: true }).waitFor({ timeout: 1500 });
+    await page.getByRole('region', { name: 'CEO 拟案进度' }).getByText(/CEO Agent/u).waitFor();
+    await page.evaluate(() => window.returnSavedPlan());
+    await page.getByText('业务归属 · 库存业务', { exact: true }).waitFor({ timeout: 1500 });
+    await page.getByRole('status').filter({ hasText: '已核对方案状态 · 方案已保存' }).waitFor();
+    await page.getByRole('region', { name: '任务进度', exact: true }).getByRole('button', { name: '打开 DSH 会话' }).click();
+    await page.waitForFunction(() => window.openedHandoffId === 'executor' && !window.refreshStarted, null, { timeout: 1500 });
   }, { clock: true });
 });
 
@@ -142,7 +171,7 @@ it('keeps the last saved plan and tells the user when a cold read of an applied 
       executionProgress: { handoffId: 'executor', phase: 'completed', agentName: '代码 Agent', sessionId: 'executor-session' } };
     let count = 0;
     const adapter = { getCeoGoalPlan: async () => {
-      if (++count < 3) throw new Error('测试方案读取失败');
+      if ([1, 2, 4].includes(++count)) throw new Error('测试方案读取失败');
       return cached;
     } };
     createRoot(document.getElementById('root')).render(<CeoGoalPlan adapter={adapter}
@@ -159,6 +188,9 @@ it('keeps the last saved plan and tells the user when a cold read of an applied 
     await check.click();
     await page.getByText(/已核对方案状态 · 方案已保存/u).waitFor();
     await status.waitFor({ state: 'hidden' });
+    await check.click();
+    await status.waitFor({ timeout: 1500 });
+    if (await page.getByText(/已核对方案状态/u).count()) throw new Error('Previous check shown as successful after a failed read');
   });
 });
 

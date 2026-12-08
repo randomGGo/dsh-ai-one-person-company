@@ -16,7 +16,8 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [progressReadFailed, setProgressReadFailed] = useState(false);
-  const [progressCheckedAt, setProgressCheckedAt] = useState(null);
+  const [checkingProgress, setCheckingProgress] = useState(false);
+  const [progressCheck, setProgressCheck] = useState(null);
   const lock = useRef(false);
   const applyAttempt = useRef(null);
   const mounted = useRef(false);
@@ -100,15 +101,21 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
 
   function checkProgress(refreshSession = false) {
     return operate(async () => {
-      if (refreshSession && planState?.handoffId && typeof adapter.refreshHandoff === 'function') {
-        try { await readWithDeadline(() => adapter.refreshHandoff(planState.handoffId)); }
-        catch { /* The saved plan can still be read if the individual session refresh fails. */ }
-      }
+      setCheckingProgress(true);
+      setProgressCheck(null);
       try {
-        await check();
-        setProgressCheckedAt(new Date());
+        let current = await check();
+        if (refreshSession && current.handoffId && current.handoffId === planState.handoffId
+          && ['prepared', 'working', 'unconfirmed'].includes(current.status) && typeof adapter.refreshHandoff === 'function') {
+          try { await readWithDeadline(() => adapter.refreshHandoff(current.handoffId)); }
+          catch { /* Read the saved plan even if the session refresh fails. */ }
+          current = await check();
+        }
+        setProgressCheck({ at: new Date(), status: current.status });
       } catch {
         setProgressReadFailed(true);
+      } finally {
+        setCheckingProgress(false);
       }
     });
   }
@@ -245,7 +252,8 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     <h3 data-ceo-plan-heading tabIndex={-1} ref={planHeading}>CEO 交办方案</h3>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
     {progressReadFailed && <p role="status">暂时无法读取方案进度，已保留上次结果。{shouldPoll && '稍后自动重试。'}</p>}
-    {progressCheckedAt && <p role="status">已核对方案状态 · {progressStatusText(planState?.status)} · {progressCheckedAt.toLocaleTimeString()}</p>}
+    {checkingProgress && <p role="status">正在核对方案进度…</p>}
+    {progressCheck && <p role="status">已核对方案状态 · {progressStatusText(progressCheck.status)} · {progressCheck.at.toLocaleTimeString()}</p>}
     {planState?.routing && <p role="status">CEO 识别为{planState.routing.kind === 'video' ? '视频制作' : '软件开发'}任务。</p>}
     {planState?.businessName && <p>业务归属 · {planState.businessName}</p>}
     {planState?.tokens && <CeoTokenUsage tokens={planState.tokens} />}
@@ -275,7 +283,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       {button('请 CEO 拟方案', () => operate(() => prepare()))}
     </>}
     {planState?.status === 'prepared' && ['planning', 'staffing'].includes(planState.automation?.status) && <>
-      <CeoPlanProgress progress={planState.progress} checkedAt={progressCheckedAt} adapter={adapter} label="CEO 拟案进度" />
+      <CeoPlanProgress progress={planState.progress} checkedAt={progressCheck?.at} adapter={adapter} label="CEO 拟案进度" />
       {button('核对方案进度', () => checkProgress(true))}
     </>}
     {planState?.status === 'prepared' && scopePreview && <section aria-label="CEO 拟案授权范围">
@@ -297,7 +305,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       {button('授权并请 CEO 拟方案', () => operate(requestPlan), !canRequest)}
     </section>}
     {planState?.status === 'working' && <>
-      <CeoPlanProgress progress={planState.progress} checkedAt={progressCheckedAt} adapter={adapter} label="CEO 拟案进度" />
+      <CeoPlanProgress progress={planState.progress} checkedAt={progressCheck?.at} adapter={adapter} label="CEO 拟案进度" />
       {button('核对方案进度', () => checkProgress(true))}
     </>}
     {planState?.status === 'unconfirmed' && <>
@@ -417,7 +425,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
         return operate(() => onApplied(planState.receipt, trigger));
       })}
     </>}
-    {working && <p role="status">正在处理，请稍候…</p>}
+    {working && !checkingProgress && <p role="status">正在处理，请稍候…</p>}
   </section>{!decisionHeld && children}</>;
 }
 
