@@ -5762,6 +5762,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <strong>从协作档案恢复</strong>
           <p>上次阶段 {selectedTask.snapshot.archiveRecovery.checkpoint.stage} · 下一步 {selectedTask.snapshot.archiveRecovery.checkpoint.nextStep}</p>
           {selectedTask.snapshot.archiveRecovery.checkpoint.progress && <p>{selectedTask.snapshot.archiveRecovery.checkpoint.progress}</p>}
+          {selectedTask.snapshot.archiveRecovery.checkpoint.blockers?.length > 0 && <details><summary>上次阻塞项</summary>
+            <ul>{selectedTask.snapshot.archiveRecovery.checkpoint.blockers.map((item, index) => <li key={index}>{item}</li>)}</ul>
+          </details>}
+          {selectedTask.snapshot.archiveRecovery.checkpoint.verifiedReferences?.length > 0 && <details><summary>恢复时核对的成果引用</summary>
+            <ul>{selectedTask.snapshot.archiveRecovery.checkpoint.verifiedReferences.map(({ path }) => <li key={path}>{path}</li>)}</ul>
+          </details>}
           <small>从已核对的断点做文字续作。选择模型并重新授权后，可手动开始新的会话。</small>
           {selectedTask.execution?.status === 'pending' && <button type="button" className="button" disabled={todoBusy || hasUnsavedDraft} onClick={() => {
             const agent = workspace.agents.find(item => item.id === selectedTask.agentId && item.status === 'enabled');

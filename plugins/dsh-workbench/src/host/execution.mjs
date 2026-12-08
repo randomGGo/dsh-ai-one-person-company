@@ -53,6 +53,8 @@ export function buildExecutionPrompt(snapshot, instructions = '') {
     ...(snapshot.archiveRecovery ? [
       '这是从协作档案恢复的原任务。以下为用户确认的接续依据。请从注明的下一步开始，避免重新执行已记录的步骤。仅交付文字，metrics 必须为空。',
       JSON.stringify(snapshot.archiveRecovery.checkpoint),
+      ...(snapshot.archiveRecovery.checkpoint.verifiedReferences?.length
+        ? ['verifiedReferences 记录恢复时核对的成果路径和摘要。按这些引用说明所依据的证据；如任务仍需取得文件正文，请在成果中说明缺项。'] : []),
     ] : []),
     ...(query && snapshot.queryThread ? [`这是同一问答线程第 ${snapshot.queryThread.turnNumber} 轮；历史记录仅向模型提供最近 ${history.length} 轮问题和回答摘要。${snapshot.queryHistoryOmitted ? `更早 ${snapshot.queryHistoryOmitted} 轮未载入。` : ''}`] : []),
     ...(query ? history.flatMap((turn, index) => [`此前问题 ${index + 1}：${turn.question}`, `此前回答摘要 ${index + 1}：${turn.summary}`]) : []),

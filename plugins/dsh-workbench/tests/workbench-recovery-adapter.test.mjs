@@ -423,10 +423,12 @@ describe('WorkbenchRecoveryAdapter', () => {
       sourceStoppedConfirmed: true });
     expect(recovered).toMatchObject({ id: taskId, cardId: 'recovery-card', agentId: 'recovery-owner', execution: { status: 'pending' },
       snapshot: { archiveRecovery: { sourceBindingId: 'source-binding', sourceManifestDigest: 'a'.repeat(64), evidenceDigest: detail.evidenceDigest,
-        checkpoint: { stage: '已保存到阶段二', progress: '已完成两个合成步骤', nextStep: '继续第三个合成步骤' } } } });
+        checkpoint: { stage: '已保存到阶段二', progress: '已完成两个合成步骤', nextStep: '继续第三个合成步骤',
+          verifiedReferences: [{ path: relativePath, digest: fileDigest }] } } } });
     expect(store.db.prepare('SELECT COUNT(*) AS n FROM workbench_execution_queue').get().n).toBe(0);
     expect(store.getNativeTextAuthorization(taskId)).toBeNull();
 
+    store.db.prepare("UPDATE workbench_handoffs SET snapshot_json=json_remove(snapshot_json,'$.archiveRecovery.checkpoint.verifiedReferences') WHERE id=?").run(taskId);
     store.db.prepare("UPDATE workbench_cards SET responsible_agent_id='changed-owner' WHERE id='recovery-card'").run();
     const retry = await workspace.actions.prepareArchiveRecoveryTaskContinuation({ ...input, expectedEvidenceDigest: detail.evidenceDigest,
       sourceStoppedConfirmed: true });

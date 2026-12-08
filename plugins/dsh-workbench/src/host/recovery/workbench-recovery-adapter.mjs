@@ -207,15 +207,27 @@ function recoveryContinuationBlockers(item, referenceChecks) {
   return blockers;
 }
 
+function recoveryContinuationCheckpoint(item) {
+  const checkpoint = item.sourceEvidence?.checkpoint ?? {};
+  const paths = new Set(checkpoint.evidenceRefs);
+  const verifiedReferences = (item.referenceChecks ?? []).filter(reference =>
+    reference.verified && paths.has(reference.path) && !hasCredentialSignal(reference.path))
+    .map(({ path, digest }) => ({ path, digest }));
+  return { stage: checkpoint.stage?.trim(), progress: checkpoint.progress ?? '', nextStep: checkpoint.nextStep?.trim(),
+    ...(checkpoint.blockers?.length ? { blockers: checkpoint.blockers } : {}),
+    ...(verifiedReferences.length ? { verifiedReferences } : {}) };
+}
+
 function sameArchiveRecoveryHandoff(handoff, item, evidenceDigest) {
   const saved = handoff?.snapshot?.archiveRecovery;
-  const checkpoint = item.sourceEvidence?.checkpoint ?? {};
+  const { blockers, verifiedReferences, ...base } = recoveryContinuationCheckpoint(item);
+  const checkpoint = saved?.checkpoint;
+  const expected = checkpoint?.blockers === undefined && checkpoint?.verifiedReferences === undefined
+    ? base : { ...base, ...(blockers ? { blockers } : {}), ...(verifiedReferences ? { verifiedReferences } : {}) };
   return handoff?.id === item.id && handoff.cardId === item.cardId && handoff.goal === item.goal.trim() && handoff.createdAt === item.createdAt
     && saved?.sourceBindingId === item.sourceBindingId
     && saved?.sourceManifestDigest === item.sourceManifestDigest && saved?.evidenceDigest === evidenceDigest
-    && JSON.stringify(saved.checkpoint) === JSON.stringify({
-      stage: checkpoint.stage?.trim(), progress: checkpoint.progress ?? '', nextStep: checkpoint.nextStep?.trim(),
-    });
+    && JSON.stringify(checkpoint) === JSON.stringify(expected);
 }
 
 function sourceEvidenceForHandoff(db, row) {
@@ -1009,10 +1021,9 @@ export class WorkbenchRecoveryAdapter {
     this.store.requireEligibleAgent(agentId, card.projectName ?? null);
     if (typeof this.store.restoreArchiveHandoff !== 'function') throw new Error('recovery-task-continuation-unavailable');
 
-    const checkpoint = current.sourceEvidence.checkpoint;
     const handoff = this.store.restoreArchiveHandoff({ originalTaskId: taskId, cardId: current.cardId, agentId,
       goal: current.goal, sourceBindingId, sourceManifestDigest, evidenceDigest: expectedEvidenceDigest,
-      createdAt: current.createdAt, checkpoint: { stage: checkpoint.stage, progress: checkpoint.progress ?? '', nextStep: checkpoint.nextStep } });
+      createdAt: current.createdAt, checkpoint: recoveryContinuationCheckpoint(current) });
     if (!sameArchiveRecoveryHandoff(handoff, current, expectedEvidenceDigest)) throw new Error('recovery-task-local-conflict');
     return handoff;
   }

@@ -448,7 +448,8 @@ describe('Native text host product integration', () => {
     const followGate = { started: deferred(), release: deferred() };
     try {
       const originalTaskId = randomUUID();
-      const checkpoint = { stage: '合成首段已复核', progress: '已核对首段交付的三项记录', nextStep: '从第二段整理两项待办' };
+      const checkpoint = { stage: '合成首段已复核', progress: '已核对首段交付的三项记录', nextStep: '从第二段整理两项待办',
+        blockers: ['第二段口径待核对'], verifiedReferences: [{ path: '00-入口/合成首段.md', digest: 'c'.repeat(64) }] };
       const recovered = f.store.restoreArchiveHandoff({ originalTaskId, cardId: f.card.id, agentId: f.employee.id,
         goal: '按原编号继续整理记录', sourceBindingId: 'synthetic-restored-binding',
         sourceManifestDigest: 'a'.repeat(64), evidenceDigest: 'b'.repeat(64),
@@ -467,7 +468,7 @@ describe('Native text host product integration', () => {
       const { request, agent } = await waitForMatchingPrompt(f, starting, ({ request }) =>
         request.content.map(item => item.text).join('\n').includes(checkpoint.nextStep));
       const content = request.content.map(item => item.text).join('\n');
-      for (const item of Object.values(checkpoint)) expect(content).toContain(item);
+      expect(content).toContain(JSON.stringify(checkpoint));
       expect(content).not.toContain('SYNTHETIC_PRIVATE_MARKER');
       expect(agent.ctx.tools.restrict).toHaveBeenCalledWith({ allow: [] });
       projectPromptRequest(f, agent, request);
