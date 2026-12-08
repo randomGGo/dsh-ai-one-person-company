@@ -3,7 +3,7 @@ export function canAssignCardAgent(agent, projectName) {
 }
 
 export function savedGoalAutomaticProgress(target) {
-  if (target.handoffId) return null;
+  if (target.handoffId || target.ceoDecisionDeclined) return null;
   const plan = target.ceoGoalProgress;
   const active = ['queued', 'starting', 'running'];
   if (target.ceoActiveStage === 'staffing' || plan?.automation?.status === 'staffing' && active.includes(plan.staffingProgress?.phase)) {
@@ -16,6 +16,7 @@ export function savedGoalAutomaticProgress(target) {
 }
 
 export function savedGoalNextStep(target, cardsById, agentsById) {
+  if (target.ceoDecisionDeclined) return '已决定不执行';
   const automatic = savedGoalAutomaticProgress(target);
   if (automatic) return automatic;
   if (!target.cardId) {

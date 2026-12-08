@@ -886,6 +886,8 @@ it('records an owner decline for a paused major decision without drafting or cre
   expect(declined).toMatchObject({ handoffId: ceo.handoffId, proposal: decision.proposal,
     automation: { status: 'declined', reason: 'owner-declined' }, progress: decision.progress });
   expect(await call('declineCeoGoalDecision', selection)).toEqual(declined);
+  expect(store.listUnassignedTargets({ includeHandoffIds: true }).find(item => item.id === target.id))
+    .toMatchObject({ handoffId: null, ceoDecisionDeclined: true });
   await begin(target.id);
   expect(await read(target.id)).toEqual(declined);
   expect(() => call('prepareCeoGoalPlan', { targetId: target.id, previousHandoffId: ceo.handoffId,

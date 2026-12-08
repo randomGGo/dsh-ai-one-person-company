@@ -2808,8 +2808,10 @@ export class WorkbenchStore {
     ) AS ceo_active_stage, (
       SELECT automation.pause_reason FROM workbench_ceo_goal_automation automation
       JOIN workbench_ceo_goal_plans plan ON plan.target_id=automation.target_id AND plan.handoff_id=automation.plan_handoff_id
-      WHERE plan.target_id=target.id AND plan.receipt_json IS NOT NULL
-        AND automation.pause_reason IN ('needs-file-workspace','execution-budget')
+      WHERE plan.target_id=target.id AND (
+        plan.receipt_json IS NOT NULL AND automation.pause_reason IN ('needs-file-workspace','execution-budget')
+        OR plan.receipt_json IS NULL AND automation.pause_reason='owner-declined'
+      )
     ) AS ceo_pause_reason${hasContinuations ? `, EXISTS (
       SELECT 1 FROM workbench_goal_workflow_continuations grant_record WHERE grant_record.root_handoff_id=link.handoff_id
     ) AS ceo_continuation_issued` : ''}` : '';
@@ -2825,6 +2827,7 @@ export class WorkbenchStore {
           ...(row.ceo_active_stage && { ceoActiveStage: row.ceo_active_stage }),
           ...(row.ceo_pause_reason === 'needs-file-workspace' && { ceoWorkspaceRequired: true }),
           ...(row.ceo_pause_reason === 'execution-budget' && { ceoBudgetRequired: true }),
+          ...(row.ceo_pause_reason === 'owner-declined' && { ceoDecisionDeclined: true }),
           ...(row.ceo_pause_reason && row.ceo_continuation_issued && { ceoContinuationIssued: true }) };
       });
   }

@@ -107,11 +107,13 @@ it('opens the latest CEO task without changing the priority filter or selecting 
             targets={[{ id: 'draft', goal: '还没有安排的目标' },
               { id: 'planning', goal: '普通拟案中的目标', ceoActiveStage: 'planning' },
               { id: 'staffing', goal: '普通查岗中的目标', ceoActiveStage: 'staffing' },
+              { id: 'declined', goal: '老板已拒绝的目标', ceoDecisionDeclined: true },
               { handoffId: unrelated.id }, { handoffId: latest.id, ceoPlanApplied: true },
               { handoffId: older.id, ceoPlanApplied: true }]}
             needsWorkflowDecision={new Set([older.id])} workflowActionChildren={new Set([child.id])}
             statusForTask={() => 'completed'} completedWorkflowIds={new Set([latest.id])}
-            onOpenTask={task => { window.openedTask = task.id; }} selectedGroup={group} onGroupChange={setGroup} />;
+            onOpenTask={task => { window.openedTask = task.id; }} onOpenTarget={target => { window.openedTarget = target.id; }}
+            selectedGroup={group} onGroupChange={setGroup} />;
         }
         createRoot(document.getElementById('root')).render(<Desk />);
       `,
@@ -145,6 +147,8 @@ it('opens the latest CEO task without changing the priority filter or selecting 
     expect(await latest.count()).toBe(0);
     expect(await page.locator('[data-desk-handoff-id="latest-root"]').count()).toBe(1);
     expect(await page.locator('[data-desk-handoff-id="latest-executor"]').count()).toBe(0);
+    await page.getByRole('button', { name: /老板已拒绝的目标.*已决定不执行/u }).click();
+    expect(await page.evaluate(() => window.openedTarget)).toBe('declined');
   } finally {
     await browser.close();
   }

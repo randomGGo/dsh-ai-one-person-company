@@ -163,6 +163,10 @@ export function AssignmentTasks({ handoffs, workflowActionChildren, targets, goa
     return current;
   }, [reviewRequests]);
   const rows = [...targets.filter(target => !target.handoffId).map(target => {
+    if (target.ceoDecisionDeclined) {
+      return { key: 'target:' + target.id, goal: target.goal, group: 'done', status: '已决定不执行',
+        detail: '原方案和会话仍可查看', target };
+    }
     const automatic = savedGoalAutomaticProgress(target);
     return { key: 'target:' + target.id, goal: target.goal, group: automatic ? 'running' : 'attention',
       status: automatic ?? goalNextSteps.get(target.id), detail: '目标已保存', target };

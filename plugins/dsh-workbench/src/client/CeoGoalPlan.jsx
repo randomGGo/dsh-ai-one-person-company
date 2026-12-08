@@ -8,7 +8,7 @@ import { formatTokenUsage } from '../shared/task-telemetry.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { nativeTextAuthorizationStatus } from './actions.mjs';
 
-export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onStaffingApproved, onApplied, openWorkspaceOnNeeded = false, children }) {
+export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onStaffingApproved, onApplied, onDecisionDeclined, openWorkspaceOnNeeded = false, children }) {
   const { id: targetId } = target;
   const automaticScopeId = useId();
   const [planState, setPlanState] = useState(target.ceoGoalProgress ?? null);
@@ -88,6 +88,23 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   useEffect(() => {
     if (['ready', 'clarification', 'question', 'stale', 'unconfirmed'].includes(planState?.status)) planHeading.current?.focus();
   }, [planState?.status]);
+
+  async function declineDecision() {
+    const { handoffId, proposalDigest } = planState;
+    const matches = state => state?.handoffId === handoffId && state.proposalDigest === proposalDigest
+      && state.automation?.status === 'declined';
+    let state;
+    try {
+      state = await readWithDeadline(() => adapter.declineCeoGoalDecision({ targetId, handoffId, proposalDigest }));
+    } catch (cause) {
+      state = await check().catch(() => null);
+      if (!matches(state)) throw cause;
+    }
+    if (!mounted.current) return;
+    publishPlan(state);
+    if (matches(state)) onDecisionDeclined?.();
+    planHeading.current?.focus();
+  }
 
   async function operate(action) {
     if (busy || lock.current) return;
@@ -271,12 +288,8 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     {(['ready', 'question'].includes(planState?.status) && (phase === 'needs-approval' || decision) || decisionHeld) && planState.progress?.sessionId
       && <CeoPlanProgress progress={planState.progress} adapter={adapter} label="CEO 拟案会话" />}
     {decisionHeld && !declined && planState.proposalDigest && typeof adapter.declineCeoGoalDecision === 'function'
-      && <button type="button" className="button" disabled={blocked} onClick={() => operate(async () => {
-        const state = await readWithDeadline(() => adapter.declineCeoGoalDecision({ targetId,
-          handoffId: planState.handoffId, proposalDigest: planState.proposalDigest }));
-        publishPlan(state);
-        planHeading.current?.focus();
-      })}>不执行此交办</button>}
+      && <button type="button" className="button" disabled={blocked}
+        onClick={() => operate(declineDecision)}>不执行此交办</button>}
     {canApproveStaffing && <section aria-label="补岗决定">
       <h4>需你决定 · 是否新增岗位</h4>
       <p>{staffingProject} · {approvalRole}{staffingManager ? ` · 上级 ${staffingManager.name}` : ''}。批准后由新成员接回原任务，文件操作仍需有效的工作区授权。</p>

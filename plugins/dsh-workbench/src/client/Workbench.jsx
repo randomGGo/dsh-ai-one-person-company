@@ -4149,7 +4149,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     [todoHandoffs, workspace.unassignedTargets, workspace.cards, attributionTasksWithActions]);
   const savedGoalAttribution = useMemo(() => savedGoalAttributionIds(todoHandoffs, workspace.unassignedTargets, attributionTasksWithActions),
     [todoHandoffs, workspace.unassignedTargets, attributionTasksWithActions]);
-  const pendingTargetRows = workspace.unassignedTargets.filter(item => !item.handoffId);
+  const pendingTargetRows = workspace.unassignedTargets.filter(item => !item.handoffId && !item.ceoDecisionDeclined);
+  const declinedTargetRows = workspace.unassignedTargets.filter(item => item.ceoDecisionDeclined);
+  const arrangedTargetRows = workspace.unassignedTargets.filter(item => item.handoffId && !item.ceoDecisionDeclined);
   const goalsToArrange = pendingTargetRows.filter(item => !savedGoalAutomaticProgress(item)).length;
   const workflowActionChildren = useMemo(() => workflowActionChildIds(visibleTodoHandoffs, workspace.workflowTaskRelations, activeWorkflowByTask),
     [visibleTodoHandoffs, workspace.workflowTaskRelations, activeWorkflowByTask]);
@@ -4449,7 +4451,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     <button className="unassigned-target-goal saved-goal-row" type="button" disabled={todoBusy || editingCard}
       onClick={() => openGoalFromTaskList(item.id)}>
       <strong>{item.goal}</strong>
-      <span>{item.handoffId ? '查看安排' : savedGoalAutomaticProgress(item) ?? '继续安排'}</span>
+      <span>{item.ceoDecisionDeclined ? '查看原方案' : item.handoffId ? '查看安排' : savedGoalAutomaticProgress(item) ?? '继续安排'}</span>
     </button>
   </li>;
   const viewCompletedDeskTasks = () => {
@@ -5375,6 +5377,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               openWorkspaceOnNeeded={pageVisible && deskTarget.openWorkspaceOnNeeded && typeof adapter.getGoalWorkflowContinuation === 'function'}
               savedDraft={ceoPlanningDrafts[item.id]?.adapter === adapter ? ceoPlanningDrafts[item.id].draft : null}
               onDraftChange={draft => setCeoPlanningDrafts(old => ({ ...old, [item.id]: { adapter, draft } }))}
+              onDecisionDeclined={() => {
+                if (adapter !== currentSaveAdapter.current) return;
+                writeEpochRef.current += 1;
+                setWorkspace(old => ({ ...old, unassignedTargets: old.unassignedTargets.map(target =>
+                  target.id === item.id ? { ...target, ceoDecisionDeclined: true } : target) }));
+              }}
               onStaffingApproved={agent => {
                 if (adapter !== currentSaveAdapter.current) return;
                 setWorkspace(old => old.agents.some(member => member.id === agent.id) ? old : { ...old, agents: [...old.agents, agent] });
@@ -5437,9 +5445,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             <summary><b>{pendingTargetRows.length === goalsToArrange ? '待安排' : '尚未派发'}</b> <small>{pendingTargetRows.length} 项</small></summary>
             <ul className="saved-goal-list">{pendingTargetRows.map(renderTaskGoalRow)}</ul>
           </details>}
-          {workspace.unassignedTargets.length > pendingTargetRows.length && <details>
+          {arrangedTargetRows.length > 0 && <details>
             <summary>已安排的目标</summary>
-            <ul className="saved-goal-list">{workspace.unassignedTargets.filter(item => item.handoffId).map(renderTaskGoalRow)}</ul>
+            <ul className="saved-goal-list">{arrangedTargetRows.map(renderTaskGoalRow)}</ul>
+          </details>}
+          {declinedTargetRows.length > 0 && <details>
+            <summary>已决定不执行的目标</summary>
+            <ul className="saved-goal-list">{declinedTargetRows.map(renderTaskGoalRow)}</ul>
           </details>}
         </section>}
         composerOpen={composerOpen}
