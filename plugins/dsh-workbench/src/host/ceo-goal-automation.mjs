@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { taskIsHidden } from './task-archive.mjs';
 import { ORG_LIMITS } from '../../../../src/shared/org-types.ts';
 import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { canRetryCeoBusiness, ceoGoalRequiresSeparateSteps } from '../shared/ceo-goal-plan.mjs';
@@ -256,7 +257,7 @@ export function createCeoGoalAutomation({
 
   async function drive(targetId) {
     const row = find(targetId);
-    if (!row || row.pause_reason) return;
+    if (!row || row.pause_reason || taskIsHidden(store.db, 'target', targetId)) return;
     if (row.expires_at <= Date.now()) { markPaused('model-scope-changed', targetId); return; }
     const state = readPlan(targetId);
     if (state.status === 'prepared') {
@@ -385,6 +386,7 @@ export function createCeoGoalAutomation({
 
   async function begin({ targetId, previousHandoffId, clarification } = {}) {
     if (typeof targetId !== 'string' || !targetId || targetId.length > 80) throw new Error('invalid-ceo-target-id');
+    if (taskIsHidden(store.db, 'target', targetId)) throw new Error('task-lifecycle-hidden');
     if (beginning.has(targetId)) return beginning.get(targetId);
     const pending = (previousHandoffId ? retryBusiness(targetId, previousHandoffId, clarification) : beginOnce(targetId))
       .finally(() => { beginning.delete(targetId); });

@@ -250,7 +250,7 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, goalWo
 
   async function syncFiles(dir) {
     const [handoffs, cards, agents, progress, usage, unassigned] = await Promise.all([
-      Promise.resolve().then(() => store.listHandoffs({ includeNativeUsage: false })),
+      Promise.resolve().then(() => store.listHandoffs({ includeNativeUsage: false, visibleOnly: true })),
       Promise.resolve().then(() => store.listCards()),
       Promise.resolve().then(() => store.org?.listAgents?.() ?? []),
       Promise.resolve().then(() => store.listProjectProgress()),

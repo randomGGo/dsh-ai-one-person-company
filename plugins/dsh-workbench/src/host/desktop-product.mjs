@@ -7,6 +7,7 @@ import { createGoalWorkflowContinuation } from './goal-workflow-continuation.mjs
 import { createWorkflowDeliverySnapshots } from './workflow-delivery-snapshot.mjs';
 import { createGoalWorkflowChangeDriver } from './goal-workflow-change-driver.mjs';
 import { createContextGovernanceService } from './context-governance.mjs';
+import { changeTaskArchive, listArchivedTasks, readArchivedTask, taskArchiveAvailable, taskIsHidden } from './task-archive.mjs';
 import { createUnassignedTargetHandoffService } from './unassigned-target-handoff.mjs';
 import { createCeoGoalPlanning } from './ceo-goal-planning.mjs';
 import { createCeoProjectWorkspace } from './ceo-project-workspace.mjs';
@@ -2244,6 +2245,27 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       if (args.length !== 1 || !hasExactKeys(args[0], ['handoffId', 'beforeSeq', 'limit'])) throw new Error('invalid-task-model-receipt-page');
       return store.listTaskModelRequestReceipts(args[0]);
     },
+    listArchivedTasks(...args) {
+      if (args.length) throw new Error('invalid-task-lifecycle-input');
+      if (archiveIdentity.getStore()?.kind !== 'owner') throw new Error('task-lifecycle-owner-required');
+      return taskArchiveAvailable(store.db) ? listArchivedTasks(store.db) : [];
+    },
+    readArchivedTask(...args) {
+      if (archiveIdentity.getStore()?.kind !== 'owner') throw new Error('task-lifecycle-owner-required');
+      if (args.length !== 1 || !hasExactKeys(args[0], ['kind', 'id']) || !['target', 'handoff'].includes(args[0].kind)) {
+        throw new Error('invalid-task-lifecycle-input');
+      }
+      return readArchivedTask(store, { kind: args[0].kind, id: requireString(args[0].id, 'invalid-task-id') });
+    },
+    changeTaskArchive(...args) {
+      if (archiveIdentity.getStore()?.kind !== 'owner') throw new Error('task-lifecycle-owner-required');
+      if (args.length !== 1 || !hasExactKeys(args[0], ['kind', 'id', 'action'])
+        || !['target', 'handoff'].includes(args[0].kind) || !['archive', 'restore', 'delete'].includes(args[0].action)) {
+        throw new Error('invalid-task-lifecycle-input');
+      }
+      if (!taskArchiveAvailable(store.db)) throw new Error('task-lifecycle-unavailable');
+      return changeTaskArchive(store, { ...args[0], id: requireString(args[0].id, 'invalid-task-id') });
+    },
     listArchivedCards(...args) {
       if (archiveIdentity.getStore()?.kind !== 'owner' || archiveIdentity.getStore()?.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('card-archive-owner-required');
       if (args.length) throw new Error('invalid-archived-card-list');
@@ -2264,7 +2286,9 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       const identity = archiveIdentity.getStore();
       if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('owner-required');
       if (!hasExactKeys(input, ['handoffId'])) throw new Error('handoff-session-input-invalid');
-      const task = store.getHandoff(requireString(input.handoffId, 'invalid-handoff-id'));
+      const handoffId = requireString(input.handoffId, 'invalid-handoff-id');
+      if (taskIsHidden(store.db, 'handoff', handoffId)) throw new Error('task-lifecycle-hidden');
+      const task = store.getHandoff(handoffId);
       const sessionId = task?.execution.sessionId;
       const binding = sessionId && store.getAgentSessionState({ employeeId: task.agentId, taskId: task.id })
         .some(item => item.isCurrent && item.handoffId === task.id && item.sessionId === sessionId);
@@ -2525,7 +2549,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       for (const method of Object.keys(archiveHealthActions)) ownerMethods.add(method);
       for (const method of Object.keys(archiveBatchActions)) ownerMethods.add(method);
       for (const method of [...Object.keys(ceoGoalPlanning), ...Object.keys(projectWorkspace.actions)]) ownerMethods.add(method);
-      for (const method of ['listArchivedCards', 'setCardArchived']) ownerMethods.add(method);
+      for (const method of ['listArchivedCards', 'setCardArchived', 'listArchivedTasks', 'readArchivedTask', 'changeTaskArchive']) ownerMethods.add(method);
       for (const method of ['listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback']) ownerMethods.add(method);
       if (!Array.isArray(args)) throw new Error('owner-product-action-invalid');
       for(const name of Object.keys(reworkActions)) ownerMethods.add(name);

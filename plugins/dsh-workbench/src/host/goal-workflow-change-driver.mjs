@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { taskIsHidden } from './task-archive.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
 
 const HARD_ROOT_CHANGE_LIMIT = 100;
@@ -164,7 +165,8 @@ export function createGoalWorkflowChangeDriver({ store, readState, onChange, now
     const state = await readState(handoffId);
     if (state === null) return { status: 'ignored', handoffId, reason: 'no-continuation-task' };
     validateState(handoffId, state);
-    return store.transaction(() => enqueue(state));
+    return store.transaction(() => taskIsHidden(store.db, 'handoff', state.rootHandoffId)
+      ? { status: 'ignored', handoffId, reason: 'task-archived' } : enqueue(state));
   }
 
   async function flush() {

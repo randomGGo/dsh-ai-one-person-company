@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { taskArchiveAvailable, taskIsHidden } from './task-archive.mjs';
 import { deserialize, serialize } from 'node:v8';
 import { LIVE_UPDATE_PROTOCOL } from '../shared/live-update-hold.mjs';
 import { workbenchPageEndpoint } from '../shared/workbench-page-endpoints.mjs';
@@ -9,7 +10,7 @@ const WORKSPACE_RECHECK_MS = 15_000;
 const OVERVIEW_SUMMARY_PREVIEW_LENGTH = 400;
 const WORKSPACE_READ_ACTIONS = new Set([
   'getWorkspaceOverview', 'getWorkspaceDetail', 'getWorkspaceTaskHistory', 'getTaskHistoryEntry', 'getExecutionPermissionRequest',
-  'getOrganizationCatalog', 'getModelTrialState', 'getOverviewResultSummaries', 'getPersonalArchiveCreateReceipt',
+  'getOrganizationCatalog', 'getModelTrialState', 'getOverviewResultSummaries', 'getPersonalArchiveCreateReceipt', 'listArchivedTasks', 'readArchivedTask',
 ]);
 const validWorkspaceRevision = (revision) => typeof revision === 'string'
   && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision);
@@ -201,7 +202,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       const cached = this.compactHistory;
       if (cacheable && cached?.databaseVersion === databaseVersion) {
         const handoffs = detailCardId === undefined ? [] : this.store.listHandoffs({
-          cardId: detailCardId, handoffIds: detailHandoffIds, onInvalidJson: () => {}, includeNativeUsage: false,
+          cardId: detailCardId, handoffIds: detailHandoffIds, onInvalidJson: () => {}, includeNativeUsage: false, visibleOnly: true,
         });
         if (databaseVersion === this.workspaceDatabaseVersion()) {
           const history = deserialize(cached.metadata);
@@ -219,7 +220,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       const unreadableHandoffs = [];
       const detailIds = detailHandoffIds === undefined ? null : new Set(detailHandoffIds);
       const saved = this.store.listHandoffs({
-        onInvalidJson: (handoff) => unreadableHandoffs.push(handoff), includeNativeUsage: !compact,
+        onInvalidJson: (handoff) => unreadableHandoffs.push(handoff), includeNativeUsage: !compact, visibleOnly: true,
         compactResults: compact, fullResultCardId: detailCardId, fullResultHandoffIds: detailIds,
       });
       const handoffs = compact
@@ -306,6 +307,8 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       const { handoffs, overviewHandoffsRevision, unreadableHandoffs, pendingDeliveryAcceptances, completedWorkflowHandoffIds,
         completedWorkflowDeliverySummaries, activeWorkflowSteps, workflowTaskRelations, handoffIds } = history;
       const unreadableHandoffIds = new Set(unreadableHandoffs.map(({ handoffId }) => handoffId));
+      const visibleTaskIds = new Set([...handoffIds, ...unreadableHandoffIds]);
+      const visibleReviews = (reviews) => reviews.filter(item => visibleTaskIds.has(item.handoffId));
       const findHandoff = (handoffId) => (history.overviewHandoffs ?? handoffs).find((handoff) => handoff.id === handoffId) ?? null;
       const ceoManualPatrol = this.product.ceoManualOperations?.getLatest?.(findHandoff) ?? null;
       const ceoManualReviewHandoff = ceoManualPatrol?.analysisHandoffId ? findHandoff(ceoManualPatrol.analysisHandoffId) : null;
@@ -315,7 +318,10 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         const detailsById = new Map(details.map((request) => [request.id, request]));
         executionPermissionRequests = executionPermissionRequests.map((request) => detailsById.get(request.id) ?? request);
       }
+      const osActionProposals = this.store.listOsActionProposals().filter(item => visibleTaskIds.has(item.sourceHandoffId)
+        && (!item.childHandoffId || visibleTaskIds.has(item.childHandoffId)));
       const workspace = {
+        taskArchiveCapability: !bridge && taskArchiveAvailable(this.store.db),
         cards: this.store.listCards(), ...this.store.getWorkspaceOrganization(includeCatalog),
         handoffs,
         ...(overviewHandoffsRevision ? { overviewHandoffsRevision } : {}),
@@ -326,18 +332,18 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         unreadableHandoffs,
         agentSessionUsages: overview ? [] : this.store.listAgentSessionUsages(undefined, {
           unreadableHandoffIds, cardId: detailCardId, taskIds: detailHandoffIds,
-        }),
+        }).filter(item => visibleTaskIds.has(item.taskId)),
         unassignedTargets,
         executionSettings: this.store.getExecutionSettings(),
         projectProgress: this.store.listProjectProgress(),
         // Recheck at the ordinary read point if either SQLite connection wrote during assembly.
-        reviewRequests: earlyReviews && this.workspaceDatabaseVersion() === databaseVersion
-          ? earlyReviews : this.store.listReviewRequests(reviewOptions),
-        workflowDecisions: this.product.goalWorkflowContinuation?.listWorkspaceDecisions?.(unreadableHandoffIds) ?? [],
+        reviewRequests: visibleReviews(earlyReviews && this.workspaceDatabaseVersion() === databaseVersion
+          ? earlyReviews : this.store.listReviewRequests(reviewOptions)),
+        workflowDecisions: (this.product.goalWorkflowContinuation?.listWorkspaceDecisions?.(unreadableHandoffIds) ?? [])
+          .filter(item => visibleTaskIds.has(item.handoffId ?? item.rootHandoffId)),
         ...(!bridge ? { pendingDeliveryAcceptances, completedWorkflowHandoffIds, completedWorkflowDeliverySummaries, activeWorkflowSteps, workflowTaskRelations } : {}),
-        executionPermissionRequests,
-        osActionProposals: bridge ? this.store.listOsActionProposals().map(({ proposalId, status }) => ({ proposalId, status }))
-          : this.store.listOsActionProposals(), cardLinks,
+        executionPermissionRequests: executionPermissionRequests.filter(item => visibleTaskIds.has(item.handoffId)),
+        osActionProposals: bridge ? osActionProposals.map(({ proposalId, status }) => ({ proposalId, status })) : osActionProposals, cardLinks,
         nativeTextAuthorizations: this.store.listNativeTextAuthorizations(handoffIds,
           overview ? [] : detailHandoffIds !== undefined ? handoffs.map(handoff => handoff.id) : undefined),
         nativeTextExecutionReadiness: this.executor.nativeExecutionReadiness?.() ?? { ready: false },
@@ -612,6 +618,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
             || input.args.some((id) => typeof id !== 'string' || !id.trim() || id.length > 120)) {
             throw new Error('invalid-execution-permission-read');
           }
+          if (taskIsHidden(this.store.db, 'handoff', input.args[0])) throw new Error('task-lifecycle-hidden');
           return { value: this.store.getExecutionPermissionRequest(...input.args) };
         }
         const value = await (this.product.invokeOwnerAction ? this.product.invokeOwnerAction(input.method, input.args) : invokeDesktopProductAction(this.product.actions, input));
@@ -762,6 +769,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
     }
 
     getHandoffData(handoffId, options) {
+      if (taskIsHidden(this.store.db, 'handoff', handoffId)) throw new Error('task-lifecycle-hidden');
       const handoff = this.store.getHandoff(handoffId, options);
       if (!handoff) throw new Error('handoff-not-found');
       return handoff;

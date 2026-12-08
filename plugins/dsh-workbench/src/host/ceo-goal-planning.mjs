@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { taskIsHidden } from './task-archive.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { normalizeCeoGoalPlan, parseCeoGoalPlan, requestsCeoClarification } from '../shared/ceo-goal-plan.mjs';
 import { agentInput } from '../client/schemas.mjs';
@@ -57,6 +58,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
   }
 
   function readPlan(targetId) {
+    if (taskIsHidden(store.db, 'target', targetId)) return { status: 'idle' };
     const row = find.get(targetId);
     if (!row) return { status: 'idle' };
     if (row.receipt_json) return { status: 'applied', handoffId: row.handoff_id, receipt: JSON.parse(row.receipt_json) };

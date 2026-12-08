@@ -115,6 +115,35 @@ function AgentReactivationPanel({ agent, role, sameName, hidden, busy, blocked, 
   </section>;
 }
 
+export function ArchivedAgentRoster({ organizationCatalog, busy, blocked, onPreview, onReactivate, renderHistory }) {
+  const [query, setQuery] = useState('');
+  const inactiveAgents = organizationCatalog?.inactiveAgents ?? [];
+  const nameCounts = new Map();
+  const archivedMembers = inactiveAgents.map(agent => {
+    nameCounts.set(agent.name, (nameCounts.get(agent.name) ?? 0) + 1);
+    return { agent, ...memberRosterSummary(agent, organizationCatalog?.positions) };
+  }).sort((left, right) => (right.agent.archivedAt ?? '').localeCompare(left.agent.archivedAt ?? ''));
+  const needle = query.trim().toLocaleLowerCase();
+  const matches = archivedMembers.filter(({ agent, role, scope }) => !needle
+    || agent.id.toLocaleLowerCase() === needle
+    || [agent.name, role, scope].some(value => value.toLocaleLowerCase().includes(needle)));
+  return <details className="agent-profile-advanced agent-archived-roster" aria-label="已归档或已停用成员恢复" open>
+    <summary>已归档 / 已停用 Agent</summary>
+    <p>重新启用只恢复成员状态；当前卡片责任、上下级关系、配置声明、任务和授权保持原样。</p>
+    <label className="archive-list-search">查找已归档或已停用成员
+      <input type="search" placeholder="姓名、岗位、项目或完整成员编号" value={query}
+        onChange={event => setQuery(event.target.value)} />
+    </label>
+    {needle && <p role="status">{matches.length
+      ? `匹配 ${matches.length} 位归档或停用成员` : '没有匹配的归档或停用成员。'}</p>}
+    {archivedMembers.length === 0 && <p className="empty">暂无已归档或已停用的 Agent。</p>}
+    {archivedMembers.length > 0 && matches.length === 0 && <p className="empty">没有匹配的归档或停用成员。</p>}
+    {archivedMembers.map(({ agent, role }) => <AgentReactivationPanel key={agent.id} agent={agent} role={role}
+      hidden={!matches.some(match => match.agent.id === agent.id)} sameName={nameCounts.get(agent.name) > 1} busy={busy} blocked={blocked}
+      onPreview={onPreview} onReactivate={onReactivate} renderHistory={renderHistory} />)}
+  </details>;
+}
+
 function AgentCanvasReturn({ context, busy }) {
   return <div className="agent-canvas-return">
     <button className="button" type="button" disabled={busy} aria-disabled={context.blocked || undefined} onClick={context.onReturn}>
@@ -129,13 +158,12 @@ function showEditorHeading(heading) {
   heading?.scrollIntoView({ block: 'start' });
 }
 
-export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, modelDraftStatus, busy, editSaveStatus, editConflictFields, onCheckEdit, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, archiveReadStatus = 'ready', onRetryArchiveLocation, onOpenArchiveSettings, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi, canvasReturn, renderArchivedAgentHistory }) {
+export function AgentManagement({ agents, teamProposalAgents = agents, initialTeamProposal, cards, organizationCatalog, draft, modelDraftStatus, busy, editSaveStatus, editConflictFields, onCheckEdit, retirementBlocked = false, previewHierarchy = false, archiveBindingId = null, archiveLocation = null, archiveReadStatus = 'ready', onRetryArchiveLocation, onOpenArchiveSettings, onOpenAgentArchive, renderCreationAssistant, renderExistingAgentSettings, onSelectCard, onDraftChange, onStartCreate, onStartEdit, onCancel, onSave, onPreviewAgentRetirement, onRetireAgent, onPreviewAgentReactivation, onReactivateAgent, onListAgentProfileVersions, onGetAgentProfileVersion, onOrganizationSuggestionEdit, onOrganizationSuggestionCreate, onOrganizationSuggestionTemporaryTask, onSavePosition, onSaveSkill, onCatalogDraftDirtyChange, onListPublicSkillSources, onPreviewPublicSkillSource, agentTemplateApi, canvasReturn, renderArchivedAgentHistory }) {
   const [creationOpen, setCreationOpen] = useState(false);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [archiveRequestId, setArchiveRequestId] = useState(null);
   const [rosterQuery, setRosterQuery] = useState('');
   const [rosterScope, setRosterScope] = useState('');
-  const [archivedQuery, setArchivedQuery] = useState('');
   const createControl = useRef(null);
   const creationHeading = useRef(null);
   const assistantPanel = useRef(null);
@@ -207,15 +235,6 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
   const proposalRoster = [...teamProposalAgents.filter((agent) => agent.status !== 'enabled' && !agents.some((live) => live.id === agent.id)), ...agents];
   const inactiveAgents = organizationCatalog?.inactiveAgents ?? [];
   const suggestionAgents = [...new Map([...agents, ...inactiveAgents].map((agent) => [agent.id, agent])).values()];
-  const archivedNameCounts = new Map();
-  const archivedMembers = inactiveAgents.map(agent => {
-    archivedNameCounts.set(agent.name, (archivedNameCounts.get(agent.name) ?? 0) + 1);
-    return { agent, ...memberRosterSummary(agent, organizationCatalog?.positions) };
-  }).sort((left, right) => (right.agent.archivedAt ?? '').localeCompare(left.agent.archivedAt ?? ''));
-  const archivedSearch = archivedQuery.trim().toLocaleLowerCase();
-  const archivedMatches = new Set(archivedMembers.filter(({ agent, role, scope }) => !archivedSearch
-    || agent.id.toLocaleLowerCase() === archivedSearch
-    || [agent.name, role, scope].some(value => value.toLocaleLowerCase().includes(archivedSearch))).map(({ agent }) => agent.id));
   const teamProjectNames = [...new Set([...cards.map((card) => card.projectName), ...proposalRoster.map((agent) => agent.projectName)].filter(Boolean))].sort();
   const [teamTemplateId, setTeamTemplateId] = useState(initialTeamProposal?.templateId ?? 'software-build');
   const [teamProjectName, setTeamProjectName] = useState(() => initialTeamProposal?.projectName ?? (teamCardProjectNames.length === 1 ? teamCardProjectNames[0] : teamProjectNames.length === 1 ? teamProjectNames[0] : ''));
@@ -650,6 +669,10 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
       : <p className="empty">还没有成员。可先用「新增 Agent」设置负责第一项工作的成员。</p>}
     <section className="agent-desk-tools" aria-label="团队与权限工具">
       <h4>团队与权限工具</h4>
+    {onOpenAgentArchive ? <button className="button" type="button" onClick={onOpenAgentArchive}>查看归档</button>
+      : onPreviewAgentReactivation && onReactivateAgent && organizationCatalog?.inactiveAgents?.length > 0 &&
+        <ArchivedAgentRoster organizationCatalog={organizationCatalog} busy={busy} blocked={retirementBlocked}
+          onPreview={onPreviewAgentReactivation} onReactivate={onReactivateAgent} renderHistory={renderArchivedAgentHistory} />}
     <details className="agent-management-info"><summary>档案与权限状态</summary><p aria-label="工作台档案绑定状态">{hasArchiveBinding ? <>档案目录：<code>{archiveLocation.root}</code> · {archiveIdentityValid ? '身份有效' : '身份无效，读取已锁定'}</> : archiveLocationMessage}</p><p aria-label="Agent 执行权限状态">下方目录是此 Agent 的读取声明；声明匹配有效绑定也不等于已授权，运行时仍由宿主按当前任务校验。新建、修改、删除声明待启用或审批，保存配置本身不会授予 Agent 权限。直属上级只表示组织关系；保存所选业务卡后，此 Agent 会成为这些卡片的负责人。</p></details>
     {previewHierarchy && organizationCatalog && <OrganizationSuggestionsPanel agents={suggestionAgents} cards={cards} organizationCatalog={organizationCatalog} busy={busy}
       onEditAgentDraft={onOrganizationSuggestionEdit} onCreateAgentDraft={onOrganizationSuggestionCreate} onPrepareTemporaryTask={onOrganizationSuggestionTemporaryTask} />}
@@ -660,20 +683,6 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
         projectNames={teamProjectNames} templateId={teamTemplateId} setTemplateId={setTeamTemplateId}
         projectName={teamProjectName} setProjectName={setTeamProjectName} goal={teamGoal} setGoal={setTeamGoal}
         draftNotice={teamDraftNotice} setDraftNotice={setTeamDraftNotice} onStartCreate={onStartCreate} />
-    </details>}
-    {onPreviewAgentReactivation && onReactivateAgent && inactiveAgents.length > 0 && <details className="agent-profile-advanced agent-archived-roster" aria-label="已归档或已停用成员恢复">
-      <summary>已归档 / 已停用</summary>
-      <p>重新启用只恢复成员状态；当前卡片责任、上下级关系、配置声明、任务和授权保持原样。</p>
-      <label className="archive-list-search">查找已归档或已停用成员
-        <input type="search" placeholder="姓名、岗位、项目或完整成员编号" value={archivedQuery}
-          onChange={event => setArchivedQuery(event.target.value)} />
-      </label>
-      {archivedSearch && <p role="status">{archivedMatches.size
-        ? `匹配 ${archivedMatches.size} 位归档或停用成员` : '没有匹配的归档或停用成员。'}</p>}
-      {archivedMembers.map(({ agent, role }) => <AgentReactivationPanel key={agent.id} agent={agent} role={role}
-        hidden={!archivedMatches.has(agent.id)} sameName={archivedNameCounts.get(agent.name) > 1}
-        busy={busy} blocked={retirementBlocked} onPreview={onPreviewAgentReactivation} onReactivate={onReactivateAgent}
-        renderHistory={renderArchivedAgentHistory} />)}
     </details>}
     {canEditCatalog && <details className="agent-organization-catalog" ref={organizationCatalogRef}>
       <summary>岗位与技能配置</summary>

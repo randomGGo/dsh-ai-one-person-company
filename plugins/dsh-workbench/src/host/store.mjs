@@ -17,6 +17,7 @@ import { OrgConfigService } from '../../../../src/main/org/org-service.ts';
 import { SAMPLE_POSITIONS, SAMPLE_SKILLS } from '../../../../src/shared/org-types.ts';
 import { HANDOFF_STATUS, handoffSignature, isValidMetricValue, normalizeCardLink } from '../shared/contracts.mjs';
 import { migrateHandoffCardNullable } from './handoff-card-null-migration.mjs';
+import { initializeTaskArchive, taskArchiveFilter, taskIsHidden } from './task-archive.mjs';
 import { CEO_WORKBENCH_SCHEMA_DDL, WORKBENCH_BASE_SCHEMA_DDL, WORKBENCH_SCHEMA_DDL } from './store-schema.mjs';
 import { normalizeTopicCandidateKey, prepareTopicExploration, publicTopicSourcesMatch, validatePublicTopicSourceUrl } from '../shared/topic-exploration.mjs';
 import { executionPermissionScopeSignature, isUnstartedHandoffExecution, prepareExecutionPermissionScope } from '../shared/execution-permissions.mjs';
@@ -739,6 +740,7 @@ export class WorkbenchStore {
       this.transaction(() => {
         this.db.exec(ORG_DDL);
         this.db.exec(deferCeoStorage ? WORKBENCH_BASE_SCHEMA_DDL : WORKBENCH_SCHEMA_DDL);
+        if (!deferCeoStorage) initializeTaskArchive(this.db);
       });
     } catch (error) {
       this.db.close();
@@ -762,7 +764,10 @@ export class WorkbenchStore {
     this.org = new OrgConfigService(this.db, { knownProjects: async () => this.listProjectNames() });
   }
   initializeCeoStorage() {
-    this.transaction(() => this.db.exec(CEO_WORKBENCH_SCHEMA_DDL));
+    this.transaction(() => {
+      this.db.exec(CEO_WORKBENCH_SCHEMA_DDL);
+      initializeTaskArchive(this.db);
+    });
   }
 
   migrateSchema() {
@@ -2129,7 +2134,7 @@ export class WorkbenchStore {
     const handoffs = this.db.prepare(`SELECT h.id,h.card_id AS cardId,q.handoff_id AS queuedId,${executionStatusSql} AS status${hasWorkflows ? ',w.binding_json,w.workflow_json' : ''}
       FROM workbench_handoffs h LEFT JOIN workbench_execution_queue q ON q.handoff_id=h.id
       ${hasWorkflows ? "LEFT JOIN workbench_goal_workflows w ON w.handoff_id=h.id AND h.execution_status='pending' AND q.handoff_id IS NULL" : ''}
-      WHERE h.agent_id=? ORDER BY h.id`).all(agentId).map((row) => {
+      WHERE h.agent_id=? AND ${taskArchiveFilter(this.db, 'handoff', 'h.id')} ORDER BY h.id`).all(agentId).map((row) => {
       let workflow;
       if (row.workflow_json) {
         try { workflow = JSON.parse(row.workflow_json); } catch { workflow = null; }
@@ -2506,24 +2511,25 @@ export class WorkbenchStore {
     const workflows = new Map();
     if (hasWorkflows) {
       for (const row of this.db.prepare(`SELECT w.handoff_id AS id,w.workflow_json,w.binding_json FROM workbench_goal_workflows w
-        JOIN workbench_handoffs h ON h.id=w.handoff_id WHERE h.card_id=? ORDER BY w.updated_at,w.handoff_id`).all(cardId)) {
+        JOIN workbench_handoffs h ON h.id=w.handoff_id WHERE h.card_id=? AND ${taskArchiveFilter(this.db, 'handoff', 'h.id')} ORDER BY w.updated_at,w.handoff_id`).all(cardId)) {
         try { workflows.set(row.id, { workflow: JSON.parse(row.workflow_json), binding: row.binding_json }); }
         catch { workflows.set(row.id, {}); }
       }
     }
     for (const row of this.db.prepare(`SELECT h.id,h.execution_status AS status,q.state AS queueState FROM workbench_handoffs h
       LEFT JOIN workbench_execution_queue q ON q.handoff_id=h.id
-      WHERE h.card_id=? AND h.execution_status IN ('pending','starting','running','interrupted') ORDER BY h.created_at,h.id`).all(cardId)) {
+      WHERE h.card_id=? AND ${taskArchiveFilter(this.db, 'handoff', 'h.id')}
+        AND h.execution_status IN ('pending','starting','running','interrupted') ORDER BY h.created_at,h.id`).all(cardId)) {
       if (row.status === 'pending' && row.queueState === 'cancelled') continue;
       const saved = workflows.get(row.id);
       if (hasWorkflows && row.status === 'pending' && row.queueState === null
         && this.workflowHandoffStatusForArchive(row.id, cardId, saved?.workflow, saved?.binding)) continue;
       blockers.push({ kind: 'unfinished-handoff', id: row.id, status: row.status });
     }
-    for (const row of this.db.prepare(`SELECT id,status FROM workbench_unassigned_targets
-      WHERE card_id=? ORDER BY created_at,id`).all(cardId)) blockers.push({ kind: 'pending-target', id: row.id, status: row.status });
+    for (const row of this.db.prepare(`SELECT target.id,target.status FROM workbench_unassigned_targets target
+      WHERE target.card_id=? AND ${taskArchiveFilter(this.db, 'target', 'target.id')} ORDER BY target.created_at,target.id`).all(cardId)) blockers.push({ kind: 'pending-target', id: row.id, status: row.status });
     for (const row of this.db.prepare(`SELECT r.id,r.status FROM workbench_review_requests r
-      JOIN workbench_handoffs h ON h.id=r.handoff_id WHERE h.card_id=? AND r.status IN ('pending_review','pending_user')
+      JOIN workbench_handoffs h ON h.id=r.handoff_id WHERE h.card_id=? AND ${taskArchiveFilter(this.db, 'handoff', 'h.id')} AND r.status IN ('pending_review','pending_user')
       ORDER BY r.created_at,r.id`).all(cardId)) blockers.push({ kind: 'pending-acceptance', id: row.id, status: row.status });
     if (hasWorkflows) {
       for (const [id, { workflow }] of workflows) {
@@ -2536,7 +2542,7 @@ export class WorkbenchStore {
     }
     if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_decisions'").get()) {
       for (const row of this.db.prepare(`SELECT d.decision_id AS id,d.status FROM workbench_goal_workflow_decisions d
-        JOIN workbench_handoffs h ON h.id=d.root_handoff_id WHERE h.card_id=? AND d.status='pending_user'
+        JOIN workbench_handoffs h ON h.id=d.root_handoff_id WHERE h.card_id=? AND ${taskArchiveFilter(this.db, 'handoff', 'h.id')} AND d.status='pending_user'
         ORDER BY d.updated_at,d.decision_id`).all(cardId)) blockers.push({ kind: 'pending-workflow-decision', id: row.id, status: row.status });
     }
     if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuations'").get()) {
@@ -2781,6 +2787,7 @@ export class WorkbenchStore {
       const prior = this.db.prepare('SELECT * FROM workbench_unassigned_targets WHERE request_id=?').get(requestId);
       if (prior) {
         if (prior.request_signature !== signature) throw new Error('request-id-conflict');
+        if (taskIsHidden(this.db, 'target', prior.id)) throw new Error('task-lifecycle-hidden');
         return { id: prior.id, created: false };
       }
       const target = { id: randomUUID(), requestId, request_signature: signature, goal, status: 'pending_attribution', created_at: new Date().toISOString() };
@@ -2820,8 +2827,9 @@ export class WorkbenchStore {
       SELECT 1 FROM workbench_goal_workflow_continuations grant_record WHERE grant_record.root_handoff_id=link.handoff_id
     ) AS ceo_continuation_issued` : ''}` : '';
     const join = includeHandoffIds ? 'LEFT JOIN workbench_unassigned_target_handoffs link ON link.target_id=target.id' : '';
+    const visible = taskArchiveFilter(this.db, 'target', 'target.id');
     return this.db.prepare(`SELECT target.*${projection} FROM workbench_unassigned_targets target
-      ${join} ORDER BY target.created_at DESC`).all()
+      ${join} WHERE ${visible} ORDER BY target.created_at DESC`).all()
       .map((row) => {
         const target = this.toUnassignedTarget(row);
         if (!includeHandoffIds) return target;
@@ -2844,12 +2852,13 @@ export class WorkbenchStore {
   }
 
   getUnassignedTarget(id) {
+    if (taskIsHidden(this.db, 'target', id)) return null;
     const row = this.db.prepare('SELECT * FROM workbench_unassigned_targets WHERE id=?').get(id);
     return row ? this.toUnassignedTarget(row) : null;
   }
 
   async #evaluateUnassignedTarget(targetId, expectedRevision, capability, evaluate) {
-    if (this.closed) return;
+    if (this.closed || taskIsHidden(this.db, 'target', targetId)) return;
     const row = this.db.prepare('SELECT id,goal,revision,card_id FROM workbench_unassigned_targets WHERE id=?').get(targetId);
     if (!row || row.revision !== expectedRevision || row.card_id !== null) return;
     const cards = this.db.prepare('SELECT id,title,project_name FROM workbench_cards WHERE deleted_at IS NULL AND archived_at IS NULL ORDER BY title COLLATE BINARY,id').all()
@@ -2862,7 +2871,7 @@ export class WorkbenchStore {
     try {
       this.transaction(() => {
         const current = this.db.prepare('SELECT * FROM workbench_unassigned_targets WHERE id=?').get(targetId);
-        if (!current || current.revision !== row.revision || current.card_id !== null) return;
+        if (!current || current.revision !== row.revision || current.card_id !== null || taskIsHidden(this.db, 'target', targetId)) return;
         if (result.kind === 'existing_card') {
           if (!knownCardIds.has(result.cardId) || !this.db.prepare('SELECT id FROM workbench_cards WHERE id=? AND deleted_at IS NULL AND archived_at IS NULL').get(result.cardId)) return;
           this.db.prepare('UPDATE workbench_unassigned_targets SET card_id=?,revision=revision+1 WHERE id=? AND revision=? AND card_id IS NULL')
@@ -2885,7 +2894,7 @@ export class WorkbenchStore {
   #applyLocalExactTitleAttribution(targetId, expectedRevision) {
     this.transaction(() => {
       const target = this.db.prepare('SELECT id,goal,revision,card_id FROM workbench_unassigned_targets WHERE id=?').get(targetId);
-      if (!target || target.revision !== expectedRevision || target.card_id !== null) return;
+      if (!target || target.revision !== expectedRevision || target.card_id !== null || taskIsHidden(this.db, 'target', targetId)) return;
       const matches = this.db.prepare('SELECT id FROM workbench_cards WHERE title=? COLLATE BINARY AND deleted_at IS NULL AND archived_at IS NULL').all(target.goal);
       if (matches.length === 1) {
         this.db.prepare('UPDATE workbench_unassigned_targets SET card_id=?,revision=revision+1,attribution_question=NULL WHERE id=? AND revision=? AND card_id IS NULL')
@@ -2910,7 +2919,7 @@ export class WorkbenchStore {
     const expectedCardId = input.expectedCardId === null ? null : requiredText(input.expectedCardId, 'expected-card-id', 80);
     return this.transaction(() => {
       const row = this.db.prepare('SELECT * FROM workbench_unassigned_targets WHERE id=?').get(targetId);
-      if (!row) throw new Error('unassigned-target-not-found');
+      if (!row || taskIsHidden(this.db, 'target', targetId)) throw new Error('unassigned-target-not-found');
       if ((row.card_id ?? null) === cardId) return this.toUnassignedTarget(row);
       if ((row.card_id ?? null) !== expectedCardId) throw new Error('unassigned-target-version-conflict');
       if (cardId !== null) this.requireActiveCard(cardId);
@@ -2961,11 +2970,13 @@ export class WorkbenchStore {
       ? handoffSignature({ goal, cardId, agentId, ...(query ? { query: true, ...(queryScope ? { queryScope } : {}) } : {}), ...(intent ? { intent } : {}), ...(workflowContext ? { workflowContext } : {}) })
       : JSON.stringify([goal, cardId, agentId, temporaryReason, ...(intent ? [{ intent }] : []), ...(workflowContext ? [{ workflowContext }] : [])]);
     return this.transaction(() => {
+      if (workflowContext && taskIsHidden(this.db, 'handoff', workflowContext.rootHandoffId)) throw new Error('task-lifecycle-hidden');
       const prior = this.db.prepare('SELECT * FROM workbench_handoffs WHERE request_id = ?').get(requestId);
       if (prior) {
         if (requireNew) throw new Error('handoff-request-already-exists');
         if (prior.request_signature !== signature) throw new Error('request-id-conflict');
         const handoff = this.getHandoff(prior.id);
+        if (!handoff) throw new Error('task-lifecycle-hidden');
         if (onCreated) onCreated(handoff);
         return handoff;
       }
@@ -3055,7 +3066,7 @@ export class WorkbenchStore {
     }
     return this.transaction(() => {
       const thread = this.db.prepare('SELECT * FROM workbench_query_threads WHERE thread_id=?').get(threadKey);
-      if (!thread) throw new Error('query-thread-unavailable');
+      if (!thread || taskIsHidden(this.db, 'handoff', thread.root_handoff_id)) throw new Error('query-thread-unavailable');
       const existing = this.db.prepare(`SELECT h.*,t.thread_id AS query_thread_id,t.parent_handoff_id AS query_parent_handoff_id FROM workbench_handoffs h
         LEFT JOIN workbench_query_turns t ON t.handoff_id=h.id WHERE h.request_id=?`).get(requestId);
       if (existing) {
@@ -3125,7 +3136,8 @@ export class WorkbenchStore {
     });
   }
 
-  getHandoff(id, { includeSessionUsage = false } = {}) {
+  getHandoff(id, { includeSessionUsage = false, includeHidden = false } = {}) {
+    if (!includeHidden && taskIsHidden(this.db, 'handoff', id ?? null)) return null;
     const row = this.db.prepare(`${HANDOFF_SELECT} WHERE h.id = ?`).get(id);
     if (!row) return null;
     const handoff = toHandoff(row);
@@ -5902,6 +5914,7 @@ export class WorkbenchStore {
       JOIN workbench_goal_workflow_continuation_tasks t ON t.handoff_id=h.id
       JOIN workbench_goal_workflow_continuations w ON w.grant_id=t.grant_id AND w.root_handoff_id=t.root_handoff_id
       WHERE h.execution_status='interrupted' AND h.execution_source_id IS NULL
+        AND ${taskArchiveFilter(this.db, 'handoff', 'h.id')}
         AND w.status='paused' AND w.reason='host-restarted'
         AND json_extract(w.policy_json,'$.failedReviewRecovery') IS NULL
         AND json_extract(w.policy_json,'$.deferDiscoveryUntilClaim') IS NOT 1
@@ -6569,10 +6582,11 @@ export class WorkbenchStore {
   }
 
   listHandoffs({ onInvalidJson = null, includeNativeUsage = true, cardId, agentId, handoffIds, persistedExecutionStatuses,
-    compactResults = false, fullResultCardId, fullResultHandoffIds } = {}) {
+    compactResults = false, fullResultCardId, fullResultHandoffIds, visibleOnly = false } = {}) {
     const handoffs = [];
     const clauses = [];
     const bindings = [];
+    if (visibleOnly) clauses.push(taskArchiveFilter(this.db, 'handoff', 'h.id'));
     if (cardId !== undefined) { clauses.push('h.card_id IS ?'); bindings.push(cardId); }
     if (agentId !== undefined) { clauses.push('h.agent_id=?'); bindings.push(agentId); }
     if (handoffIds !== undefined) {
@@ -6601,7 +6615,7 @@ export class WorkbenchStore {
       }
       handoffs.push(handoff);
     };
-    if (!clauses.length && typeof statement.setReturnArrays === 'function' && typeof statement.columns === 'function') {
+    if (!bindings.length && typeof statement.setReturnArrays === 'function' && typeof statement.columns === 'function') {
       // Full history scans can reuse one field-name view instead of allocating a named object per result.
       statement.setReturnArrays(true);
       let values;
@@ -7035,6 +7049,7 @@ export class WorkbenchStore {
     this.assertNotReservedReviewReworkHandoff(context?.handoffId);
     if (!context || !['queue', 'claim', 'create', 'prompt'].includes(context.phase)
       || typeof context.handoffId !== 'string' || !context.handoffId) throw new Error('execution-isolation-unverified');
+    if (taskIsHidden(this.db, 'handoff', context.handoffId)) throw new Error('task-lifecycle-hidden');
     const handoff = this.getHandoff(context.handoffId);
     if (!handoff) throw new Error('execution-isolation-unverified');
     const action = this.db.prepare('SELECT * FROM workbench_os_action_proposals WHERE child_handoff_id=?').get(handoff.id);
@@ -7449,6 +7464,7 @@ export class WorkbenchStore {
   }
 
   readReviewableResult(handoffId, stale = false) {
+    if (taskIsHidden(this.db, 'handoff', handoffId)) throw new Error('task-lifecycle-hidden');
     const row = this.db.prepare(`SELECT id, execution_status, execution_session_id, execution_result_json
       FROM workbench_handoffs WHERE id=?`).get(handoffId);
     return reviewableResultFromRow(row, stale);
