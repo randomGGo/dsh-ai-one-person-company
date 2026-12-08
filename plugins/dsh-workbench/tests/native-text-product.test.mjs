@@ -434,6 +434,62 @@ afterEach(async () => {
 });
 
 describe('Native text host product integration', () => {
+  it('continues a restored original task with a newly selected model and one text-only request', async () => {
+    const previousModel = { provider, model: defaultModel };
+    const currentModel = { provider: selectedProvider, model: selectedModel };
+    const f = await fixture({ allowArchiveExcerpts: false, modelSelection: previousModel });
+    const followGate = { started: deferred(), release: deferred() };
+    try {
+      const originalTaskId = randomUUID();
+      const checkpoint = { stage: '合成首段已复核', progress: '已核对首段交付的三项记录', nextStep: '从第二段整理两项待办' };
+      const recovered = f.store.restoreArchiveHandoff({ originalTaskId, cardId: f.card.id, agentId: f.employee.id,
+        goal: '按原编号继续整理记录', sourceBindingId: 'synthetic-restored-binding',
+        sourceManifestDigest: 'a'.repeat(64), evidenceDigest: 'b'.repeat(64),
+        createdAt: '2026-12-08T12:00:00.000Z', checkpoint });
+      expect(recovered.execution).toMatchObject({ status: 'pending', queue: null, sessionId: null, requestId: null });
+      expect(f.store.getNativeTextAuthorization(originalTaskId)).toBeNull();
+      await f.product.invokeOwnerAction('setDshAgentModel', [{ agentId: f.employee.id, expectedSelection: previousModel, selection: currentModel }]);
+      const preview = await f.product.invokeOwnerAction('getNativeTextAuthorizationPreview', [{ handoffId: originalTaskId }]);
+      const grant = await f.product.invokeOwnerAction('issueNativeTextAuthorization', [{ handoffId: originalTaskId,
+        expectedPreviewDigest: preview.previewDigestWithoutArchive, expiresAt: Date.now() + 60_000,
+        maxModelRequests: 1, allowArchiveExcerpts: false }]);
+      expect(grant).toMatchObject({ ...currentModel, allowArchiveExcerpts: false, allowDshFileTools: false });
+
+      f.sessionController.setNextFollowGate(followGate);
+      const starting = f.executor.start(originalTaskId);
+      const { request, agent } = await waitForMatchingPrompt(f, starting, ({ request }) =>
+        request.content.map(item => item.text).join('\n').includes(checkpoint.nextStep));
+      const content = request.content.map(item => item.text).join('\n');
+      for (const item of Object.values(checkpoint)) expect(content).toContain(item);
+      expect(content).not.toContain('SYNTHETIC_PRIVATE_MARKER');
+      expect(agent.ctx.tools.restrict).toHaveBeenCalledWith({ allow: [] });
+      projectPromptRequest(f, agent, request);
+      const route = await f.runtime.request(agent, 1);
+      expect(route).toMatchObject(currentModel);
+      const response = '合成续作已整理第二段两项待办';
+      await f.runtime.stream(agent, route, () => (async function* () { yield response; })());
+      f.sessionController.acceptPrompt(request.sessionId);
+      await starting;
+      await followGate.started.promise;
+      followGate.release.resolve({ frames: [
+        { type: 'event', event: { seq: 3, type: 'assistant/message', data: { turn: 1,
+          message: { content: [{ type: 'text', text: JSON.stringify({ version: 1, summary: response, metrics: [] }) }] } } } },
+        { type: 'event', event: { seq: 4, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } } },
+      ] });
+      const completed = { id: originalTaskId, execution: { status: 'completed', sessionId: request.sessionId, result: { summary: response } } };
+      await vi.waitFor(() => expect(f.store.getHandoff(originalTaskId)).toMatchObject(completed));
+      await expect(f.executor.start(originalTaskId)).resolves.toMatchObject(completed);
+      expect(f.sessionController.prompts).toHaveLength(1);
+      expect(f.sessionController.createCount).toBe(1);
+      expect(f.store.getNativeTextAuthorization(originalTaskId).modelRequests).toBe(1);
+    } finally {
+      f.sessionController.acceptPrompt();
+      followGate.release.resolve({ frames: [] });
+      await f.executor.dispose(); await f.scheduler.dispose(); await f.toolGate.dispose(); await f.product.close();
+    }
+  }, 15_000);
+
+
   it('pins a task title before the first Native prompt so DSH auto-title makes no extra model request', async () => {
     const f = await fixture({ allowArchiveExcerpts: false });
     const gate = { started: deferred(), release: deferred() };
