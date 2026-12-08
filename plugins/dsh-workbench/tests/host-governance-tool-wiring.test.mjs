@@ -24,10 +24,7 @@ vi.mock('../src/host/runtime-sdk.mjs', () => ({
     if (name === '@deepseek-ai/dsh-typert-protocol') return {};
     if (name === '@deepseek-ai/dsh-llm') return { createUserMessage: (message) => message, boundContextSummary: (value) => value };
     if (name === '@deepseek-ai/dsh-tools') return { defineTool: (definition) => { wiring.toolDefinitions.push(definition); return definition; } };
-    if (name === 'zod') {
-      const chain = () => ({ int() { return this; }, min() { return this; }, max() { return this; }, nonnegative() { return this; }, nullable() { return this; }, strict() { return this; } });
-      return { z: { object: chain, number: chain, string: chain, boolean: chain, enum: chain, array: chain } };
-    }
+    if (name === 'zod') return vi.importActual('zod');
     throw new Error(`unexpected-runtime-package:${name}`);
   }),
 }));
@@ -135,23 +132,24 @@ describe('Host governance tool wiring', () => {
           return { async dispose() { disposeInjection?.(); } };
         }
         if (dependencies[0] === 'sessionProjections') {
-          const projectionState = {
-            version: 3, turn: 1, turnStartSeq: 10, latestRequestId: 'request-wiring', userMessageSeq: 11,
-            requestSource: 'turn-message', requestCount: 1, open: true, closed: false,
-            ambiguous: false, forkInherited: false, forked: false, inheritedEventCount: 0,
-            lastSeq: 11, invalidReason: null,
-          };
+          const projections = new Map();
+          const events = [
+            { type: 'turn/start', seq: 10, data: { turn: 1 } },
+            { type: 'user/message', seq: 11, data: { source: { kind: 'user', rpcId: 'request-wiring' } } },
+          ];
           const disposeInjection = callback({ sessionProjections: {
-            register: () => {
-              const unregister = vi.fn();
+            register: (projection) => {
+              projections.set(projection.key, projection);
+              const unregister = vi.fn(() => projections.delete(projection.key));
               projectionUnregisters.push(unregister);
               return unregister;
             },
-            stateOf: (session) => {
+            stateOf: (session, key) => {
               projectionReads.push(session);
               const header = session.header;
               expect(header.sessionId).toBe('session-wiring');
-              return projectionState;
+              const projection = projections.get(key);
+              return events.reduce((state, event) => projection.apply(state, event), projection.init(header, 0));
             },
           } });
           let disposed = false;

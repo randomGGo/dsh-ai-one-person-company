@@ -81,13 +81,13 @@ export function OperatingDirectionEntry({ adapter, cards = [], capability, busy,
   const label = PROJECT_CAPABILITIES[capability];
   return <section className="operating-direction-entry" aria-label={`${label}项目与任务`}>
     <header><h2>{label}</h2><p>选择现有项目，或新建项目后使用工作台交办。</p></header>
-    <ProjectChooser adapter={adapter} busy={busy} initialPreset={capability === 'video' ? 'video' : 'general'}
+    <ProjectChooser key={capability} adapter={adapter} busy={busy} initialPreset={capability === 'video' ? 'video' : 'general'}
       onSaved={saved => { operating.refresh(); if (saved?.card?.id) setSelectedCardId(saved.card.id); onProjectCreated?.(saved); }} />
     {candidates.length > 0 ? <>
       <label>项目<select value={selected?.card.id ?? ''} onChange={event => setSelectedCardId(event.target.value)}>
         {candidates.map(({ card }) => <option key={card.id} value={card.id}>{card.projectName || card.title}</option>)}
       </select></label>
-      {selected && <ProjectCapabilityControls adapter={adapter} card={selected.card} profile={selected.profile} busy={busy}
+      {selected && <ProjectCapabilityControls key={`${selected.card.id}:${capability}`} adapter={adapter} card={selected.card} profile={selected.profile} busy={busy}
         builtinGitHub={selected.card.id === 'dsh-workbench-default-card-v1-workbench'} onChange={operating.refresh}
         capabilityFilter={capability}
         onHandoff={(card) => onHandoff?.(card, directionGoals[capability])} />}

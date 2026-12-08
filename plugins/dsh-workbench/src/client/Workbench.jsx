@@ -5203,7 +5203,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </>}
     </div>}
     <div className={`workbench-grid ${(showTaskDetail || editingCard) && showCardDetail ? 'has-detail' : ''}${todoSplit ? ' todo-task-deck' : ''}${todoDetailActive ? ' todo-task-route' : ''}${activeTab === 'desk' ? ' assignment-grid-inactive' : ''}`}>
-      {WORK_DIRECTION_TABS.some(tab => tab.id === activeTab) && <div className="overview-content overview-command-deck">
+      {WORK_DIRECTION_TABS.some(tab => tab.id === activeTab) && <div className="operating-direction-view">
         {activeTab === 'videoEditing' && <VideoEditingPage settingsOnly />}
         <OperatingDirectionEntry adapter={adapter} cards={workspace.cards} capability={WORK_DIRECTION_TABS.find(tab => tab.id === activeTab).capability}
           busy={busy} onHandoff={openOperatingHandoff}
