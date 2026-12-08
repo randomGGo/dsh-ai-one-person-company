@@ -83,6 +83,24 @@ test('a single archive recovers module observation history and source controls w
       works: [{ workId: 'trial-work', title: '合成作品', releaseDate: '2026-12-07', metrics: { playCount: 0 } }],
     } });
     first.douyin.setProjectDouyinEnabled({ cardId: card.id, enabled: false });
+
+    const liveCard = first.store.saveCard({ title: '合成作品观察', projectName: '合成作品观察', responsibleAgentId: 'synthetic-owner' });
+    const accountIdentity = 'synthetic-creator-live';
+    const works = [
+      { workId: 'work-1', title: '合成较新作品', releaseDate: '2026-12-08', visibility: 'published',
+        metrics: { playCount: '1.2万', favoriteCount: '0', commentCount: '1,234' } },
+      { workId: 'work-2', title: '合成较早作品', releaseDate: '2026-12-07', visibility: 'published',
+        metrics: { playCount: '49', followersGained: '0', shareCount: '2' } },
+    ];
+    const live = createDouyinObservationService({ store: first.store, now: () => new Date(at), reader: {
+      async read() { return { status: 'ok', accountIdentity, observedAt: at, worksCoverage: 'latest_three_published_visible', works }; },
+    } });
+    expect(await live.probeAccount({ cardId: liveCard.id })).toMatchObject({ status: 'ok', accountIdentity });
+    live.bindAccount({ cardId: liveCard.id, accountIdentity, confirmed: true });
+    const liveRead = await live.refreshProjectDouyin(liveCard.id);
+    expect(liveRead.snapshot).toMatchObject({ audiencePeriod: '', audience: {}, works, quality: 'partial' });
+
+
     const scopes = ['projects'];
     const saved = await first.recovery.actions.backupArchiveRecovery({ bindingId: first.bindingId, scopes });
     const input = { bindingId: second.bindingId, mode: 'incremental', scopes, confirmed: true, fingerprint: saved.manifest.fingerprint };
@@ -94,6 +112,13 @@ test('a single archive recovers module observation history and source controls w
       .toMatchObject([{ id: 'old-source-stars', data: { count: 11 } }]);
     expect(second.douyin.getProjectDouyin(card.id)).toMatchObject({ disabled: true,
       binding: { trackingEnabled: false }, history: [{ works: [{ workId: 'trial-work', metrics: { playCount: '0' } }] }] });
+
+    const liveRestored = second.douyin.getProjectDouyin(liveCard.id);
+    expect(liveRestored.binding).toMatchObject({ accountIdentity, trackingEnabled: false, lastStatus: 'disconnected' });
+    expect(liveRestored.history).toEqual([liveRead.snapshot]);
+    expect(liveRestored.history[0].works[0].metrics).not.toHaveProperty('followersGained');
+    expect(liveRestored.history[0].works[1].metrics.followersGained).toBe('0');
+
     expect(await second.recovery.actions.restoreArchiveRecovery(input)).toMatchObject({ imported: 0, conflicts: [] });
     expect(second.store.db.prepare('SELECT count(*) AS n FROM workbench_github_project_observations').get().n).toBe(2);
   } finally {
