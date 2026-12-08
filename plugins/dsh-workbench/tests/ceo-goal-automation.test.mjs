@@ -829,6 +829,54 @@ it('keeps a paused major proposal out of the normal Owner dispatch path', async 
   expect(markup).not.toContain('确认方案并派发第一步');
 });
 
+it('records an owner decline for a paused major decision without drafting or creating more tasks', async () => {
+  const { store, save, begin, read, complete, starts, call } = await fixture();
+  const target = await save('把这张合成操作卡对外发给试用者。');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'question', reason: '需要决定是否外发', question: '是否外发？',
+    decision: { category: 'data_access', recommendation: '由用户决定', impact: '对外提供操作卡' } });
+  const decision = await read(target.id);
+  expect(decision.automation).toMatchObject({ status: 'needs-approval', reason: 'execution-boundary' });
+  const selection = { targetId: target.id, handoffId: ceo.handoffId, proposalDigest: decision.proposalDigest };
+  const saved = store.db.prepare('SELECT id FROM workbench_handoffs ORDER BY rowid').all();
+  expect(() => call('prepareCeoGoalPlan', { targetId: target.id, previousHandoffId: ceo.handoffId,
+    clarification: '不同意外发' })).toThrow('ceo-plan-execution-boundary');
+  expect(() => call('declineCeoGoalDecision', { ...selection, proposalDigest: 'stale' })).toThrow('ceo-plan-stale');
+  const declined = await call('declineCeoGoalDecision', selection);
+  expect(declined).toMatchObject({ handoffId: ceo.handoffId, proposal: decision.proposal,
+    automation: { status: 'declined', reason: 'owner-declined' }, progress: decision.progress });
+  expect(await call('declineCeoGoalDecision', selection)).toEqual(declined);
+  await begin(target.id);
+  expect(await read(target.id)).toEqual(declined);
+  expect(() => call('prepareCeoGoalPlan', { targetId: target.id, previousHandoffId: ceo.handoffId,
+    clarification: '继续' })).toThrow('ceo-plan-execution-boundary');
+  expect(() => call('createUnassignedTargetHandoff', { targetId: target.id })).toThrow('ceo-plan-execution-boundary');
+  expect(() => call('createUnassignedTargetAttributionHandoff', { targetId: target.id })).toThrow('ceo-plan-execution-boundary');
+  expect(store.db.prepare('SELECT id FROM workbench_handoffs ORDER BY rowid').all()).toEqual(saved);
+  expect(starts).toEqual([ceo.handoffId]);
+});
+
+it('keeps a major business choice paused and lets the owner decline the saved decision after an attribution change', async () => {
+  const { store, save, begin, read, complete, starts, call } = await fixture();
+  const title = '合成库存项目';
+  store.saveCard({ title, projectName: '合成一期库存', description: '' });
+  const card = store.saveCard({ title, projectName: '合成二期库存', description: '' });
+  const target = await save('给「合成库存项目」把结果对外发给试用者。');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', cardId: card.id, reason: '归属待核对', steps: oneStep });
+  const decision = await read(target.id);
+  expect(decision).toMatchObject({ status: 'question', proposal: { reason: '目标匹配多张业务卡片' },
+    automation: { status: 'needs-approval', reason: 'execution-boundary' } });
+  const retry = { targetId: target.id, previousHandoffId: ceo.handoffId, clarification: card.projectName };
+  await expect(call('beginCeoGoal', retry)).rejects.toThrow('ceo-plan-execution-boundary');
+  store.updateUnassignedTargetCard({ targetId: target.id, cardId: card.id, expectedCardId: null });
+  expect(await read(target.id)).toMatchObject({ status: 'stale' });
+  await call('declineCeoGoalDecision', { targetId: target.id, handoffId: ceo.handoffId, proposalDigest: decision.proposalDigest });
+  await expect(call('beginCeoGoal', retry)).rejects.toThrow('ceo-plan-execution-boundary');
+  expect(await read(target.id)).toMatchObject({ status: 'stale', automation: { status: 'declined' } });
+  expect(starts).toEqual([ceo.handoffId]);
+});
+
 it('requires an external delivery decision even when CEO only asks where to file the task', async () => {
   const { store, save, begin, read, complete, starts } = await fixture();
   const target = await save('把这张安全升级操作卡对外发给试用者。');

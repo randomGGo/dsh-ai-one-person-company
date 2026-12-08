@@ -5396,11 +5396,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   delete next[item.id];
                   return next;
                 });
-              }} />
-            <details className="unassigned-manual-choice" open={cardDraft ? true : undefined}>
-              <summary>{item.handoffId ? '查看交办记录' : '手动安排'}</summary>
-              {cardSearch}{cardControls}
-            </details>
+              }}>
+              <details className="unassigned-manual-choice" open={cardDraft ? true : undefined}>
+                <summary>{item.handoffId ? '查看交办记录' : '手动安排'}</summary>
+                {cardSearch}{cardControls}
+              </details>
+            </CeoGoalPlan>
           </> : prioritizeCeo ? <>
             {!foldAttribution && <div className="unassigned-ceo-next">
               {attributionAction}{attributionPending && <p className="note">打开归属任务，核对本次授权后再启动。</p>}

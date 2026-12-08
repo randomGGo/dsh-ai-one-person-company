@@ -98,7 +98,7 @@ function isControlledInterruptedHandoff(store, handoffId) {
     && Boolean(store.db.prepare('SELECT 1 AS found FROM workbench_ceo_controlled_occurrences WHERE handoff_id=? LIMIT 1').get(handoffId));
 }
 
-function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assignedTaskControl, contextGovernance, archiveMaintenance, archiveMaintenanceDispatch, archiveInbox, historyReadGrants, taskDelegationBudget, nativeTextAuthorization, taskMemoryService, taskContinuation, executionPlatformPreflight, unassignedTargetHandoff, ceoManualOperations, topicCandidateHandoff, publicTopicSearchAuthorization, agentDiscoveryProposals, ceoScheduleAdapter, ceoScheduleIntake, ceoControlledPatrol, ceoLifecyclePatrol, previewCeoControlledPatrolGrant, issueCeoControlledPatrolGrant, managedSessionChoice, nativeSessionSettings, nativeUndispatchedRetry, readWorkspaceBinding, getRememberedWorkspace }) {
+function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assignedTaskControl, contextGovernance, archiveMaintenance, archiveMaintenanceDispatch, archiveInbox, historyReadGrants, taskDelegationBudget, nativeTextAuthorization, taskMemoryService, taskContinuation, executionPlatformPreflight, unassignedTargetHandoff, ceoManualOperations, topicCandidateHandoff, publicTopicSearchAuthorization, agentDiscoveryProposals, ceoScheduleAdapter, ceoScheduleIntake, ceoControlledPatrol, ceoLifecyclePatrol, previewCeoControlledPatrolGrant, issueCeoControlledPatrolGrant, managedSessionChoice, nativeSessionSettings, nativeUndispatchedRetry, readWorkspaceBinding, getRememberedWorkspace, checkCeoDecision }) {
   function resolveContinuationFileTools(input) {
     if (input === undefined || input === null) return null;
     if (!hasExactKeys(input, ['workspaceId', 'permissionPreset'])) throw new Error('invalid-goal-workflow-continuation-file-tools');
@@ -554,11 +554,15 @@ function createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assi
     },
     createUnassignedTargetHandoff(...args) {
       if (args.length !== 1 || !hasExactKeys(args[0], ['targetId'])) throw new Error('invalid-unassigned-target-handoff');
-      return unassignedTargetHandoff.create(requireString(args[0].targetId, 'invalid-unassigned-target-id'));
+      const targetId = requireString(args[0].targetId, 'invalid-unassigned-target-id');
+      checkCeoDecision(targetId);
+      return unassignedTargetHandoff.create(targetId);
     },
     createUnassignedTargetAttributionHandoff(...args) {
       if (args.length !== 1 || !hasExactKeys(args[0], ['targetId'])) throw new Error('invalid-unassigned-target-attribution-handoff');
-      return unassignedTargetHandoff.createAttributionHandoff(requireString(args[0].targetId, 'invalid-unassigned-target-id'));
+      const targetId = requireString(args[0].targetId, 'invalid-unassigned-target-id');
+      checkCeoDecision(targetId);
+      return unassignedTargetHandoff.createAttributionHandoff(targetId);
     },
     getCeoManualPatrol(...args) {
       if (args.length) throw new Error('invalid-ceo-manual-patrol-get');
@@ -2137,6 +2141,9 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   const coreActions = createCoreActions({ store, goalWorkflow, goalWorkflowContinuation, assignedTaskControl, contextGovernance, archiveMaintenance, archiveMaintenanceDispatch, archiveInbox, historyReadGrants, taskDelegationBudget, nativeTextAuthorization, taskMemoryService, taskContinuation, executionPlatformPreflight, unassignedTargetHandoff, ceoManualOperations, topicCandidateHandoff, publicTopicSearchAuthorization, agentDiscoveryProposals, ceoScheduleAdapter, ceoScheduleIntake,
     ceoControlledPatrol, ceoLifecyclePatrol, previewCeoControlledPatrolGrant, issueCeoControlledPatrolGrant, managedSessionChoice, nativeSessionSettings, nativeUndispatchedRetry,
     readWorkspaceBinding: extensionProduct.readWorkspaceBinding,
+    checkCeoDecision: targetId => {
+      if (ceoAutomation?.decisionHeld(targetId)) throw new Error('ceo-plan-execution-boundary');
+    },
     getRememberedWorkspace: cardId => projectWorkspace.get(cardId) });
   const executionPermissionActions = {
     revokeOsActionProposal(...args) {

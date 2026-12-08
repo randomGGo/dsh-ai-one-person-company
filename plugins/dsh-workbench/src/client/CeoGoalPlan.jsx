@@ -8,7 +8,7 @@ import { formatTokenUsage } from '../shared/task-telemetry.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { nativeTextAuthorizationStatus } from './actions.mjs';
 
-export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onApplied, openWorkspaceOnNeeded = false }) {
+export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onApplied, openWorkspaceOnNeeded = false, children }) {
   const { id: targetId } = target;
   const [planState, setPlanState] = useState(target.ceoGoalProgress ?? null);
   const [scopePreview, setScopePreview] = useState(null);
@@ -165,8 +165,9 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   const ready = planState?.status === 'ready' && !['planning', 'staffing'].includes(planState.automation?.status);
   const proposed = ready ? planState.proposal : null;
   const executionBoundary = planState?.automation?.reason === 'execution-boundary';
+  const declined = phase === 'declined';
   const videoUnavailable = planState?.automation?.reason === 'video-output-unavailable';
-  const draft = proposed && !executionBoundary && savedDraft?.digest === planState.proposalDigest ? savedDraft.plan : proposed;
+  const draft = proposed && !executionBoundary && !declined && savedDraft?.digest === planState.proposalDigest ? savedDraft.plan : proposed;
   const chosen = draft?.kind === 'existing' ? planState.scope.cards.find(card => card.id === draft.cardId) : null;
   const projectName = chosen?.projectName ?? (draft?.kind === 'new' ? draft.projectName?.trim() : null);
   const owners = agents.filter(agent => agent.id !== DEFAULT_CEO_AGENT_ID && canAssignCardAgent(agent, projectName));
@@ -193,6 +194,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     <button type="button" className="button button-primary" disabled={blocked || disabled} onClick={onClick}>{label}</button>;
   const retryable = ['clarification', 'question', 'failed', 'invalid', 'stale'].includes(planState?.status);
   const decision = planState?.status === 'question' ? planState.proposal.decision : null;
+  const decisionHeld = executionBoundary || declined || Boolean(planState?.scope?.automated && decision);
   const businessChoices = typeof adapter.beginCeoGoal === 'function' && canRetryCeoBusiness(planState)
     && planState.scope.businessCardIds?.length > 1 ? ceoBusinessChoiceNames(planState.scope.cards) : [];
   const template = businessWorkflowTemplateForGoal(target.goal);
@@ -218,7 +220,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     });
   };
 
-  return <section className="ceo-goal-plan" aria-label="CEO 交办方案">
+  return <><section className="ceo-goal-plan" aria-label="CEO 交办方案">
     <h3 data-ceo-plan-heading tabIndex={-1} ref={planHeading}>CEO 交办方案</h3>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
     {progressReadFailed && <p role="status">暂时无法读取方案进度，已保留上次结果。{shouldPoll && '稍后自动重试。'}</p>}
@@ -227,8 +229,15 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     {planState?.businessName && <p>业务归属 · {planState.businessName}</p>}
     {planState?.tokens && <CeoTokenUsage tokens={planState.tokens} />}
     <CeoAutomationProgress automation={planState?.automation} staffing={planState?.staffingProgress} adapter={adapter} />
-    {['ready', 'question'].includes(planState?.status) && (phase === 'needs-approval' || decision) && planState.progress?.sessionId
+    {(['ready', 'question'].includes(planState?.status) && (phase === 'needs-approval' || decision) || decisionHeld) && planState.progress?.sessionId
       && <CeoPlanProgress progress={planState.progress} adapter={adapter} label="CEO 拟案会话" />}
+    {decisionHeld && !declined && planState.proposalDigest && typeof adapter.declineCeoGoalDecision === 'function'
+      && <button type="button" className="button" disabled={blocked} onClick={() => operate(async () => {
+        const state = await readWithDeadline(() => adapter.declineCeoGoalDecision({ targetId,
+          handoffId: planState.handoffId, proposalDigest: planState.proposalDigest }));
+        publishPlan(state);
+        planHeading.current?.focus();
+      })}>不执行此交办</button>}
     {canApproveStaffing && <section aria-label="补岗决定">
       <h4>需你决定 · 是否新增岗位</h4>
       <p>{staffingProject} · {approvalRole}。批准后由新成员接回原任务，文件操作仍需有效的工作区授权。</p>
@@ -298,17 +307,18 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
         <p>完成标准：{planState.proposal.rewrite.acceptance.join('；')}</p>
         <p>限制：{planState.proposal.rewrite.constraints.join('；') || '未增加限制'}</p>
       </section> : planState.status === 'question' ? <>
-        {decision && <section aria-label="需董事长决定">
-          <h4>需董事长决定 · {CEO_DECISION_LABELS[decision.category]}</h4>
+        {decision && <section aria-label={declined ? '原决策建议' : '需董事长决定'}>
+          <h4>{declined ? '原决策建议' : '需董事长决定'} · {CEO_DECISION_LABELS[decision.category]}</h4>
           <p>CEO 建议 · {decision.recommendation}</p>
           <p>影响 · {decision.impact}</p>
         </section>}
         <p>{planState.proposal.reason}</p>
-        {businessChoices.length === 0 && <label>{planState.proposal.question}<textarea maxLength={500} value={clarification} disabled={blocked}
+        {decisionHeld && <p>{planState.proposal.question}</p>}
+        {!decisionHeld && businessChoices.length === 0 && <label>{planState.proposal.question}<textarea maxLength={500} value={clarification} disabled={blocked}
           onChange={event => setClarification(event.target.value)} /></label>}
-      </> : <p role="status">{planState.status === 'stale' ? '任务归属已变化，请重新拟案或手动安排。'
+      </> : <p role="status">{planState.status === 'stale' ? (decisionHeld ? '任务归属已变化，原拟案仅供查看。' : '任务归属已变化，请重新拟案或手动安排。')
         : planState.status === 'invalid' ? 'CEO 未返回可核对的方案。' : '本次拟案未完成。'}</p>}
-      {planState.status === 'clarification'
+      {!decisionHeld && (planState.status === 'clarification'
         ? button('确认改写并继续拟案', () => operate(() => prepare(true, planState.proposalDigest)))
         : businessChoices.length > 0 ? <div role="group" aria-label="请选择交办所属业务" className="detail-actions">
           {businessChoices.map(name => <React.Fragment key={name}>{button(`按「${name}」继续`, () => operate(async () => {
@@ -317,14 +327,14 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
             publishPlan(state);
           }))}</React.Fragment>)}
         </div>
-          : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !planState.proposal.businessConflict && !clarification.trim())}
+          : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !planState.proposal.businessConflict && !clarification.trim()))}
     </>}
-    {draft && (executionBoundary || videoUnavailable) && <section aria-label={executionBoundary ? '待决定的交办方案' : '已保留的视频方案'}>
-      {executionBoundary && <p>{draft.reason}</p>}
+    {draft && (decisionHeld || videoUnavailable) && <section aria-label={declined ? '已结束的交办方案' : executionBoundary ? '待决定的交办方案' : '已保留的视频方案'}>
+      {decisionHeld && <p>{draft.reason}</p>}
       <p>拟归业务 · {staffingProject}</p>
       <ol>{draft.steps.map((step, index) => <li key={index}>{step.title} · {step.acceptance}</li>)}</ol>
     </section>}
-    {draft && !canApproveStaffing && !executionBoundary && !videoUnavailable && <>
+    {draft && !canApproveStaffing && !decisionHeld && !videoUnavailable && <>
       <p>{draft.reason}</p>
       {template && <details>
         <summary>{template.title}流程模板</summary>
@@ -386,7 +396,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       })}
     </>}
     {working && <p role="status">正在处理，请稍候…</p>}
-  </section>;
+  </section>{!decisionHeld && children}</>;
 }
 
 function CeoTokenUsage({ tokens }) {
@@ -509,6 +519,7 @@ function CeoAutomationProgress({ automation, staffing, adapter }) {
     'staffing-no-match': '人事未找到可复用的 Agent，等待补岗决定。',
     'staffing-expired': '补岗建议的有效期已结束，可在原任务手动安排。',
     'execution-boundary': '执行步骤超出当前授权范围，等待你决定。',
+    'owner-declined': '你已决定不执行。原方案和会话仍可查看。',
     'ceo-plan-business-changed': '原业务卡片已变化。请核对归属后从原交办继续。',
     'video-output-unavailable': '当前 DSH 未连接可用的视频剪辑或渲染工具。原目标和方案已保留，成片任务尚未启动。',
     'independent-review-did-not-accept': '独立复核尚未通过，请查看原复核会话。',

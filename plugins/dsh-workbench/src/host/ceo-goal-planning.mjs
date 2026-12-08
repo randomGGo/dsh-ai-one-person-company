@@ -122,6 +122,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       if (!target || !current || unassignedTargetHandoff.get(targetId)) throw new Error('ceo-plan-target-unavailable');
       const previous = find.get(targetId);
       const prior = previous ? read(targetId) : null;
+      if (!automated && previousHandoffId && automation?.decisionHeld(targetId, prior)) throw new Error('ceo-plan-execution-boundary');
       if (maxReplannedSteps !== null) {
         if (!automated || prior?.status !== 'ready' || previous.handoff_id !== previousHandoffId
           || !prior.scope?.automated || prior.scope.businessRetry || prior.scope.budgetRetry
@@ -184,7 +185,8 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       if (current.status !== 'ready' || current.handoffId !== handoffId || current.proposalDigest !== proposalDigest) {
         throw new Error('ceo-plan-stale');
       }
-      if (current.scope.automated && ceoGoalRequiresDecision(store.getUnassignedTarget(targetId).goal)) {
+      if (automation?.decisionHeld(targetId, current)
+        || current.scope.automated && ceoGoalRequiresDecision(store.getUnassignedTarget(targetId).goal)) {
         throw new Error('ceo-plan-execution-boundary');
       }
       const expected = targetRow.get(targetId);
@@ -269,6 +271,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     applyCeoGoalPlan: input => apply(input),
     ...(automation ? {
       beginCeoGoal(input) { requireOwner(); return automation.begin(input); },
+      declineCeoGoalDecision(input) { requireOwner(); return automation.declineDecision(input); },
     } : {}),
   });
 }
