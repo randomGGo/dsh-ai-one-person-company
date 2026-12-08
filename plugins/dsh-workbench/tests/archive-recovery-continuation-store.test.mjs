@@ -22,6 +22,8 @@ it('opens the original task from a migrated archive only after the local Owner v
   const next = new WorkbenchStore(nextDir);
   const resultFile = '00-入口/首段.md';
   const resultText = '已完成的隔离文字';
+  const resultDigest = createHash('sha256').update(resultText).digest('hex');
+  const blocker = '还需确认第二段的口径';
   fs.writeFileSync(path.join(archive, resultFile), resultText, 'utf8');
   let src, dst, nextRecovery;
   try {
@@ -52,10 +54,11 @@ it('opens the original task from a migrated archive only after the local Owner v
       execution_session_id='source-session',execution_request_id='source-execution-request' WHERE id=?`).run(old.id);
     source.db.exec('CREATE TABLE IF NOT EXISTS workbench_context_governance(handoff_id TEXT PRIMARY KEY,version INTEGER,checkpoint_json TEXT,updated_at TEXT)');
     source.db.prepare('INSERT INTO workbench_context_governance(handoff_id,version,checkpoint_json,updated_at) VALUES(?,1,?,?)')
-      .run(old.id, JSON.stringify({ stage: ' 已完成第一段 ', progress: '已保存第一段文字', nextStep: ' 从第二段继续 ', evidenceRefs: [resultFile] }), old.createdAt);
+      .run(old.id, JSON.stringify({ stage: ' 已完成第一段 ', progress: '已保存第一段文字',
+        nextStep: ' 从第二段继续 ', blockers: [blocker], evidenceRefs: [resultFile] }), old.createdAt);
     source.db.exec('CREATE TABLE IF NOT EXISTS workbench_workflow_delivery_snapshots(id TEXT PRIMARY KEY,source_handoff_id TEXT NOT NULL,binding_json TEXT NOT NULL,files_json TEXT NOT NULL) STRICT');
     source.db.prepare('INSERT INTO workbench_workflow_delivery_snapshots VALUES(?,?,?,?)').run(randomUUID(), old.id, '{}',
-      JSON.stringify([{ path: resultFile, status: 'verified', digest: createHash('sha256').update(resultText).digest('hex') }]));
+      JSON.stringify([{ path: resultFile, status: 'verified', digest: resultDigest }]));
     const unknown = source.createHandoff({ requestId: randomUUID(), cardId: card.id,
       agentId: DEFAULT_PROJECT_MANAGER_AGENT_ID, goal: '核实合成任务的未知结果' });
     source.db.prepare("UPDATE workbench_handoffs SET execution_status='running',execution_session_id='source-session-unknown' WHERE id=?")
@@ -77,13 +80,22 @@ it('opens the original task from a migrated archive only after the local Owner v
     const input = { bindingId: b.bindingId, taskId: old.id, sourceBindingId: pending.sourceBindingId,
       sourceManifestDigest: pending.sourceManifestDigest, expectedEvidenceDigest: pending.evidenceDigest };
     await expect(dst.actions.prepareArchiveRecoveryTaskContinuation(input)).rejects.toThrow();
+    fs.writeFileSync(path.join(archive, resultFile), '核对后被替换的合成文字', 'utf8');
+    await expect(dst.actions.prepareArchiveRecoveryTaskContinuation({ ...input, sourceStoppedConfirmed: true }))
+      .rejects.toThrow('recovery-task-continuation-evidence-incomplete');
+    expect(target.getHandoff(old.id)).toBeNull();
+    fs.writeFileSync(path.join(archive, resultFile), resultText, 'utf8');
     const fresh = await dst.actions.prepareArchiveRecoveryTaskContinuation({ ...input, sourceStoppedConfirmed: true });
     expect(fresh).toMatchObject({ id: old.id, cardId: card.id, createdAt: old.createdAt,
       execution: { queue: null, status: 'pending', requestId: null, sessionId: null } });
     expect(fresh.requestId).not.toBe(old.requestId);
     expect(target.getNativeTextAuthorization(old.id)).toBeNull();
-    expect(fresh.snapshot.archiveRecovery.checkpoint).toMatchObject({ stage: '已完成第一段', nextStep: '从第二段继续' });
-    expect(buildExecutionPrompt(fresh.snapshot)).toContain('从第二段继续');
+    const checkpoint = { stage: '已完成第一段', progress: '已保存第一段文字', nextStep: '从第二段继续',
+      blockers: [blocker], verifiedReferences: [{ path: resultFile, digest: resultDigest }] };
+    expect(fresh.snapshot.archiveRecovery.checkpoint).toEqual(checkpoint);
+    const prompt = buildExecutionPrompt(fresh.snapshot);
+    expect(prompt).toContain(JSON.stringify(checkpoint));
+    expect(prompt).not.toContain(resultText);
     expect((await dst.actions.prepareArchiveRecoveryTaskContinuation({ ...input, sourceStoppedConfirmed: true })).requestId).toBe(fresh.requestId);
     expect(target.db.prepare('SELECT count(*) AS count FROM workbench_handoffs WHERE id=?').get(old.id).count).toBe(1);
 
@@ -98,7 +110,8 @@ it('opens the original task from a migrated archive only after the local Owner v
     const continuedEvidence = await nextRecovery.actions.readArchiveRecoveryEvidenceTask(reimportInput);
     expect(continuedEvidence).toMatchObject({ continuationReady: true, referenceChecks: [{ path: resultFile, verified: true }],
       sourceEvidence: { checkpoint: { stage: '已完成第一段', nextStep: '从第二段继续' } } });
-    expect((await nextRecovery.actions.prepareArchiveRecoveryTaskContinuation(reimportInput)).id).toBe(old.id);
+    expect(await nextRecovery.actions.prepareArchiveRecoveryTaskContinuation(reimportInput))
+      .toMatchObject({ id: old.id, snapshot: { archiveRecovery: { checkpoint } } });
     expect(next.getNativeTextAuthorization(old.id)).toBeNull();
 
     // A restored model preference conveys no runtime authorization. Start the recovered task with a fresh local selection and grant.

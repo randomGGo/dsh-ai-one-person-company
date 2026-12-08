@@ -2973,14 +2973,23 @@ export class WorkbenchStore {
       || typeof sourceBindingId !== 'string' || !sourceBindingId.trim() || sourceBindingId.length > 120
       || ![sourceManifestDigest, evidenceDigest].every(value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value))
       || typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))
-      || !checkpoint || Object.keys(checkpoint).some(key => !['stage', 'nextStep', 'progress'].includes(key))) {
+      || !checkpoint || Object.keys(checkpoint).some(key => !['stage', 'nextStep', 'progress', 'blockers', 'verifiedReferences'].includes(key))
+      || checkpoint.blockers !== undefined && (!Array.isArray(checkpoint.blockers) || checkpoint.blockers.length > 30
+        || checkpoint.blockers.some(text => typeof text !== 'string' || text.length > 1000))
+      || checkpoint.verifiedReferences !== undefined && (!Array.isArray(checkpoint.verifiedReferences) || checkpoint.verifiedReferences.length > 50
+        || checkpoint.verifiedReferences.some(reference => !reference || Object.keys(reference).length !== 2
+          || typeof reference.path !== 'string' || !reference.path || reference.path.length > 500
+          || /[:\u0000-\u001f\u007f]/.test(reference.path) || /^[\\/]/.test(reference.path) || reference.path.split(/[\\/]/).includes('..')
+          || typeof reference.digest !== 'string' || !/^[0-9a-f]{64}$/.test(reference.digest)))) {
       throw new Error('archive-recovery-continuation-invalid');
     }
     const taskGoal = requiredText(goal, 'goal', 500);
     const recovery = { sourceBindingId, sourceManifestDigest, evidenceDigest,
       checkpoint: { stage: requiredText(checkpoint.stage, 'recovery-stage', 4000),
         progress: typeof checkpoint.progress === 'string' ? checkpoint.progress.slice(0, 4000) : '',
-        nextStep: requiredText(checkpoint.nextStep, 'recovery-next-step', 1000) } };
+        nextStep: requiredText(checkpoint.nextStep, 'recovery-next-step', 1000),
+        ...(checkpoint.blockers?.length ? { blockers: [...checkpoint.blockers] } : {}),
+        ...(checkpoint.verifiedReferences?.length ? { verifiedReferences: checkpoint.verifiedReferences.map(({ path, digest }) => ({ path, digest })) } : {}) } };
     return this.transaction(() => {
       if (taskIsHidden(this.db, 'handoff', originalTaskId) || taskIsHidden(this.db, 'target', originalTaskId)
         || this.db.prepare('SELECT 1 FROM workbench_unassigned_targets WHERE id=?').get(originalTaskId)) {
