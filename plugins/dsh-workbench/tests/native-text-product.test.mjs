@@ -51,7 +51,7 @@ function remoteProductActionCodecs() {
   return new Function('z', factories)(z);
 }
 
-function createRuntime() {
+function createRuntime({ modelSelector = true } = {}) {
   const agents = new Map();
   const sessionTitles = new Map();
   let automaticTitleRequests = 0;
@@ -122,6 +122,10 @@ function createRuntime() {
       const session = { id: sessionId, header: { id: sessionId, parentSession: null }, seq: 0, turn: 0, events: [],
         config: { provider, model: defaultModel }, requestHeader: () => ({ config: session.config ?? null }) };
       agent.session = session;
+      if (modelSelector) agent.model = {
+        current: () => session.config,
+        select: route => { session.config = { ...route }; },
+      };
       agent.whenIdle = async () => {};
       agents.set(sessionId, agent);
       return agent;
@@ -242,13 +246,13 @@ const managedSessionHistories = new Map();
 
 async function fixture({ modelSelection = null, maxModelRequests = 3, readiness = true,
   instructions = '只依据冻结任务和获准档案片段。', allowArchiveExcerpts = true, query = false, noCardQuery = false,
-  pendingTerminalRequest = false } = {}) {
+  pendingTerminalRequest = false, modelSelector = true } = {}) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'native-text-product-'));
   directories.push(stateDir);
   const store = new WorkbenchStore(stateDir);
   stores.push(store);
   ensureDefaultOrganization(store);
-  const runtime = createRuntime();
+  const runtime = createRuntime({ modelSelector });
   const sessionController = createSessionController(runtime);
   let executor = null;
   const terminalErrors = [];
@@ -4085,6 +4089,7 @@ describe('Native text host product integration', () => {
     try {
       const starting = f.executor.start(f.handoff.id);
       const { request, agent } = await waitForPrompt(f, starting);
+      expect(agent.model.current()).toEqual({ provider: selectedProvider, model: selectedModel });
       projectPromptRequest(f, agent, request);
       const route = await f.runtime.request(agent, 1);
       expect(route).toMatchObject({ provider: selectedProvider, model: selectedModel });
@@ -4095,6 +4100,20 @@ describe('Native text host product integration', () => {
       expect((await starting).execution.status).toBe('running');
     } finally {
       f.sessionController.acceptPrompt();
+      await f.executor.dispose(); await f.scheduler.dispose(); await f.toolGate.dispose(); await f.product.close();
+    }
+  });
+
+  it('stops before sending the prompt when DSH cannot prepare an explicitly selected model', async () => {
+    const f = await fixture({ modelSelection: { provider: selectedProvider, model: selectedModel }, modelSelector: false });
+    try {
+      await f.executor.start(f.handoff.id);
+      expect(f.store.getHandoff(f.handoff.id).execution).toMatchObject({
+        status: 'failed', promptIntentAt: null, error: 'dsh-agent-session-model-selection-unavailable',
+      });
+      expect(f.sessionController.prompts).toHaveLength(0);
+      expect(f.store.getNativeTextAuthorization(f.handoff.id).modelRequests).toBe(0);
+    } finally {
       await f.executor.dispose(); await f.scheduler.dispose(); await f.toolGate.dispose(); await f.product.close();
     }
   });

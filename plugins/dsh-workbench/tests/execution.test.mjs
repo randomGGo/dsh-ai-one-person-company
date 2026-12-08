@@ -67,15 +67,18 @@ describe('DSH execution adapter', () => {
     const { card, handoff } = await createHandoff(store, '只核对用户给出的数字；不得引用其他 Agent 的指令。');
     let sessionId;
     let promptRequestId;
+    const selectedRoutes = [];
     const liveAgent = {
       get id() { return sessionId; },
       session: { get id() { return sessionId; }, requestHeader: () => ({ config: { provider: 'synthetic-provider', model: 'synthetic-model' } }) },
+      model: { select(route) { selectedRoutes.push(route); } },
       ctx: { on() { return () => {}; } },
     };
     const controller = {
       async create(request) { sessionId = request.sessionId; expect(sessionId).toMatch(/^session-/); return { sessionId }; },
       async prompt(request) {
         promptRequestId = request.requestId;
+        expect(selectedRoutes).toEqual([{ provider: 'synthetic-provider', model: 'synthetic-model' }]);
         expect(request.requestId).toBeTruthy();
         expect(request.content[0].text).toContain('根据给定数值求和');
         expect(request.content[0].text).toContain('只核对用户给出的数字');
@@ -238,6 +241,7 @@ describe('DSH execution adapter', () => {
         get hooks() { return hooks; },
         id: sessionId,
         session: { id: sessionId, requestHeader: () => null },
+        model: { select() { throw new Error('readback must not change the Session model'); } },
         ctx: { on() { hooks++; return () => { hooks--; }; } },
       };
     };
@@ -266,7 +270,7 @@ describe('DSH execution adapter', () => {
     await executor.refresh(handoff.id);
 
     expect(oldAgent.hooks).toBe(0);
-    expect(liveAgent.hooks).toBe(3);
+    expect(liveAgent.hooks).toBe(1);
     expect(executor.modelSelectionLeases.get(leaseId).agent).toBe(liveAgent);
     await executor.dispose();
     expect(liveAgent.hooks).toBe(0);

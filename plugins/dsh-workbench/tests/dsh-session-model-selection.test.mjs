@@ -81,6 +81,25 @@ function createMessage(value) { return value; }
 function contextSummary(value) { return value; }
 
 describe('DSH session-local Agent model selection', () => {
+  it('validates the model prepared by modern DSH without rewriting the route or reasoning effort', async () => {
+    const live = agent('session-native-route');
+    live.model = { select() { throw new Error('request inspection must not select'); } };
+    const route = { provider: 'provider-a', model: 'model-a', reasoningEffort: 'medium' };
+    const seen = [];
+    const release = installHandoffModelSelection(live, {
+      source: 'agent', selection: { provider: route.provider, model: route.model },
+    }, { authorizeResolvedRoute: async ({ provider, model }) => {
+      seen.push({ provider, model });
+      return { authorized: true };
+    } });
+    const request = config => live.ctx.waterfall('agent/request', [{}], async () => config);
+    try {
+      expect(await request(route)).toBe(route);
+      await expect(request({ ...route, provider: 'wrong' })).rejects.toThrow('native-text-model-route-not-authorized');
+      expect(seen).toEqual([{ provider: 'provider-a', model: 'model-a' }]);
+    } finally { release(); }
+  });
+
   it.each([
     ['model-request-budget-exhausted', 'native-text-model-request-budget-exhausted'],
     ['untrusted-provider-details', 'native-text-model-route-not-authorized'],

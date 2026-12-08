@@ -41,7 +41,8 @@ export function installHandoffModelSelection(agent, modelSelection, { createUser
     || Object.keys(selected).some((key) => !['provider', 'model'].includes(key)))) {
     throw new Error('execution-model-selection-invalid');
   }
-  if (modelSelection.source === 'agent' && (typeof createUserMessage !== 'function' || typeof boundContextSummary !== 'function')) {
+  const wrapsSelection = modelSelection.source === 'agent' && typeof agent.model?.select !== 'function';
+  if (wrapsSelection && (typeof createUserMessage !== 'function' || typeof boundContextSummary !== 'function')) {
     throw new Error('dsh-model-selection-notice-runtime-unavailable');
   }
 
@@ -56,7 +57,7 @@ export function installHandoffModelSelection(agent, modelSelection, { createUser
   const disposers = [];
   const record = { key, references: 1, disposers };
   try {
-    if (modelSelection.source === 'agent') {
+    if (wrapsSelection) {
       disposers.push(agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
         const assembled = await next();
         return {
@@ -68,19 +69,23 @@ export function installHandoffModelSelection(agent, modelSelection, { createUser
 
     disposers.push(agent.ctx.on('agent/request', async (payload, next) => {
       const resolved = await next();
-      const effective = modelSelection.source === 'agent' ? { ...resolved, provider: selected.provider, model: selected.model } : resolved;
+      if (modelSelection.source === 'agent' && !wrapsSelection
+        && (resolved?.provider !== selected.provider || resolved?.model !== selected.model)) {
+        throw new Error(typeof authorizeResolvedRoute === 'function' ? 'native-text-model-route-not-authorized' : 'execution-model-selection-changed');
+      }
+      const effective = wrapsSelection ? { ...resolved, provider: selected.provider, model: selected.model } : resolved;
       if (typeof authorizeResolvedRoute === 'function') {
         const result = await authorizeResolvedRoute({ provider: effective?.provider, model: effective?.model,
           turn: payload?.turn, session: agent.session });
         if (result?.authorized !== true) throw new Error(result?.reason === 'model-request-budget-exhausted'
           ? 'native-text-model-request-budget-exhausted' : 'native-text-model-route-not-authorized');
       }
-      if (modelSelection.source === 'dsh-default') return effective;
+      if (!wrapsSelection) return effective;
       const { reasoningEffort: _inheritedEffort, ...withoutInheritedEffort } = resolved;
       return { ...withoutInheritedEffort, provider: selected.provider, model: selected.model };
     }, { prepend: true }));
 
-    if (modelSelection.source === 'agent') {
+    if (wrapsSelection) {
       disposers.push(agent.ctx.on('agent/pre-step', async ({ agent: currentAgent, messages, signal, step }, next) => {
         const decision = await next();
         if (decision.kind === 'reject' || signal.aborted) return decision;
