@@ -5049,13 +5049,16 @@ export class WorkbenchStore {
     return this.getAgentSessionGovernanceEvent(id);
   }
 
-  updateAgentSessionSwitchRequest(intentId, { status, blockedReason = '', resumePacket = null }) {
+  updateAgentSessionSwitchRequest(intentId, { status, blockedReason = '', resumePacket = null, expectedResumeDigest = null }) {
     if (!['requested', 'ready', 'blocked', 'completed'].includes(status)) throw new Error('agent-session-switch-status-invalid');
     const id = requiredText(intentId, 'intent-id', 120);
     return this.transaction(() => {
       const now = new Date().toISOString();
       const changed = this.db.prepare(`UPDATE workbench_agent_session_switch_intents SET status=?,blocked_reason=?,resume_packet_json=?,updated_at=?
-        WHERE intent_id=? AND status IN ('requested','ready','blocked','draining')`).run(status, String(blockedReason).slice(0, 500), resumePacket === null ? null : JSON.stringify(resumePacket), now, id);
+        WHERE intent_id=? AND status IN ('requested','ready','blocked','draining')
+          AND (? IS NULL OR (status='ready' AND json_extract(resume_packet_json,'$.summaryDigest')=?))`)
+        .run(status, String(blockedReason).slice(0, 500), resumePacket === null ? null : JSON.stringify(resumePacket),
+          now, id, expectedResumeDigest, expectedResumeDigest);
       if (Number(changed.changes) !== 1) throw new Error('agent-session-switch-transition-conflict');
       return this.getAgentSessionSwitchRequest(id);
     });

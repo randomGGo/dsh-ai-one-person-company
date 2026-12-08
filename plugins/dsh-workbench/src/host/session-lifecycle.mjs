@@ -115,7 +115,7 @@ export class SessionLifecycle {
     return this.store.updateAgentSessionSwitchRequest(intentId, { status: 'ready', resumePacket: packet });
   }
 
-  async revalidateSwitchAtSafeBoundary(intentId, { actorSessionId, expectedRequestId } = {}) {
+  async revalidateSwitchAtSafeBoundary(intentId, { actorSessionId, expectedRequestId, confirmParkedBoundary } = {}) {
     const intent = this.store.getAgentSessionSwitchRequest(intentId);
     const handoff = intent && this.store.getHandoff(intent.taskId);
     const agent = actorSessionId && this.agentRegistry.get(actorSessionId);
@@ -126,20 +126,34 @@ export class SessionLifecycle {
       || typeof this.agentRegistry.withInitiator !== 'function') {
       return { status: 'blocked', reason: 'safe-boundary-binding-invalid' };
     }
+    const park = this.store.getExecutionSlotPark?.(intent.taskId);
+    const rebind = park?.status === 'parked' && saved.executionBinding?.status === 'running'
+      && park.sessionId === actorSessionId && park.requestId === expectedRequestId
+      && typeof this.contextGovernance.rebindParkedResumePacket === 'function';
     try {
-      const current = await this.agentRegistry.withInitiator(agent, () => this.contextGovernance.readResumePacket(
-        intent.taskId, saved.packetVersion, saved.checkpointVersion));
-      if (current.status !== 'ready' || current.summaryDigest !== saved.summaryDigest
+      const current = await this.agentRegistry.withInitiator(agent, () => rebind
+        ? this.contextGovernance.rebindParkedResumePacket(intent.taskId, saved.packetVersion, saved.checkpointVersion, saved.summaryDigest, park.version)
+        : this.contextGovernance.readResumePacket(intent.taskId, saved.packetVersion, saved.checkpointVersion));
+      if (current.status !== 'ready' || !rebind && current.summaryDigest !== saved.summaryDigest
         || !['running', 'interrupted'].includes(current.executionBinding?.status)
         || current.executionBinding?.sessionId !== actorSessionId
         || current.executionBinding?.requestId !== expectedRequestId) {
         throw new Error(current.blockedReason ?? 'resume-packet-changed');
       }
+      if (rebind) {
+        if (typeof confirmParkedBoundary !== 'function' || !await confirmParkedBoundary(park)
+          || this.agentRegistry.get(actorSessionId) !== agent) return { status: 'blocked', reason: 'parked-session-binding-changed' };
+        try {
+          this.store.updateAgentSessionSwitchRequest(intentId, { status: 'ready', resumePacket: current, expectedResumeDigest: saved.summaryDigest });
+        } catch {
+          return { status: 'blocked', reason: 'session-switch-binding-changed' };
+        }
+      }
       return { status: 'ready', packet: current };
     } catch (error) {
       const reason = error?.message === 'context-governance-version-conflict' ? 'checkpoint-changed'
         : error?.message ?? 'resume-packet-revalidation-failed';
-      this.store.updateAgentSessionSwitchRequest(intentId, { status: 'blocked', blockedReason: reason });
+      if (!rebind) this.store.updateAgentSessionSwitchRequest(intentId, { status: 'blocked', blockedReason: reason });
       return { status: 'blocked', reason };
     }
   }

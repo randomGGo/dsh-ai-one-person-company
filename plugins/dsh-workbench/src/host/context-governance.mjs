@@ -271,7 +271,12 @@ export function createContextGovernanceService({ store, archiveMaintenance = nul
     }
   }
 
-  async function prepareRotation(handoffId, expectedVersion) {
+  function rotationPacketDigest(packet) {
+    const { handoffId, checkpointVersion, checkpoint, archive, executionBinding, savedBy } = packet;
+    return createHash('sha256').update(JSON.stringify({ handoffId, checkpointVersion, checkpoint, archive, executionBinding, savedBy }), 'utf8').digest('hex');
+  }
+
+  async function prepareRotation(handoffId, expectedVersion, parkedSource = null) {
     const checkpoint = get(handoffId);
     if (!checkpoint || checkpoint.version !== expectedVersion) fail('context-governance-version-conflict');
     const binding = executionBinding(handoffId);
@@ -287,7 +292,17 @@ export function createContextGovernanceService({ store, archiveMaintenance = nul
       checkpoint: { stage: checkpoint.stage, progress: checkpoint.progress, blockers: checkpoint.blockers, nextStep: checkpoint.nextStep, evidenceRefs: checkpoint.evidenceRefs, archiveDisposition: checkpoint.archiveDisposition, archiveStatus: checkpoint.archiveStatus, runtimeSessions: checkpoint.runtimeSessions ?? [] },
       archive, createdAt: new Date().toISOString(), savedBy: checkpoint.savedBy,
     };
-    packet.summaryDigest = createHash('sha256').update(JSON.stringify({ handoffId, checkpointVersion: packet.checkpointVersion, checkpoint: packet.checkpoint, archive, executionBinding: binding, savedBy: packet.savedBy }), 'utf8').digest('hex');
+    packet.summaryDigest = rotationPacketDigest(packet);
+    if (parkedSource) {
+      const { source, parkVersion } = parkedSource;
+      const park = store.getExecutionSlotPark?.(handoffId);
+      if (park?.status !== 'parked' || park.version !== parkVersion
+        || park.sessionId !== binding.sessionId || park.requestId !== binding.requestId
+        || binding.status !== 'interrupted' || binding.resultDigest !== null
+        || !archive.ready || rotationPacketDigest({ ...packet, executionBinding: { ...binding, status: 'running' } }) !== source.summaryDigest) {
+        fail('context-governance-parked-packet-changed');
+      }
+    }
     const previous = store.db.prepare(`SELECT packet_version,packet_json FROM workbench_context_rotation_packets
       WHERE handoff_id=? AND checkpoint_version=? ORDER BY packet_version DESC LIMIT 1`).get(handoffId, checkpoint.version);
     if (previous) {
@@ -302,6 +317,19 @@ export function createContextGovernanceService({ store, archiveMaintenance = nul
     store.db.prepare('INSERT INTO workbench_context_rotation_packets (handoff_id,packet_version,checkpoint_version,packet_json,created_at) VALUES (?,?,?,?,?)')
       .run(handoffId, packetVersion, checkpoint.version, JSON.stringify(packet), packet.createdAt);
     return { packetVersion, ...packet };
+  }
+
+  async function rebindParkedResumePacket(handoffId, packetVersion, expectedCheckpointVersion, expectedDigest, parkVersion) {
+    const row = store.db.prepare('SELECT checkpoint_version AS checkpointVersion,packet_json AS packet FROM workbench_context_rotation_packets WHERE handoff_id=? AND packet_version=?')
+      .get(handoffId, packetVersion);
+    const source = row && JSON.parse(row.packet);
+    if (!source || source.status !== 'ready' || source.handoffId !== handoffId || row.checkpointVersion !== expectedCheckpointVersion
+      || source.checkpointVersion !== expectedCheckpointVersion || source.executionBinding?.status !== 'running'
+      || source.executionBinding.resultDigest !== null || source.summaryDigest !== expectedDigest
+      || rotationPacketDigest(source) !== expectedDigest) {
+      fail('context-governance-parked-packet-invalid');
+    }
+    return prepareRotation(handoffId, expectedCheckpointVersion, { source, parkVersion });
   }
 
   async function readResumePacket(handoffId, packetVersion, expectedStateVersion) {
@@ -936,6 +964,7 @@ export function createContextGovernanceService({ store, archiveMaintenance = nul
     assessSessionGovernanceEventAsArchive,
     readSessionGovernanceHistoryPage,
     readResumePacket,
+    rebindParkedResumePacket,
     verifyResumePacketForTransition,
   });
 }

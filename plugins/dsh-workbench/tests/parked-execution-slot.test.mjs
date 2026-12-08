@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +7,7 @@ import path from 'node:path';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { createContextGovernanceService } from '../src/host/context-governance.mjs';
 import { HandoffExecutor } from '../src/host/execution.mjs';
+import { SessionLifecycle } from '../src/host/session-lifecycle.mjs';
 
 const stores = [];
 const directories = [];
@@ -141,6 +142,128 @@ it('parks only a terminal quiescent governance wait and atomically reacquires th
     requestId: nextRequest, expectedVersion: secondPark.version })).toMatchObject({ claimed: true, park: { status: 'reclaimed', version: 4 } });
 });
 
+it.each(['resume', 'changed checkpoint', 'changed terminal', 'newer request'])('revalidates a ready packet across an exact terminal park: %s', async (scenario) => {
+  const store = openStore();
+  const context = createContextGovernanceService({ store });
+  const task = await makeHandoff(store, 'rebind');
+  const agent = nativeAgent('session-parked-rebind');
+  const sessionId = agent.id;
+  const requestId = 'request-parked-rebind';
+  store.queueHandoffExecution(task.id);
+  store.claimNextQueuedExecution(requestId, sessionId, task.id);
+  store.markHandoffRunning(task.id);
+  const modelSelection = { source: 'dsh-default', selection: null };
+  const scopeDigest = createHash('sha256').update(JSON.stringify({ handoffId: task.id, agentId: task.agentId,
+    snapshot: task.snapshot, modelSelection }), 'utf8').digest('hex');
+  store.recordAgentSession({ employeeId: task.agentId, taskId: task.id, handoffId: task.id, sessionId, scopeDigest, modelSelection });
+  const checkpoint = context.saveCheckpoint({ handoffId: task.id, expectedVersion: 0, stage: 'reviewed',
+    progress: 'Synthetic first stage retained', nextStep: 'Continue with stage two', blockers: [], archiveDisposition: 'no-content-change' });
+  const packet = await context.prepareRotation(task.id, checkpoint.version);
+  expect(packet).toMatchObject({ status: 'ready', executionBinding: { status: 'running', sessionId, requestId } });
+  const intent = store.requestAgentSessionSwitch({ employeeId: task.agentId, taskId: task.id, expectedBindingVersion: 1,
+    reason: 'Continue after the verified terminal boundary' });
+  store.updateAgentSessionSwitchRequest(intent.intentId, { status: 'blocked', blockedReason: 'synthetic-update-hold' });
+
+  await expect(context.rebindParkedResumePacket(task.id, packet.packetVersion, checkpoint.version, packet.summaryDigest, 1))
+    .rejects.toThrow('context-governance-parked-packet-changed');
+  const park = store.parkExecutionSlot({ handoffId: task.id, sessionId, requestId, terminalSeq: 9, terminalTurn: 'synthetic-turn',
+    terminalReason: 'completed', idleConfirmed: true, noOtherRequests: true, executionSourceId: null, switchIntentId: intent.intentId });
+  store.updateAgentSessionSwitchRequest(intent.intentId, { status: 'ready', resumePacket: packet });
+  const lifecycle = new SessionLifecycle({ store, contextGovernance: context, sessionController: { create() {} },
+    agentRegistry: { get: (id) => id === sessionId ? agent : null, withInitiator: (_agent, work) => work() } });
+  const args = { actorSessionId: sessionId, expectedRequestId: requestId, confirmParkedBoundary: async () => true };
+  await expect(context.rebindParkedResumePacket(task.id, packet.packetVersion, checkpoint.version, packet.summaryDigest, park.version + 1))
+    .rejects.toThrow('context-governance-parked-packet-changed');
+  const rebound = await lifecycle.revalidateSwitchAtSafeBoundary(intent.intentId, args);
+  expect(rebound).toMatchObject({ status: 'ready', packet: { executionBinding: { status: 'interrupted', sessionId, requestId },
+    checkpoint: packet.checkpoint, checkpointVersion: checkpoint.version, packetVersion: packet.packetVersion + 1 } });
+  expect(rebound.packet.summaryDigest).not.toBe(packet.summaryDigest);
+  expect(store.getAgentSessionSwitchRequest(intent.intentId).resumePacket).toEqual(rebound.packet);
+  await expect(lifecycle.revalidateSwitchAtSafeBoundary(intent.intentId, args)).resolves.toEqual(rebound);
+  expect(store.getExecutionSlotPark(task.id)).toEqual(park);
+  expect(() => store.updateAgentSessionSwitchRequest(intent.intentId, { status: 'ready', resumePacket: packet,
+    expectedResumeDigest: packet.summaryDigest })).toThrow('agent-session-switch-transition-conflict');
+  const packetCount = () => store.db.prepare('SELECT COUNT(*) AS count FROM workbench_context_rotation_packets WHERE handoff_id=?').get(task.id).count;
+  expect(packetCount()).toBe(2);
+  if (scenario === 'changed checkpoint') {
+    context.saveCheckpoint({ handoffId: task.id, expectedVersion: checkpoint.version, stage: 'changed',
+      progress: 'Synthetic updated content', nextStep: 'Review the changed checkpoint', blockers: [], archiveDisposition: 'no-content-change' });
+    await expect(lifecycle.revalidateSwitchAtSafeBoundary(intent.intentId, args)).resolves.toMatchObject({ status: 'blocked', reason: 'checkpoint-changed' });
+    expect(packetCount()).toBe(2);
+    return;
+  }
+
+  // The new executor sees the original persisted packet and only the existing native history.
+  store.updateAgentSessionSwitchRequest(intent.intentId, { status: 'ready', resumePacket: packet });
+  const stateDir = path.dirname(store.databasePath);
+  store.close();
+  const reopened = new WorkbenchStore(stateDir, { syntheticExecutionIsolation: () => true });
+  stores.push(reopened);
+  const reopenedContext = createContextGovernanceService({ store: reopened });
+  expect(reopened.getExecutionSlotPark(task.id)).toEqual(park);
+  const agents = new Map([[sessionId, agent]]);
+  const prompts = [];
+  let originalHistoryReads = 0;
+  const controller = {
+    async create({ sessionId: id }) {
+      agents.set(id, nativeAgent(id));
+      return { sessionId: id };
+    },
+    async prompt({ sessionId: id, requestId: nextRequest, content }) {
+      prompts.push({ sessionId: id, requestId: nextRequest, text: content[0].text });
+      return { accepted: true, requestId: nextRequest };
+    },
+    async *follow({ address: { sessionId: id } }) {
+      const old = id === sessionId;
+      const turn = old ? 'synthetic-turn' : 'continued-turn';
+      const rpcId = old ? requestId : reopened.getHandoff(task.id).execution.requestId;
+      const body = old ? 'First stage only' : '{"version":1,"summary":"Synthetic stage two completed","metrics":[]}';
+      const events = [
+        { type: 'turn/start', seq: 6, data: { turn } },
+        { type: 'user/message', seq: 7, data: { source: { kind: 'user', rpcId } } },
+        { type: 'assistant/message', seq: 8, data: { turn, message: { content: [{ type: 'text', text: body }] } } },
+        { type: 'turn/end', seq: old && scenario === 'changed terminal' ? 10 : 9, data: { turn, reason: { kind: 'completed' } } },
+      ];
+      if (old) {
+        originalHistoryReads++;
+        if (scenario === 'newer request' && originalHistoryReads > 1) {
+          events.push({ type: 'turn/start', seq: 10, data: { turn: 'another-turn' } });
+        }
+        yield { type: 'snapshot', cursor: events.at(-1).seq, records: events.map((event) => ({ event })) };
+      } else {
+        for (const event of events) yield { type: 'event', event };
+      }
+    },
+  };
+  const executor = new HandoffExecutor({ store: reopened, sessionController: controller, cwd: stateDir, contextGovernance: reopenedContext,
+    defineTool: (definition) => definition,
+    agentRegistry: { get: (id) => agents.get(id), withInitiator: (_agent, run) => run() } });
+  try {
+    await Promise.all([executor.refresh(task.id), executor.refresh(task.id)]);
+    if (scenario === 'changed terminal' || scenario === 'newer request') {
+      await waitFor(() => executor.watches.size === 0);
+      expect(reopened.getHandoff(task.id).execution).toMatchObject({ status: 'interrupted', sessionId, requestId,
+        error: expect.stringContaining(scenario === 'newer request' ? 'parked-session-binding-changed' : 'parked-session-terminal-changed') });
+      expect(prompts).toHaveLength(0);
+      return;
+    }
+    await waitFor(() => reopened.getHandoff(task.id).execution.status === 'completed').catch(() => {
+      throw new Error(JSON.stringify({ task: reopened.getHandoff(task.id).execution,
+        intent: reopened.getAgentSessionSwitchRequest(intent.intentId), prompts: prompts.length }));
+    });
+    await executor.refresh(task.id);
+    expect(reopened.getHandoff(task.id).execution.result.summary).toBe('Synthetic stage two completed');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0].text).toContain(checkpoint.nextStep);
+    expect(prompts[0].text).toContain(checkpoint.progress);
+    expect(prompts[0].requestId).not.toBe(requestId);
+    expect(prompts[0].sessionId).not.toBe(sessionId);
+    expect(reopened.getAgentSessionSwitchRequest(intent.intentId)).toMatchObject({ status: 'completed',
+      targetSessionId: prompts[0].sessionId, targetRequestId: prompts[0].requestId });
+    expect(reopened.db.prepare('SELECT COUNT(*) AS count FROM workbench_context_rotation_packets WHERE handoff_id=?').get(task.id).count).toBe(2);
+  } finally { await executor.dispose(); }
+});
+
 it('keeps an interrupted handoff with unknown prompt or terminal outcome in the active slot count', async () => {
   const store = openStore();
   const interrupted = await makeHandoff(store, 'unknown');
@@ -218,7 +341,10 @@ it.each([
     follow({ address: { sessionId } }, signal) {
       const stream = eventStream(signal);
       streams.set(sessionId, stream);
-      for (const event of histories.get(sessionId) ?? []) stream.push({ type: 'event', event });
+      const history = histories.get(sessionId);
+      if (history?.length) {
+        stream.push({ type: 'snapshot', cursor: history.at(-1).seq, records: history.map((event) => ({ event })) });
+      }
       return stream.iterable;
     },
     async page() { return { records: [], hasMore: false }; },
