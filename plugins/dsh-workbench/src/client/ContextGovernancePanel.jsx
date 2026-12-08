@@ -69,7 +69,8 @@ export function ContextGovernancePanel({ adapter, handoff, handoffs, overviewAva
       if (!mounted) return;
       setCheckpoint(saved ?? null);
       setReadFailed(false);
-      if (!keepDraftRef.current) restoreCheckpointDraft(saved);
+      if (keepDraftRef.current) setEditing(true);
+      else restoreCheckpointDraft(saved);
       keepDraftRef.current = false;
     }).catch((reason) => {
       if (mounted) { setReadFailed(true); setError(messageOf(reason)); }
@@ -134,14 +135,16 @@ export function ContextGovernancePanel({ adapter, handoff, handoffs, overviewAva
     catch (reason) { setError(messageOf(reason)); }
     finally { operationRef.current = ''; setOperation(''); }
   };
-  const save = () => runOperation('saving', async () => {
+  const save = (checkContinuation) => runOperation(checkContinuation ? 'saving-and-checking' : 'saving', async () => {
     setPacket(null);
     const saved = await adapter.saveContextCheckpoint({ handoffId: handoff.id, expectedVersion: checkpoint?.version ?? 0,
       stage, progress, blockers: blockers.split(/\r?\n/).map((item) => item.trim()).filter(Boolean), nextStep,
       archiveDisposition: noContentChange ? 'no-content-change' : 'required' });
-    focusSavedProgress.current = true;
+    const returnAfterSaving = checkContinuation && editorRef.current?.getClientRects().length > 0;
+    focusSavedProgress.current = !returnAfterSaving;
     setCheckpoint(saved);
     setEditing(false);
+    if (returnAfterSaving) onReturnToContinuation();
   });
   const verify = () => runOperation('verifying', async () => {
     setPacket(null);
@@ -174,7 +177,12 @@ export function ContextGovernancePanel({ adapter, handoff, handoffs, overviewAva
       <label>阻塞事项（选填，每行一项）<textarea value={blockers} onChange={(event) => setBlockers(event.target.value)} maxLength={4000} disabled={busy} /></label>
       <label className="context-governance-confirm"><input type="checkbox" checked={noContentChange} onChange={(event) => setNoContentChange(event.target.checked)} disabled={busy} />我已确认这次进展无需更新协作档案</label>
       <div className="button-row">
-        <button className="button button-primary" type="button" onClick={save} disabled={busy || readFailed || needsLatest}>{operation === 'saving' ? '正在保存…' : '保存进展'}</button>
+        {onReturnToContinuation && <button className="button button-primary" type="button"
+          onClick={() => save(true)} disabled={busy || readFailed || needsLatest}>
+          {operation === 'saving-and-checking' ? '正在保存…' : '保存进展并检查续作条件'}
+        </button>}
+        <button className={onReturnToContinuation ? 'button' : 'button button-primary'} type="button"
+          onClick={() => save(false)} disabled={busy || readFailed || needsLatest}>{operation === 'saving' ? '正在保存…' : '保存进展'}</button>
         {editing && checkpoint && <button className="button" type="button" disabled={busy} onClick={() => {
           restoreCheckpointDraft(checkpoint);
           focusSavedProgress.current = true;
