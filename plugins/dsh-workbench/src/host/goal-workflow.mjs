@@ -1076,7 +1076,14 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
       } : {}) });
     }
     if (textOnly && packet.goal && authorization.goalWorkflowStage) {
-      const returned = step.attempts.findLast(item => item.attempt < step.attempt && item.review?.ownerDeliveryReturn === true);
+      const sourceGrant = finalTextReview && contextTask ? store.getNativeTextAuthorization(contextTask.id) : null;
+      const sourceStage = sourceGrant?.goalWorkflowStage;
+      const toolFreeRework = sourceStage?.toolFreeExecutor === true && sourceStage.role === 'executor'
+        && sourceStage.rootHandoffId === rootHandoffId && sourceStage.stepId === step.id && sourceStage.attempt === step.attempt
+        && sourceStage.handoffId === contextTask.id;
+      const returned = step.attempts.findLast(item => item.attempt < step.attempt
+        && (item.review?.ownerDeliveryReturn === true
+          || toolFreeRework && item.attempt === step.attempt - 1 && item.review?.reviewedBy?.source === 'owner'));
       const ownerReview = returned?.review;
       if (ownerReview?.reviewedBy?.source === 'owner' && ownerReview.decision === 'rework'
         && ownerReview.attempt === returned.attempt && typeof ownerReview.note === 'string'

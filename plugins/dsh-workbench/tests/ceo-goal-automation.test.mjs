@@ -412,9 +412,9 @@ it.each([true, false])('waits on mixed review findings and applies the Owner rew
 
   const priorGrant = await call('getGoalWorkflowContinuation', root);
   const reviewed = workflow.get(root).steps[0];
+  const ownerNote = toolFree ? '按给定资料补充出处，只交文本，不调用工具、录音、剪辑或落盘。' : '请查看现有资料，再补充安装步骤和出处。';
   await call('updateGoalWorkflow', { handoffId: root, action: 'review', stepId: reviewed.id, decision: 'rework',
-    attempt: reviewed.attempt, resultDigest: reviewed.attempts.at(-1).resultDigest,
-    note: toolFree ? '按给定资料补充出处，只交文本，不调用工具、录音、剪辑或落盘。' : '请查看现有资料，再补充安装步骤和出处。',
+    attempt: reviewed.attempt, resultDigest: reviewed.attempts.at(-1).resultDigest, note: ownerNote,
     checks: checks.map(check => ({ ...check, status: 'rework' })) });
   const preview = await call('previewGoalWorkflowContinuation', { handoffId: root });
   expect(preview.toolFreeExecutor === true).toBe(toolFree);
@@ -429,9 +429,14 @@ it.each([true, false])('waits on mixed review findings and applies the Owner rew
       attempt: 2, role: 'executor', toolFreeExecutor: true,
     });
     await complete(secondExecutor, { version: 1, summary: '按给定资料完成修改。', metrics: [] });
-    expect(store.getNativeTextAuthorization(starts.at(-1)).goalWorkflowStage).toMatchObject({
+    const secondReviewer = store.getHandoff(starts.at(-1));
+    expect(store.getNativeTextAuthorization(secondReviewer.id).goalWorkflowStage).toMatchObject({
       attempt: 2, role: 'reviewer', finalTextReview: true,
     });
+    const packet = workflow.getTaskContextForPrompt({ handoff: secondReviewer,
+      sessionId: secondReviewer.execution.sessionId, requestId: secondReviewer.execution.requestId })
+      .split('\n').filter(line => line.startsWith('{"rootHandoffId":')).map(JSON.parse).at(-1);
+    expect(packet).toMatchObject({ attempt: 2, ownerReturnNote: ownerNote, sourceHandoffId: secondExecutor });
   }
 });
 
