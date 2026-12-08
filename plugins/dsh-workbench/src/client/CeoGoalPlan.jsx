@@ -2,13 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { canRetryCeoBusiness, CEO_DECISION_LABELS, ceoBusinessChoiceNames, normalizeCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
 import { businessWorkflowTemplateForGoal } from '../shared/business-workflow-templates.mjs';
 import { canAssignCardAgent } from '../shared/saved-goal.mjs';
-import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
+import { DEFAULT_CEO_AGENT_ID, DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../shared/default-organization.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS } from '../shared/goal-workflow-acceptance.mjs';
 import { formatTokenUsage } from '../shared/task-telemetry.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { nativeTextAuthorizationStatus } from './actions.mjs';
 
-export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onApplied, openWorkspaceOnNeeded = false, children }) {
+export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onStaffingApproved, onApplied, openWorkspaceOnNeeded = false, children }) {
   const { id: targetId } = target;
   const [planState, setPlanState] = useState(target.ceoGoalProgress ?? null);
   const [scopePreview, setScopePreview] = useState(null);
@@ -178,7 +178,12 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   const approvalRole = planState?.automation?.approvalRole;
   const staffingProject = proposed?.kind === 'existing'
     ? planState.scope.cards.find(card => card.id === proposed.cardId)?.projectName : proposed?.projectName;
-  const canApproveStaffing = Boolean(approvalRole && staffingProject && proposed?.steps?.length && typeof onStaffing === 'function');
+  const staffingReview = approvalRole && staffingProject && proposed?.steps?.length
+    ? { targetId, handoffId: planState.handoffId, proposalDigest: planState.proposalDigest, projectName: staffingProject, approvalRole }
+    : null;
+  const approveStaffingHere = typeof adapter.createAgent === 'function';
+  const canApproveStaffing = staffingReview && (approveStaffingHere || typeof onStaffing === 'function');
+  const staffingManager = agents.find(agent => agent.id === DEFAULT_PROJECT_MANAGER_AGENT_ID && agent.status === 'enabled');
   const ownerId = waitingForStaff ? staffedOwnerId || draft?.ownerId : chosen?.responsibleAgentId || draft?.ownerId || staffedOwnerId;
   const owner = owners.find(agent => agent.id === ownerId);
   const edit = patch => onDraftChange({ digest: planState.proposalDigest, plan: { ...draft, ...patch } });
@@ -198,6 +203,22 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   const businessChoices = typeof adapter.beginCeoGoal === 'function' && canRetryCeoBusiness(planState)
     && planState.scope.businessCardIds?.length > 1 ? ceoBusinessChoiceNames(planState.scope.cards) : [];
   const template = businessWorkflowTemplateForGoal(target.goal);
+  const approveStaffing = () => operate(async () => {
+    const first = proposed.steps[0];
+    try {
+      const saved = await readWithDeadline(() => adapter.createAgent({
+        requestId: `ceo-staffing-direct-${staffingReview.proposalDigest}`, name: approvalRole, projectName: staffingProject,
+        managerId: staffingManager?.id ?? null, description: first.title, deliverables: first.acceptance,
+        ceoStaffing: staffingReview,
+      }));
+      if (mounted.current) onStaffingApproved?.(saved);
+    } catch (cause) {
+      const current = await check().catch(() => null);
+      if (current?.receipt?.targetId === targetId || current?.staffedOwnerId && current.staffedOwnerId !== staffedOwnerId) return;
+      throw cause;
+    }
+    await check();
+  });
   const apply = (event) => {
     const trigger = event.currentTarget;
     return operate(async () => {
@@ -240,10 +261,11 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       })}>不执行此交办</button>}
     {canApproveStaffing && <section aria-label="补岗决定">
       <h4>需你决定 · 是否新增岗位</h4>
-      <p>{staffingProject} · {approvalRole}。批准后由新成员接回原任务，文件操作仍需有效的工作区授权。</p>
-      {button('查看补岗建议', () => onStaffing({ projectName: staffingProject, missingRole: approvalRole, firstStep: proposed.steps[0],
-        plannedProject: { targetId, handoffId: planState.handoffId, proposalDigest: planState.proposalDigest,
-          projectName: staffingProject, approvalRole } }))}
+      <p>{staffingProject} · {approvalRole}{staffingManager ? ` · 上级 ${staffingManager.name}` : ''}。批准后由新成员接回原任务，文件操作仍需有效的工作区授权。</p>
+      {approveStaffingHere && button('批准新增 Agent 并继续', approveStaffing)}
+      {typeof onStaffing === 'function' && <button className="button" type="button" disabled={blocked}
+        onClick={() => onStaffing({ projectName: staffingProject, missingRole: approvalRole,
+          firstStep: proposed.steps[0], plannedProject: staffingReview })}>调整成员设置</button>}
     </section>}
     {!planState && !error && <p role="status">正在读取方案…</p>}
     {!planState && error && button('重新读取方案', () => operate(check))}

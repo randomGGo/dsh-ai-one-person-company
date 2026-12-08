@@ -5369,6 +5369,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               openWorkspaceOnNeeded={pageVisible && deskTarget.openWorkspaceOnNeeded && typeof adapter.getGoalWorkflowContinuation === 'function'}
               savedDraft={ceoPlanningDrafts[item.id]?.adapter === adapter ? ceoPlanningDrafts[item.id].draft : null}
               onDraftChange={draft => setCeoPlanningDrafts(old => ({ ...old, [item.id]: { adapter, draft } }))}
+              onStaffingApproved={agent => {
+                if (adapter !== currentSaveAdapter.current) return;
+                setWorkspace(old => old.agents.some(member => member.id === agent.id) ? old : { ...old, agents: [...old.agents, agent] });
+              }}
               onStaffing={({ projectName, missingRole, firstStep, plannedProject }) => {
                 const ceoStaffing = projectName ? plannedProject : null;
                 const workflow = projectName && teamWorkflowForGoal(item.goal, projectName, staffingRoster);
