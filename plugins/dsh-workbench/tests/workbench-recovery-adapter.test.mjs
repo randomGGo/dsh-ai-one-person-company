@@ -78,6 +78,36 @@ describe('WorkbenchRecoveryAdapter', () => {
     await Promise.all([src.close(), dst.close()]);
   });
 
+  it('counts an unchanged second archive import as kept local instead of imported again', async () => {
+    const source = fixture();
+    const target = fixture();
+    const archive = fs.mkdtempSync(path.join(os.tmpdir(), 'synthetic-repeat-archive-'));
+    resources.push({ dir: archive });
+    const sourceArchive = createArchiveWorkspace({ store: source, stateDir: path.dirname(source.databasePath), discoveryRoots: [] });
+    const targetArchive = createArchiveWorkspace({ store: target, stateDir: path.dirname(target.databasePath), discoveryRoots: [] });
+    const sourceRecovery = createArchiveRecoveryWorkspace({ store: source, archiveWorkspace: sourceArchive, requireOwner() {}, autoUpdate: false });
+    const targetRecovery = createArchiveRecoveryWorkspace({ store: target, archiveWorkspace: targetArchive, requireOwner() {}, autoUpdate: false });
+    try {
+      const at = '2026-12-01T00:00:00.000Z';
+      const agent = await source.createAgent({ name: '合成未决 Agent' });
+      source.db.prepare(`INSERT INTO workbench_handoffs(id,request_id,request_signature,goal,card_id,agent_id,snapshot_json,status,execution_status,created_at)
+        VALUES('handoff-repeat','request-repeat','sig','重复导入合成任务',NULL,?,'{}','pending_execution_adapter','running',?)`).run(agent.id, at);
+      const sourceBinding = await sourceArchive.bindArchiveLocation(archive);
+      const targetBinding = await targetArchive.bindArchiveLocation(archive);
+      const scopes = ['tasks'];
+      const backed = await sourceRecovery.actions.backupArchiveRecovery({ bindingId: sourceBinding.bindingId, scopes });
+      const input = { bindingId: targetBinding.bindingId, scopes, mode: 'incremental', confirmed: true,
+        fingerprint: backed.manifest.fingerprint };
+
+      expect(await targetRecovery.actions.restoreArchiveRecovery(input)).toMatchObject({ imported: 1, keptLocal: 0 });
+      expect(await targetRecovery.actions.restoreArchiveRecovery(input)).toMatchObject({ imported: 0, keptLocal: 1, conflicts: [] });
+      expect((await targetRecovery.actions.listArchiveRecoveryEvidence({ bindingId: targetBinding.bindingId })).tasks).toHaveLength(1);
+      expect(target.db.prepare('SELECT COUNT(*) AS n FROM workbench_execution_queue').get().n).toBe(0);
+    } finally {
+      await sourceRecovery.close(); await targetRecovery.close();
+    }
+  });
+
   it('round-trips stable card, progress, metric and agent IDs with original timestamps', async () => {
     const source = fixture();
     const target = fixture();
@@ -129,6 +159,9 @@ describe('WorkbenchRecoveryAdapter', () => {
     const first = await adapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [pending], confirmed: true,
       archiveBindingId: 'binding-one', sourceManifestDigest: '1'.repeat(64) });
     expect(first).toMatchObject({ imported: 1, conflicts: [expect.objectContaining({ type: 'task:pending-checkpoint' })] });
+    expect(await adapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [pending], confirmed: true,
+      archiveBindingId: 'binding-one', sourceManifestDigest: '1'.repeat(64) }))
+      .toMatchObject({ imported: 0, keptLocal: 1, conflicts: [] });
     expect(target.db.prepare("SELECT COUNT(*) AS n FROM workbench_handoffs WHERE id='handoff-pending'").get().n).toBe(0);
     expect(target.db.prepare('SELECT COUNT(*) AS n FROM workbench_execution_queue').get().n).toBe(0);
     expect(adapter.listRecoveryEvidence('binding-one').tasks).toEqual([expect.objectContaining({
@@ -137,8 +170,10 @@ describe('WorkbenchRecoveryAdapter', () => {
     const portable = (await adapter.listRecords(['tasks'])).find((item) => item.type === 'task:recovery-evidence');
     const secondTarget = fixture();
     const secondAdapter = new WorkbenchRecoveryAdapter(secondTarget);
-    await secondAdapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [portable], confirmed: true,
-      archiveBindingId: 'binding-two', sourceManifestDigest: '2'.repeat(64) });
+    const portableInput = { mode: 'incremental', scopes: ['tasks'], records: [portable], confirmed: true,
+      archiveBindingId: 'binding-two', sourceManifestDigest: '2'.repeat(64) };
+    await secondAdapter.applyRecords(portableInput);
+    expect(await secondAdapter.applyRecords(portableInput)).toMatchObject({ imported: 0, keptLocal: 1, conflicts: [] });
     expect(secondAdapter.listRecoveryEvidence('binding-two').tasks[0]).toMatchObject({
       id: 'handoff-pending', sourceBindingId: 'binding-one', sourceManifestDigest: '1'.repeat(64),
     });
@@ -259,10 +294,24 @@ describe('WorkbenchRecoveryAdapter', () => {
     expect(imported.importedHistory.map(item => item.status)).toEqual(['passed','accepted']);
     expect(nextDevice.db.prepare('SELECT COUNT(*) AS n FROM workbench_review_requests').get().n).toBe(0);
 
-    await adapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [source], confirmed: true,
+    const repeated = await adapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [source], confirmed: true,
       archiveBindingId: 'binding-review', sourceManifestDigest: 'c'.repeat(64) });
+    expect(repeated).toMatchObject({ imported: 0, keptLocal: 1, conflicts: [] });
     expect((await adapter.readRecoveryTaskEvidence('binding-review', tuple)).localReview.ownerDecision.status).toBe('accepted');
     expect((await adapter.readRecoveryTaskEvidence('binding-review', tuple)).importedHistory).toHaveLength(0);
+
+    const addedReceipt = { phase: 'review', status: 'passed', evidenceDigest: 'f'.repeat(64), resultDigest: 'b'.repeat(64),
+      resultSummary: '新增来源回执', decidedAt: '2026-12-03T00:00:00.000Z', reason: '合成新增历史' };
+    const withReceipt = { ...source, value: { ...source.value, sourceReceipts: [addedReceipt] } };
+    expect(await adapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [withReceipt], confirmed: true,
+      archiveBindingId: 'binding-review', sourceManifestDigest: 'c'.repeat(64) }))
+      .toMatchObject({ imported: 1, keptLocal: 0, conflicts: [expect.objectContaining({ type: 'task:pending-checkpoint' })] });
+    const afterReceipt = await adapter.readRecoveryTaskEvidence('binding-review', tuple);
+    expect(afterReceipt.localReview.ownerDecision.status).toBe('accepted');
+    expect(afterReceipt.importedHistory).toEqual([expect.objectContaining({ reason: '合成新增历史' })]);
+    expect(await adapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [withReceipt], confirmed: true,
+      archiveBindingId: 'binding-review', sourceManifestDigest: 'c'.repeat(64) }))
+      .toMatchObject({ imported: 0, keptLocal: 1, conflicts: [] });
   });
 
   it('blocks pass and signoff when result content is incomplete or current archive references do not match', async () => {
@@ -463,6 +512,9 @@ describe('WorkbenchRecoveryAdapter', () => {
     expect(targetAdapter.listRecoveryEvidence('binding-agent').agentInstructions).toEqual([expect.objectContaining({
       agentId, sourceAgentName: '合成 Agent', instructions: sourceText,
     })]);
+    expect(await targetAdapter.applyRecords({ mode: 'incremental', scopes: ['agent-instructions'], records: [draft], confirmed: true,
+      archiveBindingId: 'binding-agent', sourceManifestDigest: 'a'.repeat(64) }))
+      .toMatchObject({ imported: 0, keptLocal: 1, conflicts: [] });
     const unsafeText = 'password=synthetic-placeholder';
     const unsafeVersionId = randomUUID();
     const unsafe = { type: 'agent:instruction-draft', id: JSON.stringify([agentId, unsafeVersionId, createHash('sha256').update(unsafeText).digest('hex')]),
