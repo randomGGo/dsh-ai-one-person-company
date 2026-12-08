@@ -596,6 +596,7 @@ export class WorkbenchRecoveryAdapter {
     const imported = [];
     const conflicts = [];
     let skipped = 0;
+    let keptLocal = 0;
     const { db } = this.store;
     const ordered = orderRecords(records);
     conflicts.push(...ordered.rejected);
@@ -629,11 +630,13 @@ export class WorkbenchRecoveryAdapter {
             const originBinding = typeof value.sourceBindingId === 'string' && value.sourceBindingId
               ? value.sourceBindingId : (sourceArchiveId ?? archiveBindingId);
             const originDigest = DIGEST.test(value.sourceManifestDigest ?? '') ? value.sourceManifestDigest : sourceManifestDigest;
-            this.saveRecoveryTaskEvidence(db,
+            const changed = this.saveRecoveryTaskEvidence(db,
               record('task:recovery-evidence', json([originBinding, originDigest, value.originalTaskId]), new Date().toISOString(),
                 { ...value, sourceBindingId: originBinding, sourceManifestDigest: originDigest }), archiveBindingId);
-            imported.push(item);
-            conflicts.push({ ...item, reason: item.value.reason ?? '旧任务状态已保存为只读待核对证据；未进入执行队列' });
+            if (changed) {
+              imported.push(item);
+              conflicts.push({ ...item, reason: item.value.reason ?? '旧任务状态已保存为只读待核对证据；未进入执行队列' });
+            } else keptLocal++;
           } catch (error) {
             conflicts.push({ ...item, reason: error instanceof Error ? error.message : '任务证据保存失败' });
           }
@@ -645,12 +648,15 @@ export class WorkbenchRecoveryAdapter {
             continue;
           }
           try {
-            if (item.type === 'task:recovery-evidence') this.saveRecoveryTaskEvidence(db, item, archiveBindingId);
-            else this.saveAgentInstructionDraft(db, item, archiveBindingId, sourceManifestDigest, sourceArchiveId);
-            imported.push(item);
-            conflicts.push({ ...item, reason: item.type === 'agent:instruction-draft'
-              ? 'Agent 自定义指令已保存为待采用草稿；不会写入或启用当前配置'
-              : '普通任务证据已保存为只读待核对记录；未进入执行队列' });
+            const changed = item.type === 'task:recovery-evidence'
+              ? this.saveRecoveryTaskEvidence(db, item, archiveBindingId)
+              : this.saveAgentInstructionDraft(db, item, archiveBindingId, sourceManifestDigest, sourceArchiveId);
+            if (changed) {
+              imported.push(item);
+              conflicts.push({ ...item, reason: item.type === 'agent:instruction-draft'
+                ? 'Agent 自定义指令已保存为待采用草稿；不会写入或启用当前配置'
+                : '普通任务证据已保存为只读待核对记录；未进入执行队列' });
+            } else keptLocal++;
           } catch (error) {
             conflicts.push({ ...item, reason: error instanceof Error ? error.message : '待采用证据保存失败' });
           }
@@ -809,7 +815,7 @@ export class WorkbenchRecoveryAdapter {
         conflicts.push({ ...item, reason: error instanceof Error ? error.message : '当前档案未能验证该相对路径' });
       }
     }
-    return { imported: imported.length, keptLocal: 0, conflicts, skipped };
+    return { imported: imported.length, keptLocal, conflicts, skipped };
   }
 
   importGithubUpgradeTask(db, value) {
@@ -871,7 +877,7 @@ export class WorkbenchRecoveryAdapter {
       reason: typeof value.reason === 'string' ? value.reason.slice(0, 500) : '原任务状态需核对',
       source_evidence_json: json({ sourceEvidence: sanitizeSourceEvidence(value.sourceEvidence), localReview: null,
         importedHistory: sanitizeImportedRecoveryHistory(value.sourceReceipts) }), imported_at: new Date().toISOString() };
-    db.prepare(`INSERT OR IGNORE INTO workbench_archive_recovery_pending_tasks
+    const inserted = db.prepare(`INSERT OR IGNORE INTO workbench_archive_recovery_pending_tasks
       (recovered_into_binding_id,source_binding_id,source_manifest_digest,source_task_id,source_status,goal,card_id,source_created_at,reason,source_evidence_json,imported_at)
       VALUES(@recovered_into_binding_id,@source_binding_id,@source_manifest_digest,@source_task_id,@source_status,@goal,@card_id,@source_created_at,@reason,@source_evidence_json,@imported_at)`).run(row);
     const saved = db.prepare(`SELECT source_status,goal,card_id,source_created_at,reason,source_evidence_json FROM workbench_archive_recovery_pending_tasks
@@ -883,12 +889,14 @@ export class WorkbenchRecoveryAdapter {
       || json(savedEvidence.sourceEvidence) !== json(sanitizeSourceEvidence(value.sourceEvidence))) throw new Error('已有不同任务证据，保留本机记录');
     const mergedHistory = [...savedEvidence.importedHistory, ...sanitizeImportedRecoveryHistory(value.sourceReceipts)];
     const uniqueHistory = [...new Map(mergedHistory.map(item => [`${item.phase}:${item.status}:${item.evidenceDigest}:${item.decidedAt}`, item])).values()].slice(-40);
-    if (json(uniqueHistory) !== json(savedEvidence.importedHistory)) {
+    const historyChanged = json(uniqueHistory) !== json(savedEvidence.importedHistory);
+    if (historyChanged) {
       db.prepare(`UPDATE workbench_archive_recovery_pending_tasks SET source_evidence_json=? WHERE recovered_into_binding_id=?
         AND source_binding_id=? AND source_manifest_digest=? AND source_task_id=?`)
         .run(json({ sourceEvidence: savedEvidence.sourceEvidence, localReview: savedEvidence.localReview,
           importedHistory: uniqueHistory }), row.recovered_into_binding_id, row.source_binding_id, row.source_manifest_digest, row.source_task_id);
     }
+    return Number(inserted.changes) > 0 || historyChanged;
   }
 
   saveAgentInstructionDraft(db, item, recoveredIntoBindingId, manifestDigest, sourceArchiveId) {
@@ -908,13 +916,14 @@ export class WorkbenchRecoveryAdapter {
       instructions_digest: value.instructionsDigest, instructions: value.instructions,
       source_created_at: typeof value.sourceCreatedAt === 'string' ? value.sourceCreatedAt : item.updatedAt,
       imported_at: new Date().toISOString() };
-    db.prepare(`INSERT OR IGNORE INTO workbench_archive_recovery_pending_agent_instructions
+    const inserted = db.prepare(`INSERT OR IGNORE INTO workbench_archive_recovery_pending_agent_instructions
       (recovered_into_binding_id,source_binding_id,source_manifest_digest,agent_id,source_agent_name,source_version_id,source_version_number,instructions_digest,instructions,source_created_at,imported_at)
       VALUES(@recovered_into_binding_id,@source_binding_id,@source_manifest_digest,@agent_id,@source_agent_name,@source_version_id,@source_version_number,@instructions_digest,@instructions,@source_created_at,@imported_at)`).run(row);
-    const saved = db.prepare(`SELECT instructions_digest,instructions FROM workbench_archive_recovery_pending_agent_instructions
+    const saved = db.prepare(`SELECT recovered_into_binding_id,source_binding_id,source_manifest_digest,agent_id,source_agent_name,source_version_id,source_version_number,instructions_digest,instructions,source_created_at FROM workbench_archive_recovery_pending_agent_instructions
       WHERE recovered_into_binding_id=? AND source_binding_id=? AND source_manifest_digest=? AND agent_id=? AND source_version_id=?`)
       .get(row.recovered_into_binding_id,row.source_binding_id,row.source_manifest_digest,row.agent_id,row.source_version_id);
-    if (!saved || saved.instructions_digest !== row.instructions_digest || saved.instructions !== row.instructions) throw new Error('已有不同 Agent 草稿，保留本机记录');
+    if (!saved || Object.keys(row).some(key => key !== 'imported_at' && saved[key] !== row[key])) throw new Error('已有不同 Agent 草稿，保留本机记录');
+    return Number(inserted.changes) > 0;
   }
 
   listRecoveryEvidence(recoveredIntoBindingId) {

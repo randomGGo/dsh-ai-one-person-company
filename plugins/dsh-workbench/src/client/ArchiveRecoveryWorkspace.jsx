@@ -204,13 +204,17 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
           <label><input type="checkbox" checked={sourceStoppedConfirmed} onChange={event => setSourceStoppedConfirmed(event.target.checked)} />我已确认来源任务已停止在上述断点；此确认不恢复来源设备上的权限或执行状态</label>
           <button className="button button-primary" type="button" disabled={busy || !taskEvidenceDetail.continuationReady || !sourceStoppedConfirmed
             || typeof adapter.prepareArchiveRecoveryTaskContinuation !== 'function' || typeof onOpenRecoveredTask !== 'function'}
-            onClick={() => run(async () => {
-              const handoff = await adapter.prepareArchiveRecoveryTaskContinuation({ bindingId, taskId: taskEvidenceDetail.id,
-                sourceBindingId: taskEvidenceDetail.sourceBindingId, sourceManifestDigest: taskEvidenceDetail.sourceManifestDigest,
-                expectedEvidenceDigest: taskEvidenceDetail.evidenceDigest, sourceStoppedConfirmed: true });
-              onOpenRecoveredTask(handoff);
-              setMessage(`已打开原任务 ${handoff.id}。`);
-            })}>恢复为原编号待启动任务</button>
+            onClick={event => {
+              const trigger = event.currentTarget;
+              void run(async () => {
+                const handoff = await adapter.prepareArchiveRecoveryTaskContinuation({ bindingId, taskId: taskEvidenceDetail.id,
+                  sourceBindingId: taskEvidenceDetail.sourceBindingId, sourceManifestDigest: taskEvidenceDetail.sourceManifestDigest,
+                  expectedEvidenceDigest: taskEvidenceDetail.evidenceDigest, sourceStoppedConfirmed: true });
+                if (!await onOpenRecoveredTask(handoff, trigger)) {
+                  setMessage(`原任务 ${handoff.id} 已恢复，可在此重试打开。`);
+                }
+              });
+            }}>恢复为原编号待启动任务</button>
         </section>
         {localReview?.reviewDecision && <p role="status">本机恢复复核回执：{localReview.reviewDecision.status === 'passed' ? '复核通过，待 Owner 签收' : '复核退回'} · {localReview.reviewDecision.decidedAt} · {localReview.reviewDecision.reason}</p>}
         {localReview?.ownerDecision && <p role="status">本机 Owner 决定：{localReview.ownerDecision.status === 'accepted' ? '确认来源证据' : '退回待核对'} · {localReview.ownerDecision.decidedAt} · {localReview.ownerDecision.reason}</p>}

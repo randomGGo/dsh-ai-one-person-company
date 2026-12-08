@@ -3011,7 +3011,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     });
     setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence, openTaskSection, openMemory, openWorkspace,
       openRecord: Boolean(deliveryAcceptance || sourceTask || cardHistoryView), linkedOrigin: returningFromLink?.origin });
-    if (activeTab === 'desk' || activeTab === 'overview' || cardHistoryView || openMemory || overviewTaskSource === 'agent-archive') setActiveTab('todo');
+    if (['desk', 'overview', 'aiWork'].includes(activeTab) || cardHistoryView || openMemory || overviewTaskSource === 'agent-archive') setActiveTab('todo');
     return true;
   };
   const restoreTaskReadOrigin = ({ returnOrigin, cardHistoryView, overviewTaskView, overviewTaskSource, overviewTaskFallback }, task) => {
