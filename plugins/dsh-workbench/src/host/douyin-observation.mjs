@@ -515,7 +515,11 @@ export function createDouyinObservationService({ store, reader, now = () => new 
     const history = [...identities].flatMap(id => store.db.prepare(`SELECT * FROM workbench_preview_douyin_snapshots
       WHERE account_identity=? AND (works_coverage='latest_three_published_visible' OR source_json IS NOT NULL)
       ORDER BY observed_at DESC,created_at DESC LIMIT 10`).all(id).map(toSnapshot)).sort((left, right) => right.observedAt.localeCompare(left.observedAt));
-    return { binding, disabled, history: history.map(item => ({ ...item, works: latestThreeDouyinWorks(item.works) })) };
+    const observedRow = binding && store.db.prepare(`SELECT * FROM workbench_preview_douyin_snapshots
+      WHERE account_identity=? AND works_coverage='latest_three_published_visible'
+      ORDER BY observed_at DESC,created_at DESC,rowid DESC LIMIT 1`).get(binding.accountIdentity);
+    return { binding, disabled, observedSnapshot: observedRow ? projectObservationSnapshot(toSnapshot(observedRow)) : null,
+      history: history.map(projectObservationSnapshot) };
   }
 
   function setProjectDouyinEnabled({ cardId, enabled }) {
@@ -985,6 +989,11 @@ function validIso(value) {
 function safeStatus(status) {
   const allowed = new Set(['login_required', 'verification_required', 'unknown_page', 'layout_changed', 'account_changed', 'account_identity_unknown', 'selected_work_not_found', 'selected_work_ambiguous', 'audience_period_unconfirmed', 'read_error', 'login_window_open', 'audience_metrics_missing', 'publication_order_unconfirmed']);
   return allowed.has(status) ? status : 'read_error';
+}
+
+function projectObservationSnapshot(snapshot) {
+  return snapshot.worksCoverage === 'latest_three_published_visible'
+    ? { ...snapshot, works: latestThreeDouyinWorks(snapshot.works) } : snapshot;
 }
 
 function toSnapshot(row) {

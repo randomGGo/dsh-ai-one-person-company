@@ -196,6 +196,28 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   expect(starts).toHaveLength(3);
 });
 
+it('freezes the selected Douyin snapshot across refresh and original submission retry', async () => {
+  const { store, call, read } = await fixture();
+  const card = store.saveCard({ title: '合成后台复盘项目', projectName: '合成后台复盘项目', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  const other = store.saveCard({ title: '其他合成项目', projectName: '其他合成项目', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  const importSnapshot = (cardId, accountIdentity, hour) => call('importDouyinObservation', { cardId, accountIdentity, kind: 'manual', data: {
+    sourceLabel: '合成创作者后台', observedAt: `2026-11-10T${hour}:00:00+08:00`, audiencePeriod: '2026-11-03 至 2026-11-09',
+    audience: {}, works: [{ workId: 'same-work-id', title: '合成作品', releaseDate: '2026-11-09', metrics: { followersGained: 0 } }],
+  } });
+  const first = (await importSnapshot(card.id, null, '11')).snapshot;
+  const newer = (await importSnapshot(card.id, first.accountIdentity, '12')).snapshot;
+  const unrelated = (await importSnapshot(other.id, null, '11')).snapshot;
+  const input = { requestId: randomUUID(), goal: '按所选抖音快照复盘', cardId: card.id, capability: 'douyin', sourceSnapshotId: first.id };
+  const target = await call('saveProjectCeoTarget', input);
+  expect((await read(target.id)).scope.operating).toMatchObject({ cardId: card.id, source: first.accountIdentity, sourceSnapshotId: first.id,
+    evidence: [{ id: first.id, kind: 'manual', capturedAt: first.observedAt }] });
+  expect(await call('saveProjectCeoTarget', input)).toMatchObject({ id: target.id });
+  expect(() => call('saveProjectCeoTarget', { ...input, sourceSnapshotId: newer.id })).toThrow('request-id-conflict');
+  expect(() => call('saveProjectCeoTarget', { ...input, requestId: randomUUID(), sourceSnapshotId: unrelated.id }))
+    .toThrow('douyin-source-snapshot-unavailable');
+  expect(store.db.prepare('SELECT count(*) AS n FROM workbench_unassigned_targets').get().n).toBe(1);
+});
+
 it('uses the original stable project for a source requirement, human resources review and idempotent approval', async () => {
   const { store, starts, complete, call, read, begin } = await fixture();
   const projectName = '同名合成项目';
