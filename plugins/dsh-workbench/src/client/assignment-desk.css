@@ -1,6 +1,24 @@
 .workbench .assignment-desk { max-width: 60rem; width: 100%; margin: 0 auto; min-width: 0; color: inherit; }
 .workbench .workbench-grid.assignment-grid-inactive { display: none; }
 .workbench .assignment-desk > * + * { margin-top: 1rem; }
+.workbench .operations-home-intake { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; gap: 1rem; }
+.workbench .operations-home-archive, .workbench .operations-attention { min-width: 0; padding: .8rem; border: 1px solid var(--wb-command-line); border-radius: .65rem; overflow-wrap: anywhere; }
+.workbench .operations-home-archive h2 { margin: 0 0 .5rem; font-size: 1.15rem; }
+.workbench .operations-home-archive p, .workbench .operations-attention p { margin: .35rem 0; }
+.workbench .operations-attention { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; border-inline-start: 4px solid light-dark(#b62e38, #ef7783); }
+.workbench .operations-attention > div:first-child { flex: 1 1 16rem; min-width: 0; }
+.workbench .operations-project-picker { margin-block: .35rem; }
+.workbench .operations-project-picker summary { cursor: pointer; width: fit-content; color: light-dark(var(--wb-light-link), #9dccd8); }
+.workbench .operations-project-picker form, .workbench .operations-project-capabilities { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.workbench .operations-project-picker label { display: grid; gap: .2rem; min-width: 0; }
+.workbench .project-source-attention > section { margin-block: .5rem; padding: .45rem .6rem; border-inline-start: 3px solid; }
+.workbench .project-source-attention [data-attention='red'] { border-color: light-dark(#b62e38, #ef7783); }
+.workbench .project-source-attention [data-attention='yellow'] { border-color: light-dark(#9a6800, #e9b44f); }
+.workbench .project-source-attention [data-attention='green'] { border-color: light-dark(#15714b, #78d7a9); }
+.workbench .operations-observation-data dl, .workbench .archive-recovery fieldset { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.workbench .operations-observation-data dt { font-weight: 600; }
+.workbench .operations-observation-data dd { margin: 0; }
+@media (max-width: 700px) { .workbench .operations-home-intake { grid-template-columns: minmax(0, 1fr); } }
 .workbench .assignment-overview {
   display: flex;
   flex-wrap: wrap;

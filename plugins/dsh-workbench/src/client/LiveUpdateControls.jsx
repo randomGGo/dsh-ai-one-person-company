@@ -12,6 +12,7 @@ const STATUS_TEXT = {
   'candidate-digest-mismatch': '更新包有变化。请刷新升级状态并确认版本。',
   'candidate-previously-restored': '此版本升级失败，已恢复旧版。请等待下一次更新。',
   'candidate-review-required': '此更新包暂不适用于当前安装。请查看发行说明或联系发布者。',
+  'live-update-cold-install-required': '此版本新增数据库结构，请先备份工作库，并按发行说明从独立环境验证冷升级。',
   'initial-host-unavailable': '暂时无法确认当前版本。请刷新工作台后再试。',
   'launcher-already-running': '另一个更新或恢复操作正在运行。',
   'live-update-recovery-blocked': '升级未完成。请查看恢复指引。',

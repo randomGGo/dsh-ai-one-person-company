@@ -1,0 +1,508 @@
+import { ACTIVE_PROJECT_NAME } from '../../shared/default-organization.mjs';
+import { GITHUB_UPGRADE_BASELINE, GITHUB_UPGRADE_TAG } from '../../shared/github-upgrade.mjs';
+import { RELEASE_REPOSITORY } from '../../shared/release-source.mjs';
+import { GITHUB_UPGRADE_CHECKLIST } from '../github-upgrade.mjs';
+import { taskIsHidden } from '../task-archive.mjs';
+
+const SCOPE_TYPES = Object.freeze({
+  projects: ['project:card', 'project:progress', 'project:link', 'project:metric', 'project:operating-project', 'project:capability', 'project:github-binding', 'project:douyin-setting', 'project:douyin-account', 'project:team-member', 'project:github-release'],
+  tasks: ['task:pending-checkpoint', 'task:github-upgrade', 'task:draft-target'],
+  preferences: ['preference:attention-visibility', 'preference:setting'],
+  agents: ['agent:position', 'agent:skill', 'agent:profile', 'agent:model-selection'],
+  'archive-references': ['archive:card-link'],
+});
+
+const json = (value) => JSON.stringify(value);
+const timestampIsValid = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value));
+
+function text(value) { return typeof value === 'string' ? value : ''; }
+function rowValue(row, fields) { return Object.fromEntries(fields.map((field) => [field, row[field]])); }
+function record(type, id, updatedAt, value) { return { type, id: String(id), updatedAt: text(updatedAt), value }; }
+function exists(db, table) {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table));
+}
+function tableColumns(db, table) {
+  if (!exists(db, table)) return [];
+  return db.prepare(`PRAGMA table_info(${table})`).all().map((column) => column.name);
+}
+function insertOrUpdate(db, table, value, primaryKey, allowedColumns) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('recovery-record-invalid');
+  const columns = allowedColumns.filter((column) => Object.hasOwn(value, column) && tableColumns(db, table).includes(column));
+  if (!columns.includes(primaryKey)) throw new Error('recovery-record-identity-missing');
+  const placeholders = columns.map(() => '?').join(',');
+  const updates = columns.filter((column) => column !== primaryKey).map((column) => `${column}=excluded.${column}`).join(',');
+  db.prepare(`INSERT INTO ${table} (${columns.join(',')}) VALUES (${placeholders}) ON CONFLICT(${primaryKey}) DO ${updates ? `UPDATE SET ${updates}` : 'NOTHING'}`)
+    .run(...columns.map((column) => value[column] ?? null));
+}
+function hasCredentialSignal(value) {
+  if (typeof value === 'string') return /\bBearer\s+\S+|\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,})\b|(api[_ -]?key|access[_ -]?token|refresh[_ -]?token|password|passwd|secret|credential|authorization)\s*[:=]\s*[^\s,;]+/i.test(value);
+  if (Array.isArray(value)) return value.some(hasCredentialSignal);
+  if (value && typeof value === 'object') return Object.entries(value).some(([key, item]) => /(^|_)(token|password|passwd|secret|credential|cookie|api_key)(_|$)/i.test(key) || hasCredentialSignal(item));
+  return false;
+}
+
+function orderRecords(records) {
+  const rank = new Map([
+    ['project:card', 0], ['project:progress', 1], ['project:github-release', 2], ['project:link', 3], ['project:metric', 4],
+    ['project:operating-project', 5], ['project:capability', 6], ['project:github-binding', 7],
+    ['project:douyin-setting', 7], ['project:douyin-account', 7], ['preference:attention-visibility', 7], ['preference:setting', 7],
+    ['agent:position', 8], ['agent:skill', 9], ['agent:profile', 10], ['project:team-member', 11],
+    ['agent:model-selection', 12], ['archive:card-link', 13], ['task:github-upgrade', 14], ['task:draft-target', 14], ['task:pending-checkpoint', 15],
+  ]);
+  const agents = new Map(records.filter((item) => item.type === 'agent:profile').map((item) => [item.id, item]));
+  const depthCache = new Map();
+  const depth = (id, visiting = new Set()) => {
+    if (depthCache.has(id)) return depthCache.get(id);
+    const item = agents.get(id);
+    if (!item) return 0;
+    if (visiting.has(id)) return null;
+    visiting.add(id);
+    const managerId = item.value?.manager_id;
+    const managerDepth = managerId && agents.has(managerId) ? depth(managerId, visiting) : 0;
+    visiting.delete(id);
+    if (managerDepth === null) return null;
+    const result = managerDepth + 1;
+    depthCache.set(id, result);
+    return result;
+  };
+  const ordered = [...records].sort((a, b) => (rank.get(a.type) ?? 99) - (rank.get(b.type) ?? 99));
+  const rejected = [];
+  const safe = ordered.filter((item) => {
+    if (hasCredentialSignal(item.value)) {
+      rejected.push({ ...item, reason: '记录含疑似凭据信息，保留待核对' });
+      return false;
+    }
+    if (item.type !== 'agent:profile') return true;
+    if (depth(item.id) === null) { rejected.push({ ...item, reason: 'Agent 组织关系存在环，保留待核对' }); return false; }
+    return true;
+  });
+  safe.sort((a, b) => {
+    const diff = (rank.get(a.type) ?? 99) - (rank.get(b.type) ?? 99);
+    if (diff) return diff;
+    if (a.type === 'agent:profile') return (depth(a.id) ?? 0) - (depth(b.id) ?? 0);
+    return 0;
+  });
+  return { safe, rejected };
+}
+
+function payloadIdentity(item) {
+  const value = item?.value;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const tuple = (...keys) => keys.every((key) => typeof value[key] === 'string' && value[key]) ? json(keys.map((key) => value[key])) : null;
+  switch (item.type) {
+    case 'project:card': case 'project:metric': return value.id ?? null;
+    case 'project:github-binding': return value.binding_id ?? null;
+    case 'project:douyin-setting': return value.card_id ?? null;
+    case 'project:operating-project': return value.card_id ?? null;
+    case 'project:progress': return value.project_name ?? null;
+    case 'project:link': return tuple('card_id', 'related_card_id');
+    case 'project:capability': return tuple('card_id', 'capability');
+    case 'project:team-member': return tuple('card_id', 'role');
+    case 'project:github-release': return typeof value.project_name === 'string' && typeof value.repository === 'string'
+      && Number.isSafeInteger(value.release_id) ? json([value.project_name, value.repository, value.release_id]) : null;
+    case 'project:douyin-account': return tuple('card_id', 'account_identity');
+    case 'preference:attention-visibility': return value.issue_id ?? null;
+    case 'preference:setting': return value.setting ?? null;
+    case 'agent:position': case 'agent:skill': case 'agent:profile': return value.id ?? null;
+    case 'agent:model-selection': return value.agent_id ?? null;
+    case 'archive:card-link': return tuple('card_id', 'rel_path');
+    case 'task:github-upgrade': return value.handoff?.id ?? null;
+    case 'task:draft-target': return value.id ?? null;
+    case 'task:pending-checkpoint': return value.originalTaskId ?? null;
+    default: return null;
+  }
+}
+
+function identityMatches(item) { return typeof payloadIdentity(item) === 'string' && payloadIdentity(item) === item.id; }
+
+function readRows(db, table) { return exists(db, table) ? db.prepare(`SELECT * FROM ${table}`).all() : []; }
+
+/**
+ * WorkbenchStore adapter. Only the listed user records are portable. Runtime
+ * grants, credentials, sessions, execution settings, approvals and queue state
+ * are deliberately outside the manifest and never restored.
+ */
+export class WorkbenchRecoveryAdapter {
+  constructor(store, { archiveWorkspace = null } = {}) {
+    if (!store?.db || typeof store.transaction !== 'function') throw new Error('recovery-workbench-store-required');
+    this.store = store;
+    this.archiveWorkspace = archiveWorkspace;
+  }
+
+  listRecordsSync(scopes) {
+    const { db } = this.store;
+    const selected = new Set(scopes);
+    const records = [];
+    if (selected.has('projects')) {
+      for (const row of readRows(db, 'workbench_cards')) records.push(record('project:card', row.id, row.updated_at, rowValue(row,
+        ['id', 'title', 'project_name', 'group_name', 'responsible_agent_id', 'description', 'created_at', 'updated_at', 'deleted_at', 'archived_at'])));
+      for (const row of readRows(db, 'workbench_project_progress')) records.push(record('project:progress', row.project_name, row.updated_at, rowValue(row,
+        ['project_name', 'check_date', 'last_progress_date', 'last_progress_note', 'business_status', 'status_reason', 'updated_at'])));
+      for (const row of readRows(db, 'workbench_card_links')) {
+        const id = json([row.card_id, row.related_card_id]);
+        records.push(record('project:link', id, row.created_at, rowValue(row, ['card_id', 'related_card_id', 'created_at'])));
+      }
+      for (const row of readRows(db, 'workbench_metrics')) records.push(record('project:metric', row.id, row.updated_at, rowValue(row,
+        ['id', 'card_id', 'name', 'value', 'unit', 'period', 'source', 'source_label', 'updated_at'])));
+      for (const row of readRows(db, 'workbench_operating_projects')) records.push(record('project:operating-project', row.card_id, row.updated_at,
+        rowValue(row, ['card_id', 'preset', 'preset_version', 'created_at', 'updated_at'])));
+      for (const row of readRows(db, 'workbench_operating_capabilities')) records.push(record('project:capability', json([row.card_id, row.capability]), row.updated_at ?? row.created_at,
+        { ...rowValue(row, ['card_id', 'capability', 'version', 'created_at']), updated_at: row.updated_at ?? row.created_at }));
+      for (const row of readRows(db, 'workbench_github_project_bindings')) records.push(record('project:github-binding', row.binding_id, row.updated_at, {
+        binding_id: row.binding_id, project_id: row.project_id, project_card_id: row.project_card_id,
+        repository_owner: row.repository_owner, repository_name: row.repository_name,
+        status: 'disconnected', traffic_permission: 0, last_success_at: row.last_success_at,
+        created_at: row.created_at, updated_at: row.updated_at,
+      }));
+      for (const row of readRows(db, 'workbench_project_douyin_settings')) records.push(record('project:douyin-setting', row.card_id, row.updated_at,
+        { card_id: row.card_id, enabled: 0, updated_at: row.updated_at }));
+      for (const row of readRows(db, 'workbench_project_douyin_accounts')) {
+        const setting = db.prepare('SELECT updated_at FROM workbench_project_douyin_settings WHERE card_id=?').get(row.card_id);
+        records.push(record('project:douyin-account', json([row.card_id, row.account_identity]), setting?.updated_at ?? '',
+          rowValue(row, ['card_id', 'account_identity'])));
+      }
+      for (const row of readRows(db, 'workbench_operating_team')) records.push(record('project:team-member', json([row.card_id, row.role]), row.created_at,
+        rowValue(row, ['card_id', 'role', 'agent_id', 'version', 'created_at'])));
+      for (const row of readRows(db, 'workbench_github_release_changes')) records.push(record('project:github-release', json([row.project_name, row.repository, row.release_id]), row.observed_at,
+        rowValue(row, ['project_name', 'repository', 'release_id', 'tag', 'baseline_tag', 'url', 'published_at', 'observed_at'])));
+    }
+    if (selected.has('preferences')) {
+      for (const row of readRows(db, 'workbench_attention_visibility')) records.push(record('preference:attention-visibility', row.issue_id, row.changed_at,
+        rowValue(row, ['issue_id', 'action', 'changed_at'])));
+      const preferenceValues = {
+        'overview-view': new Set(['graph', 'list', 'projects']),
+        'desk-task-filter': new Set(['attention', 'running', 'done']),
+      };
+      for (const row of readRows(db, 'workbench_operating_preferences')) {
+        if (preferenceValues[row.setting]?.has(row.value)) records.push(record('preference:setting', row.setting, row.updated_at,
+          rowValue(row, ['setting', 'value', 'updated_at'])));
+      }
+    }
+    if (selected.has('archive-references')) {
+      for (const row of readRows(db, 'archive_workspace_card_links')) records.push(record('archive:card-link', json([row.card_id, row.rel_path]), row.created_at,
+        rowValue(row, ['card_id', 'rel_path', 'created_at'])));
+    }
+    if (selected.has('agents')) {
+      for (const row of readRows(db, 'positions')) records.push(record('agent:position', row.id, row.updated_at, rowValue(row, ['id', 'name', 'description', 'is_template', 'created_at', 'updated_at'])));
+      for (const row of readRows(db, 'skills')) records.push(record('agent:skill', row.id, row.updated_at, rowValue(row, ['id', 'name', 'description', 'is_template', 'created_at', 'updated_at'])));
+      const skills = new Map();
+      for (const row of readRows(db, 'agent_skills')) {
+        const list = skills.get(row.agent_id) ?? [];
+        list.push({ skillId: row.skill_id, seq: row.seq }); skills.set(row.agent_id, list);
+      }
+      for (const row of readRows(db, 'agents')) {
+        const value = rowValue(row, ['id', 'name', 'description', 'project_name', 'position_id', 'manager_id', 'role_label', 'status', 'created_at', 'updated_at']);
+        value.skills = skills.get(row.id) ?? [];
+        records.push(record('agent:profile', row.id, row.updated_at, value));
+      }
+      for (const row of readRows(db, 'workbench_agent_model_selections')) records.push(record('agent:model-selection', row.agent_id, row.updated_at,
+        rowValue(row, ['agent_id', 'provider_id', 'model_id', 'updated_at'])));
+    }
+    if (selected.has('tasks')) {
+      const githubHandoffs = new Set();
+      for (const row of readRows(db, 'workbench_github_upgrade_tasks')) {
+        const handoff = db.prepare('SELECT id,request_id,request_signature,goal,card_id,agent_id,snapshot_json,execution_status,execution_completed_at,created_at FROM workbench_handoffs WHERE id=?').get(row.handoff_id);
+        const release = db.prepare('SELECT * FROM workbench_github_release_changes WHERE project_name=? AND repository=? AND release_id=?').get(row.project_name,row.repository,row.change_id);
+        if (!handoff || !release) continue;
+        githubHandoffs.add(handoff.id);
+        let checklist; let results;
+        try {
+          checklist = JSON.parse(row.checklist_json).map((item) => rowValue(item, ['id','title','action','expected','basis']));
+          const rawResults = JSON.parse(row.results_json);
+          results = Object.fromEntries(Object.entries(rawResults).map(([id, value]) => [id, rowValue(value, ['result','recordedAt'])]));
+        } catch { checklist = null; results = null; }
+        const completeCheckHistory = Number(row.checks_version) === Object.keys(results && typeof results === 'object' && !Array.isArray(results) ? results : {}).length;
+        const changedAt = [...Object.values(results && typeof results === 'object' ? results : {}).map((value) => value?.recordedAt), handoff.created_at]
+          .filter((value) => typeof value === 'string' && Number.isFinite(Date.parse(value))).sort().at(-1) ?? '';
+        const value = {
+          handoff: { id: handoff.id, requestId: handoff.request_id, requestSignature: handoff.request_signature, goal: handoff.goal,
+            cardId: handoff.card_id, agentId: handoff.agent_id, snapshot: safeSnapshot(handoff.snapshot_json), createdAt: handoff.created_at,
+            completedAt: handoff.execution_completed_at ?? handoff.created_at },
+          release: rowValue(release, ['project_name','repository','release_id','tag','baseline_tag','url','published_at','observed_at']),
+          upgrade: { handoff_id: row.handoff_id, project_name: row.project_name, repository: row.repository, change_id: row.change_id,
+            is_primary: row.is_primary, checklist, results, checks_version: row.checks_version, decision: row.decision,
+            decided_at: row.decided_at, decision_reason: row.decision_reason },
+        };
+        if (handoff.execution_status === 'completed' && completeCheckHistory && timestampIsValid(changedAt)
+          && validGithubUpgrade(value) && !hasCredentialSignal(value.upgrade.decision_reason ?? '')) records.push(record('task:github-upgrade', handoff.id, changedAt, value));
+        else records.push(record('task:pending-checkpoint', handoff.id, '', { originalTaskId: handoff.id, goal: handoff.goal,
+          cardId: handoff.card_id, createdAt: handoff.created_at, state: '待核对', reason: completeCheckHistory
+            ? 'GitHub 升级验收任务状态不完整，需人工核对' : '检查项有无时间戳的变更，需人工核对' }));
+      }
+      for (const row of readRows(db, 'workbench_handoffs')) {
+        if (githubHandoffs.has(row.id)) continue;
+        records.push(record('task:pending-checkpoint', row.id, '', {
+          originalTaskId: row.id, goal: row.goal, cardId: row.card_id, createdAt: row.created_at,
+          state: '待核对', reason: row.execution_status === 'completed'
+            ? '原工作台签收不能由清单摘要证明，需在本机原任务重新确认'
+            : '原任务执行结果需在原环境核实',
+        }));
+      }
+      const engaged = new Set(['workbench_ceo_goal_plans', 'workbench_unassigned_target_handoffs',
+        'workbench_unassigned_target_attribution_handoffs'].flatMap(table => readRows(db, table).map(item => item.target_id)));
+      for (const row of readRows(db, 'workbench_unassigned_targets')) {
+        if (row.revision === 0 && !row.card_id && !row.intent_json && !row.attribution_question
+          && !engaged.has(row.id) && !taskIsHidden(db, 'target', row.id)) {
+          records.push(record('task:draft-target', row.id, row.created_at, rowValue(row, ['id','request_id','goal','created_at'])));
+        } else {
+          records.push(record('task:pending-checkpoint', row.id, '', {
+            originalTaskId: row.id, goal: row.goal, cardId: row.card_id, createdAt: row.created_at,
+            state: '待核对', reason: '待归属任务需要负责人确认，不会自动分派',
+          }));
+        }
+      }
+    }
+    return records.filter(item => !hasCredentialSignal(item.value));
+  }
+
+  async listRecords(scopes) { return this.listRecordsSync(scopes); }
+
+  async applyRecords({ mode, scopes, records, expectedLocal = [], confirmed, archiveBindingConfirmed = false, archiveBindingId = null }) {
+    if (mode === 'overwrite' && confirmed !== true) throw new Error('recovery-overwrite-confirmation-required');
+    const selected = new Set(scopes);
+    const imported = [];
+    const conflicts = [];
+    let skipped = 0;
+    const { db } = this.store;
+    const ordered = orderRecords(records);
+    conflicts.push(...ordered.rejected);
+    const counts = new Map();
+    for (const item of ordered.safe) {
+      const key = `${item.type}\0${item.id}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const duplicates = new Set([...counts].filter(([, count]) => count > 1).map(([key]) => key));
+    const expectedByKey = new Map(expectedLocal.map((item) => [`${item.type}\0${item.id}`, item]));
+    const actualByKey = new Map(this.listRecordsSync(scopes).map((item) => [`${item.type}\0${item.id}`, item]));
+    const archiveItems = ordered.safe.filter((item) => item.type === 'archive:card-link');
+    this.store.transaction(() => {
+      const transactionalLocalByKey = new Map(this.listRecordsSync(scopes).map((item) => [`${item.type}\0${item.id}`, item]));
+      for (const item of ordered.safe.filter((record) => record.type !== 'archive:card-link')) {
+        const scope = Object.keys(SCOPE_TYPES).find((key) => SCOPE_TYPES[key].includes(item.type));
+        if (!scope || !selected.has(scope) || !item.value || typeof item.value !== 'object') { skipped++; continue; }
+        if (item.type === 'task:pending-checkpoint') {
+          if (!identityMatches(item) || duplicates.has(`${item.type}\0${item.id}`)) {
+            conflicts.push({ ...item, reason: '原任务稳定编号缺失/不匹配或清单编号重复，保留待核对' });
+            continue;
+          }
+          conflicts.push({ ...item, reason: item.value.reason ?? '原任务状态需核对，未恢复到执行队列' });
+          continue;
+        }
+        const key = `${item.type}\0${item.id}`;
+        if (duplicates.has(key)) {
+          conflicts.push({ ...item, reason: '清单存在重复编号，整组保留待核对' });
+          continue;
+        }
+        if (!identityMatches(item) || !timestampIsValid(item.updatedAt)) {
+          conflicts.push({ ...item, reason: '原始稳定编号或修改时间缺失/不匹配，保留待核对' });
+          continue;
+        }
+        const expected = expectedByKey.get(key) ?? null;
+        const actual = transactionalLocalByKey.get(key) ?? null;
+        if (JSON.stringify(expected) !== JSON.stringify(actual)) {
+          conflicts.push({ ...item, reason: '本机记录在预览后发生变化，请重新预览' });
+          continue;
+        }
+        try {
+          this.store.transaction(() => { switch (item.type) {
+            case 'project:card': insertOrUpdate(db, 'workbench_cards', item.value, 'id', ['id','title','project_name','group_name','responsible_agent_id','description','created_at','updated_at','deleted_at','archived_at']); break;
+            case 'project:progress': insertOrUpdate(db, 'workbench_project_progress', item.value, 'project_name', ['project_name','check_date','last_progress_date','last_progress_note','business_status','status_reason','updated_at']); break;
+            case 'project:link':
+              if (!db.prepare('SELECT 1 FROM workbench_cards WHERE id IN (?,?) GROUP BY 1 HAVING COUNT(*)=2').get(item.value.card_id, item.value.related_card_id)) throw new Error('recovery-link-card-missing');
+              db.prepare('INSERT INTO workbench_card_links(card_id,related_card_id,created_at) VALUES(?,?,?) ON CONFLICT(card_id,related_card_id) DO NOTHING').run(item.value.card_id,item.value.related_card_id,item.value.created_at); break;
+            case 'project:metric': insertOrUpdate(db, 'workbench_metrics', item.value, 'id', ['id','card_id','name','value','unit','period','source','source_label','updated_at']); break;
+            case 'project:operating-project': insertOrUpdate(db, 'workbench_operating_projects', item.value, 'card_id', ['card_id','preset','preset_version','created_at','updated_at']); break;
+            case 'project:capability': {
+              if (tableColumns(db, 'workbench_operating_capabilities').includes('updated_at')) {
+                db.prepare('INSERT INTO workbench_operating_capabilities(card_id,capability,version,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(card_id,capability) DO UPDATE SET version=excluded.version,created_at=excluded.created_at,updated_at=excluded.updated_at')
+                  .run(item.value.card_id,item.value.capability,item.value.version,item.value.created_at,item.value.updated_at);
+              } else {
+                db.prepare('INSERT INTO workbench_operating_capabilities(card_id,capability,version,created_at) VALUES(?,?,?,?) ON CONFLICT(card_id,capability) DO UPDATE SET version=excluded.version,created_at=excluded.created_at')
+                  .run(item.value.card_id,item.value.capability,item.value.version,item.value.created_at);
+              }
+              break;
+            }
+            case 'preference:attention-visibility': insertOrUpdate(db, 'workbench_attention_visibility', item.value, 'issue_id', ['issue_id','action','changed_at']); break;
+            case 'preference:setting': {
+              const allowed = { 'overview-view': ['graph', 'list', 'projects'], 'desk-task-filter': ['attention', 'running', 'done'] };
+              if (!allowed[item.value.setting]?.includes(item.value.value)) throw new Error('recovery-preference-value-unsupported');
+              insertOrUpdate(db, 'workbench_operating_preferences', item.value, 'setting', ['setting','value','updated_at']);
+              break;
+            }
+            case 'project:github-binding': {
+              const value = item.value;
+              db.prepare(`INSERT INTO workbench_github_project_bindings(binding_id,project_id,project_card_id,repository_owner,repository_name,status,traffic_permission,last_success_at,last_error,created_at,updated_at)
+                VALUES(?,?,?,?,?,'disconnected',0,?,NULL,?,?) ON CONFLICT(binding_id) DO UPDATE SET project_id=excluded.project_id,
+                  project_card_id=excluded.project_card_id,repository_owner=excluded.repository_owner,repository_name=excluded.repository_name,
+                  status='disconnected',traffic_permission=0,last_success_at=excluded.last_success_at,last_error=NULL,updated_at=excluded.updated_at`)
+                .run(value.binding_id,value.project_id,value.project_card_id,value.repository_owner,value.repository_name,value.last_success_at,value.created_at,value.updated_at);
+              break;
+            }
+            case 'project:douyin-setting': insertOrUpdate(db, 'workbench_project_douyin_settings', { ...item.value, enabled: 0 }, 'card_id', ['card_id','enabled','updated_at']); break;
+            case 'project:douyin-account': db.prepare('INSERT INTO workbench_project_douyin_accounts(card_id,account_identity) VALUES(?,?) ON CONFLICT(card_id,account_identity) DO NOTHING').run(item.value.card_id,item.value.account_identity); break;
+            case 'project:team-member': db.prepare('INSERT INTO workbench_operating_team(card_id,role,agent_id,version,created_at) VALUES(?,?,?,?,?) ON CONFLICT(card_id,role) DO UPDATE SET agent_id=excluded.agent_id,version=excluded.version,created_at=excluded.created_at').run(item.value.card_id,item.value.role,item.value.agent_id,item.value.version,item.value.created_at); break;
+            case 'project:github-release': {
+              const value = item.value;
+              if (!validGitHubRelease(value)) throw new Error('recovery-github-release-invalid');
+              db.prepare(`INSERT INTO workbench_github_release_changes(project_name,repository,release_id,tag,baseline_tag,url,published_at,observed_at)
+                VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(project_name,repository,release_id) DO UPDATE SET tag=excluded.tag,
+                baseline_tag=excluded.baseline_tag,url=excluded.url,published_at=excluded.published_at,observed_at=excluded.observed_at`)
+                .run(value.project_name,value.repository,value.release_id,value.tag,value.baseline_tag,value.url,value.published_at,value.observed_at);
+              break;
+            }
+            case 'agent:position': insertOrUpdate(db, 'positions', item.value, 'id', ['id','name','description','is_template','created_at','updated_at']); break;
+            case 'agent:skill': insertOrUpdate(db, 'skills', item.value, 'id', ['id','name','description','is_template','created_at','updated_at']); break;
+            case 'agent:profile': {
+              const value = item.value;
+              const skills = Array.isArray(value.skills) ? value.skills : [];
+              const existing = db.prepare('SELECT status FROM agents WHERE id=?').get(value.id);
+              const safeValue = { ...value, status: existing?.status ?? 'disabled' };
+              insertOrUpdate(db, 'agents', safeValue, 'id', ['id','name','description','project_name','position_id','manager_id','role_label','status','created_at','updated_at']);
+              db.prepare('DELETE FROM agent_skills WHERE agent_id=?').run(value.id);
+              for (const relation of skills) db.prepare('INSERT INTO agent_skills(agent_id,skill_id,seq) VALUES(?,?,?)').run(value.id, relation.skillId, relation.seq);
+              break;
+            }
+            case 'agent:model-selection': insertOrUpdate(db, 'workbench_agent_model_selections', item.value, 'agent_id', ['agent_id','provider_id','model_id','updated_at']); break;
+            case 'task:github-upgrade': this.importGithubUpgradeTask(db, item.value); break;
+            case 'task:draft-target': {
+              const value = item.value;
+              const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+              if (!uuid.test(value.id) || !uuid.test(value.request_id) || value.created_at !== item.updatedAt
+                || typeof value.goal !== 'string' || !value.goal.trim() || value.goal.length > 500) throw new Error('recovery-draft-invalid');
+              if (db.prepare('SELECT 1 FROM workbench_unassigned_targets WHERE id=? OR request_id=?').get(value.id, value.request_id)
+                || taskIsHidden(db, 'target', value.id)) throw new Error('本机已有同一交办，已保留本机状态');
+              db.prepare(`INSERT INTO workbench_unassigned_targets(id,request_id,request_signature,goal,status,created_at)
+                VALUES(?,?,?,?,'pending_attribution',?)`).run(value.id,value.request_id,json([value.goal]),value.goal,value.created_at);
+              break;
+            }
+            default: throw new Error('recovery-record-type-unsupported');
+          } });
+          imported.push(item);
+          if (item.type === 'task:github-upgrade'
+            && (item.value.upgrade.decision || Object.keys(item.value.upgrade.results).length > 0)) {
+            conflicts.push({ ...item, reason: '档案原验收决定与实机结果仅作为来源证据保留，请在本机从原任务重新确认' });
+          }
+        } catch (error) {
+          conflicts.push({ ...item, reason: error instanceof Error ? error.message : '依赖缺失或数据校验失败' });
+        }
+      }
+    });
+    for (const item of archiveItems) {
+      const key = `${item.type}\0${item.id}`;
+      if (duplicates.has(key) || !identityMatches(item) || !timestampIsValid(item.updatedAt)) {
+        conflicts.push({ ...item, reason: '档案引用缺少可信主键/时间或清单存在重复编号，保留待核对' });
+        continue;
+      }
+      if (JSON.stringify(expectedByKey.get(key) ?? null) !== JSON.stringify(actualByKey.get(key) ?? null)) {
+        conflicts.push({ ...item, reason: '本机档案引用在预览后发生变化，请重新预览' });
+        continue;
+      }
+      if (!confirmed || archiveBindingConfirmed !== true || typeof archiveBindingId !== 'string' || !archiveBindingId || !this.archiveWorkspace) {
+        conflicts.push({ ...item, reason: '档案已绑定并确认后，才能重新关联相对路径' });
+        continue;
+      }
+      try {
+        const location = await this.archiveWorkspace.getArchiveLocation();
+        if (!location?.identityValid || location.bindingId !== archiveBindingId) throw new Error('archive-recovery-binding-changed');
+        if (!timestampIsValid(item.updatedAt) || item.value.created_at !== item.updatedAt) throw new Error('archive-reference-time-unreliable');
+        await this.archiveWorkspace.saveCardArchiveLink(item.value.card_id, item.value.rel_path, archiveBindingId);
+        const after = await this.archiveWorkspace.getArchiveLocation();
+        if (!after?.identityValid || after.bindingId !== archiveBindingId) throw new Error('archive-recovery-binding-changed');
+        this.store.transaction(() => {
+          const saved = db.prepare('UPDATE archive_workspace_card_links SET created_at=? WHERE card_id=? AND rel_path=?')
+            .run(item.value.created_at, item.value.card_id, item.value.rel_path);
+          if (Number(saved.changes) !== 1) throw new Error('archive-reference-not-saved');
+        });
+        imported.push(item);
+      } catch (error) {
+        conflicts.push({ ...item, reason: error instanceof Error ? error.message : '当前档案未能验证该相对路径' });
+      }
+    }
+    return { imported: imported.length, keptLocal: 0, conflicts, skipped };
+  }
+
+  importGithubUpgradeTask(db, value) {
+    if (!validGithubUpgrade(value)) throw new Error('recovery-github-upgrade-invalid');
+    const { handoff, release, upgrade } = value;
+    if (!db.prepare('SELECT 1 FROM agents WHERE id=?').get(handoff.agentId)) throw new Error('recovery-github-upgrade-agent-missing');
+    if (handoff.cardId && !db.prepare('SELECT 1 FROM workbench_cards WHERE id=?').get(handoff.cardId)) throw new Error('recovery-github-upgrade-card-missing');
+    const prior = db.prepare('SELECT id,request_id,execution_status,agent_id,card_id FROM workbench_handoffs WHERE id=?').get(handoff.id);
+    const priorUpgrade = db.prepare('SELECT * FROM workbench_github_upgrade_tasks WHERE handoff_id=?').get(handoff.id);
+    if (prior && (!priorUpgrade || prior.execution_status !== 'completed' || prior.request_id !== handoff.requestId)) throw new Error('recovery-github-upgrade-task-identity-conflict');
+    if (priorUpgrade) {
+      let existingResults = {};
+      try { existingResults = JSON.parse(priorUpgrade.results_json); } catch { existingResults = { invalid: true }; }
+      if (priorUpgrade.decision || Object.keys(existingResults).length || priorUpgrade.checks_version > 0) {
+        throw new Error('本机已有 GitHub 验收决定或检查结果，已保留本机状态');
+      }
+    }
+    db.prepare(`INSERT INTO workbench_github_release_changes(project_name,repository,release_id,tag,baseline_tag,url,published_at,observed_at)
+      VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(project_name,repository,release_id) DO UPDATE SET tag=excluded.tag,
+      baseline_tag=excluded.baseline_tag,url=excluded.url,published_at=excluded.published_at,observed_at=excluded.observed_at`)
+      .run(release.project_name,release.repository,release.release_id,release.tag,release.baseline_tag,release.url,release.published_at,release.observed_at);
+    if (!prior) {
+      const agent = db.prepare('SELECT id,name,description,project_name FROM agents WHERE id=?').get(handoff.agentId);
+      const card = handoff.cardId ? db.prepare('SELECT id,title,project_name,responsible_agent_id,description FROM workbench_cards WHERE id=?').get(handoff.cardId) : null;
+      if (!agent || (handoff.cardId && !card)) throw new Error('recovery-github-upgrade-snapshot-context-missing');
+      const snapshot = {
+        purpose: 'github-upgrade', recoveredFromArchive: true,
+        agent: { id: agent.id, name: agent.name, description: agent.description, projectName: agent.project_name },
+        ...(card ? { card: { id: card.id, title: card.title, projectName: card.project_name, responsibleAgentId: card.responsible_agent_id, description: card.description, metrics: [] } } : {}),
+      };
+      db.prepare(`INSERT INTO workbench_handoffs(id,request_id,request_signature,goal,card_id,agent_id,snapshot_json,status,
+        execution_status,execution_completed_at,created_at)
+        VALUES(?,?,?,?,?,?,?,'pending_execution_adapter','completed',?,?)`)
+        .run(handoff.id,handoff.requestId,handoff.requestSignature,handoff.goal,handoff.cardId,handoff.agentId,
+          json(snapshot),handoff.completedAt,handoff.createdAt);
+    }
+    db.prepare(`INSERT INTO workbench_github_upgrade_tasks(handoff_id,project_name,repository,change_id,is_primary,checklist_json,results_json,
+      checks_version,decision,decided_at,decision_reason) VALUES(?,?,?,?,?,?,?,?,NULL,NULL,NULL)
+      ON CONFLICT(handoff_id) DO UPDATE SET project_name=excluded.project_name,repository=excluded.repository,change_id=excluded.change_id,
+      is_primary=excluded.is_primary,checklist_json=excluded.checklist_json,results_json=excluded.results_json,
+      checks_version=excluded.checks_version,decision=NULL,decided_at=NULL,decision_reason=NULL`)
+      .run(upgrade.handoff_id,upgrade.project_name,upgrade.repository,upgrade.change_id,upgrade.is_primary,json(GITHUB_UPGRADE_CHECKLIST),
+        '{}',0);
+  }
+}
+
+function safeSnapshot(value) {
+  try {
+    const parsed = JSON.parse(value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    // Snapshot may carry detailed scope and source text; it is unnecessary to resume a completed task.
+    return { purpose: typeof parsed.purpose === 'string' ? parsed.purpose : null };
+  } catch { return {}; }
+}
+
+function validGitHubRelease(release) {
+  return release?.project_name === ACTIVE_PROJECT_NAME && release.repository === RELEASE_REPOSITORY
+    && Number.isSafeInteger(release.release_id) && release.release_id > 0
+    && release.tag === GITHUB_UPGRADE_TAG && release.baseline_tag === GITHUB_UPGRADE_BASELINE
+    && release.url === `https://github.com/${RELEASE_REPOSITORY}/releases/tag/${GITHUB_UPGRADE_TAG}`
+    && timestampIsValid(release.published_at) && timestampIsValid(release.observed_at);
+}
+
+function validGithubUpgrade(value) {
+  const handoff = value?.handoff; const release = value?.release; const upgrade = value?.upgrade;
+  if (!handoff || !release || !upgrade || !['id','requestId','requestSignature','goal','agentId','createdAt','completedAt'].every((key) => typeof handoff[key] === 'string' && handoff[key])
+    || (handoff.cardId !== null && typeof handoff.cardId !== 'string') || !Number.isFinite(Date.parse(handoff.completedAt))) return false;
+  if (!validGitHubRelease(release)) return false;
+  if (upgrade.handoff_id !== handoff.id || upgrade.project_name !== release.project_name || upgrade.repository !== release.repository
+    || upgrade.change_id !== release.release_id || ![0,1].includes(upgrade.is_primary) || !Number.isSafeInteger(upgrade.checks_version) || upgrade.checks_version < 0
+    || !Array.isArray(upgrade.checklist) || !upgrade.checklist.length || upgrade.checklist.length > 100
+    || !upgrade.results || typeof upgrade.results !== 'object' || Array.isArray(upgrade.results)
+    || ![null,'accepted','returned'].includes(upgrade.decision)
+    || (upgrade.decision !== null && (typeof upgrade.decided_at !== 'string' || !Number.isFinite(Date.parse(upgrade.decided_at))))
+    || (upgrade.decision_reason !== null && typeof upgrade.decision_reason !== 'string')) return false;
+  const checkIds = new Set();
+  for (const item of upgrade.checklist) {
+    if (!item || !['id','title','action','expected','basis'].every((key) => typeof item[key] === 'string' && item[key]) || checkIds.has(item.id)) return false;
+    checkIds.add(item.id);
+  }
+  for (const [id, result] of Object.entries(upgrade.results)) {
+    if (!checkIds.has(id) || !result || !['passed','failed'].includes(result.result) || !Number.isFinite(Date.parse(result.recordedAt))) return false;
+  }
+  return true;
+}
+
+export const WORKBENCH_RECOVERY_SCOPES = Object.freeze(Object.keys(SCOPE_TYPES));

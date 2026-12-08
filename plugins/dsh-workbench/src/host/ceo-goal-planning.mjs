@@ -272,6 +272,12 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     createCeoStaffingAgent,
     applyCeoGoalPlan: input => apply(input),
     ...(automation ? {
+      async getCeoGoalReadiness() {
+        requireOwner();
+        const route = await Promise.resolve().then(() => automationDependencies.resolveRoute(DEFAULT_CEO_AGENT_ID)).catch(() => null);
+        return { ready: automationDependencies.isReady() === true && Boolean(route?.provider && route?.model),
+          modelConfigured: Boolean(route?.provider && route?.model) };
+      },
       beginCeoGoal(input) { requireOwner(); return automation.begin(input); },
       declineCeoGoalDecision(input) { requireOwner(); return automation.declineDecision(input); },
     } : {}),

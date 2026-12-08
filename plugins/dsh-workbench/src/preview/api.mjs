@@ -16,6 +16,8 @@ import { ensurePreviewCompanyRoles } from '../host/preview-company-roles.mjs';
 import { createLocalTextExecution } from './local-text-execution.mjs';
 import { createArchiveMaintenanceService } from '../host/archive-maintenance.mjs';
 import { createDouyinObservationService } from '../host/douyin-observation.mjs';
+import { createGitHubProjectObservations } from '../host/github-project-observations.mjs';
+import { createOperationsWorkspaceActions, effectiveOperatingCapabilityVersion, validOperatingProjectScope } from '../host/operations-workspace.mjs';
 import { createGitHubUpgradeActions } from '../host/github-upgrade.mjs';
 import { createReferenceSuggestions } from '../host/reference-suggestions.mjs';
 import { createUnassignedTargetHandoffService } from '../host/unassigned-target-handoff.mjs';
@@ -98,6 +100,10 @@ export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archive
   const authorizeWorkflowExecution = createWorkflowExecutionAuthorizer({ store, getGoalWorkflow: () => goalWorkflow });
   const archiveWorkspace = projectPilot ? null : archiveWorkspaceFactory?.({ store, stateDir }) ?? null;
   const githubUpgradeActions = projectPilot ? {} : createGitHubUpgradeActions({ store, isOwnerAction: () => true, fetchImpl: githubUpgradeFetch });
+  const operatingActions = projectPilot ? {} : createOperationsWorkspaceActions({ store, requireOwner() {} });
+  const githubProjectActions = projectPilot ? {} : createGitHubProjectObservations({ db: store.db, isOwnerAction: () => true,
+    validateScope: target => validOperatingProjectScope(store, target), fetchImpl: githubUpgradeFetch,
+    resolveVersion: ({ cardId }) => effectiveOperatingCapabilityVersion(store, cardId, 'github') });
   const referenceSuggestions = projectPilot ? null : createReferenceSuggestions({ store, archiveWorkspace, isOwnerAction: () => true });
   const referenceActions = new Map([
     ['listReferenceSuggestions', referenceSuggestions?.list],
@@ -219,6 +225,17 @@ export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archive
 
   async function call(method, args, invocation = null) {
     if (!Array.isArray(args)) throw new Error('preview-api-arguments-invalid');
+    if (Object.hasOwn(operatingActions, method)) {
+      const needsInput = !['listOperatingProjects', 'listOperationsAttentionVisibility', 'listOperatingSourceAttention', 'getOperatingPreferences'].includes(method);
+      if (invocation !== sameOriginPreviewInvocation || args.length !== Number(needsInput)
+        || (needsInput && (!args[0] || typeof args[0] !== 'object' || Array.isArray(args[0])))) throw new Error('same-origin-preview-required');
+      return operatingActions[method](...args);
+    }
+    if (Object.hasOwn(githubProjectActions, method)) {
+      if (invocation !== sameOriginPreviewInvocation || args.length !== 1 || !args[0]
+        || typeof args[0] !== 'object' || Array.isArray(args[0])) throw new Error('same-origin-preview-required');
+      return githubProjectActions[method](args[0]);
+    }
     if (Object.hasOwn(githubUpgradeActions, method)) {
       const needsInput = !['listGitHubUpgradeReleases', 'refreshGitHubUpgradeRelease'].includes(method);
       if (invocation !== sameOriginPreviewInvocation || args.length !== Number(needsInput)
@@ -336,6 +353,10 @@ export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archive
       if (invocation !== sameOriginPreviewInvocation || !douyinObservation || args.length !== 1
         || typeof args[0] !== 'string' || !args[0].trim() || args[0].length > 80) throw new Error('same-origin-preview-required');
       return douyinObservation.getLinkedHandoffEvidence(args[0]);
+    }
+    if (['getProjectDouyin', 'setProjectDouyinEnabled', 'refreshProjectDouyin'].includes(method)) {
+      if (invocation !== sameOriginPreviewInvocation || !douyinObservation || args.length !== 1) throw new Error('same-origin-preview-required');
+      return douyinObservation[method](args[0]);
     }
     const douyinReadMethods = new Set(['getDouyinObservationState', 'listDouyinObservationSnapshots', 'listDouyinObservationDrafts', 'listDouyinTrialRecords']);
     const douyinActions = {

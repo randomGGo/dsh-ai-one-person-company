@@ -11,7 +11,8 @@ const OVERVIEW_SUMMARY_PREVIEW_LENGTH = 400;
 const WORKSPACE_READ_ACTIONS = new Set([
   'getWorkspaceOverview', 'getWorkspaceDetail', 'getWorkspaceTaskHistory', 'getTaskHistoryEntry', 'getExecutionPermissionRequest',
   'getOrganizationCatalog', 'getModelTrialState', 'getOverviewResultSummaries', 'getPersonalArchiveCreateReceipt', 'listArchivedTasks', 'readArchivedTask',
-  'listGitHubUpgradeReleases', 'getGitHubUpgradeChecklist',
+  'listGitHubUpgradeReleases', 'getGitHubUpgradeChecklist', 'listOperatingProjects', 'listOperationsAttentionVisibility', 'getCeoGoalReadiness',
+  'getArchiveRecoveryState', 'readArchiveRecoveryConflict', 'getOperatingPreferences', 'getVideoTaskState', 'openVideoTaskArtifact', 'getProjectDouyin', 'getGitHubProjectBinding', 'getGitHubProjectObservations', 'listGitHubProjectHistory', 'listGitHubProjectSources',
 ]);
 const validWorkspaceRevision = (revision) => typeof revision === 'string'
   && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision);

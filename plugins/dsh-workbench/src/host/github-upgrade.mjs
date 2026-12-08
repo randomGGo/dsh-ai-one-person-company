@@ -4,7 +4,7 @@ import { GITHUB_UPGRADE_BASELINE, GITHUB_UPGRADE_TAG } from '../shared/github-up
 import { RELEASE_REPOSITORY } from '../shared/release-source.mjs';
 import { readGitHubReleaseByTag } from './plugin-updater.mjs';
 
-const CHECKLIST = [
+export const GITHUB_UPGRADE_CHECKLIST = [
   {
     id: 'task-archive',
     title: '任务归档与还原',
@@ -125,7 +125,7 @@ export function createGitHubUpgradeActions({ store, isOwnerAction, fetchImpl = g
           .run(handoff.createdAt, handoff.id);
         store.db.prepare(`INSERT INTO workbench_github_upgrade_tasks
           (handoff_id,project_name,repository,change_id,is_primary,checklist_json) VALUES(?,?,?,?,?,?)`)
-          .run(handoff.id, release.project_name, release.repository, releaseId, Number(primary), JSON.stringify(CHECKLIST));
+          .run(handoff.id, release.project_name, release.repository, releaseId, Number(primary), JSON.stringify(GITHUB_UPGRADE_CHECKLIST));
       }, { requireNew: true });
       return { ...projectRelease(release), submittedTaskId: handoff.id };
     });
@@ -145,6 +145,7 @@ export function createGitHubUpgradeActions({ store, isOwnerAction, fetchImpl = g
       handoffId: row.handoff_id, tag: release.tag, baselineTag: release.baseline_tag, url: release.url,
       checklist: JSON.parse(row.checklist_json).map(item => ({ ...item, ...results[item.id] })),
       checksVersion: row.checks_version, ...taskReceipt(row),
+      recoveredFromArchive: store.getHandoff(row.handoff_id)?.snapshot?.recoveredFromArchive === true,
     };
   }
 

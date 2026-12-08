@@ -17,6 +17,7 @@ function staffingSkillNames(agent, skills) {
 
 export function createCeoGoalAutomation({
   store, goalWorkflow, readPlan, prepare, apply, resolveRoute, start, isReady, nativeAuthorization, continuation, getWorkspaceSelection,
+  canPrepareVideoTask = () => false, getSourceBlocker = () => null,
 }) {
   const find = targetId => store.db.prepare('SELECT * FROM workbench_ceo_goal_automation WHERE target_id=?').get(targetId);
   const previousPlan = store.db.prepare('SELECT previous_handoff_id FROM workbench_ceo_goal_plans WHERE target_id=?');
@@ -104,7 +105,8 @@ export function createCeoGoalAutomation({
       }
     }
     if (row.pause_reason === 'execution-boundary' || row.pause_reason === 'execution-budget'
-      || row.pause_reason === 'model-scope-changed' || row.pause_reason === 'independent-reviewer-required') {
+      || row.pause_reason === 'model-scope-changed' || row.pause_reason === 'independent-reviewer-required'
+      || ['video-materials-required', 'github-source-required', 'douyin-source-required'].includes(row.pause_reason)) {
       automationState.status = 'needs-approval';
     }
     const workflow = state.status === 'applied' ? goalWorkflow.get(state.receipt.handoffId) : null;
@@ -230,9 +232,10 @@ export function createCeoGoalAutomation({
     const steps = plan?.steps ?? [];
     const planScope = state.scope ?? store.getHandoff(row.plan_handoff_id)?.snapshot.ceoPlanScope;
     const maxModelRequests = ROUTINE_MODEL_REQUESTS - (planScope?.businessRetry || planScope?.budgetRetry ? 1 : 0);
-    const reason = steps.length * minimumRoutineStepRequests(workspaceNeeded) > maxModelRequests ? 'execution-budget'
+    const sourceBlock = getSourceBlocker({ cardId: projectIdentity, goal: store.getUnassignedTarget(targetId)?.goal });
+    const reason = sourceBlock ?? (steps.length * minimumRoutineStepRequests(workspaceNeeded) > maxModelRequests ? 'execution-budget'
       : workspaceNeeded && !fileTools ? 'needs-file-workspace'
-      : !reviewer ? 'independent-reviewer-required' : null;
+      : !reviewer ? 'independent-reviewer-required' : null);
     const receipt = newAssignment ? apply({ targetId, handoffId: state.handoffId, proposalDigest: state.proposalDigest,
       plan: { ...state.proposal, ownerId } }, true, reviewer?.id ?? null) : state.receipt;
     if (reason) { markPaused(reason, targetId); return; }
@@ -255,6 +258,17 @@ export function createCeoGoalAutomation({
       maxDispatches: preview.maxDispatches, maxModelRequests, verifyIssueScope });
   }
 
+  function stageVideoTask(row, state, ownerId, projectName) {
+    if (!canPrepareVideoTask()) { markPaused('video-output-unavailable', row.target_id); return; }
+    if (!state.receipt) {
+      const reviewer = store.listAgents().find(agent => agent.roleLabel === '内容审核'
+        && agent.id !== ownerId && canAssignCardAgent(agent, projectName));
+      apply({ targetId: row.target_id, handoffId: state.handoffId, proposalDigest: state.proposalDigest,
+        plan: { ...state.proposal, ownerId } }, true, reviewer?.id ?? null);
+    }
+    markPaused('video-materials-required', row.target_id);
+  }
+
   async function drive(targetId) {
     const row = find(targetId);
     if (!row || row.pause_reason || taskIsHidden(store.db, 'target', targetId)) return;
@@ -273,7 +287,10 @@ export function createCeoGoalAutomation({
       const routing = store.getHandoff(row.plan_handoff_id)?.snapshot.ceoPlanScope?.routing;
       const workspaceNeeded = Boolean(routing?.needsWorkspace || committed.steps.some(step => step.executionKind === 'file_write'));
       if (ceoGoalRequiresDecision(goal)) { markPaused('execution-boundary', targetId); return; }
-      if (routing?.requiresVideoOutput) { markPaused('video-output-unavailable', targetId); return; }
+      if (routing?.requiresVideoOutput) {
+        stageVideoTask(row, state, ownerId, store.getCard(state.receipt.cardId)?.projectName);
+        return;
+      }
       await progressWorkflow(row, state, ownerId, store.getCard(state.receipt.cardId)?.projectName, workspaceNeeded);
       return;
     }
@@ -303,7 +320,7 @@ export function createCeoGoalAutomation({
       const staffTask = store.getHandoff(staffId);
       if (staffTask.execution.status === 'pending') { await startTextStage(targetId, row, staffId); return; }
       if (['queued', 'starting', 'running'].includes(staffTask.execution.status)) return;
-      if (scope.routing?.requiresVideoOutput) { markPaused('video-output-unavailable', targetId); return; }
+      if (scope.routing?.requiresVideoOutput && !canPrepareVideoTask()) { markPaused('video-output-unavailable', targetId); return; }
       const advice = staffTask.execution.status === 'completed' && parseStaffingResult(staffTask.execution.result?.summary);
       const candidate = staffTask.snapshot.ceoStaffingScope.candidates.find(agent => agent.id === advice?.agentId);
       const current = candidate && store.getEnabledAgentProfile(candidate.id);
@@ -321,7 +338,7 @@ export function createCeoGoalAutomation({
       }
       ownerId = current.id;
     }
-    if (scope.routing?.requiresVideoOutput) { markPaused('video-output-unavailable', targetId); return; }
+    if (scope.routing?.requiresVideoOutput) { stageVideoTask(row, state, ownerId, projectName); return; }
     const perStep = minimumRoutineStepRequests(workspaceNeeded);
     if (!row.staff_handoff_id && !state.staffedOwnerId && !scope.businessRetry && !scope.budgetRetry && !ceoGoalRequiresSeparateSteps(goal)
       && proposal.steps.length * perStep > ROUTINE_MODEL_REQUESTS) {
@@ -367,7 +384,18 @@ export function createCeoGoalAutomation({
     return read(targetId);
   }
   async function beginOnce(targetId) {
-    if (find(targetId)) { await advance(targetId); return read(targetId); }
+    const existing = find(targetId);
+    if (existing) {
+      const current = readPlan(targetId);
+      const sourceReady = ['github-source-required', 'douyin-source-required'].includes(existing.pause_reason)
+        && current.receipt?.cardId && !getSourceBlocker({ cardId: current.receipt.cardId, goal: store.getUnassignedTarget(targetId)?.goal });
+      if ((sourceReady || existing.pause_reason === 'video-output-unavailable' && canPrepareVideoTask()) && existing.expires_at > Date.now()) {
+        store.db.prepare('UPDATE workbench_ceo_goal_automation SET pause_reason=NULL WHERE target_id=? AND pause_reason=?')
+          .run(targetId, existing.pause_reason);
+      }
+      await advance(targetId);
+      return read(targetId);
+    }
     if (readPlan(targetId).status !== 'idle') return read(targetId);
     if (!isReady()) throw new Error('native-not-ready');
     const route = await resolveRoute(DEFAULT_CEO_AGENT_ID);

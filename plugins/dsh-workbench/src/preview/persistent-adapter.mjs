@@ -1,4 +1,4 @@
-export function createPersistentPreviewAdapter(fixtureAdapter, { githubTrial = false } = {}) {
+export function createPersistentPreviewAdapter(fixtureAdapter, { githubTrial = false, operationsTrial = false } = {}) {
   const persistent = new Set([
     'getWorkspace', 'getCard', 'listCardLinks', 'listMetricHistory', 'saveCard', 'saveMetric', 'deleteCard',
     'createAgent', 'updateAgent', 'deleteAgent', 'saveProjectProgress', 'createHandoff', 'getHandoffCreateReceipt', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'addCardLink', 'removeCardLink',
@@ -16,10 +16,16 @@ export function createPersistentPreviewAdapter(fixtureAdapter, { githubTrial = f
     'createArchiveMaintenanceProposal', 'getArchiveMaintenanceSummary', 'getArchiveMaintenanceOwnerView',
     'reconcileArchiveMaintenanceProposal', 'applyArchiveMaintenanceProposal', 'recoverArchiveMaintenanceProposal', 'listArchiveMaintenanceProposals',
     'createUnassignedTargetHandoff',
+    'getProjectDouyin', 'setProjectDouyinEnabled', 'refreshProjectDouyin',
     'getDouyinObservationState', 'listDouyinObservationSnapshots', 'listDouyinObservationDrafts', 'listDouyinTrialRecords', 'getDouyinHandoffEvidence',
     'openDouyinLogin', 'probeDouyinAccount', 'bindDouyinAccount', 'clearDouyinAccountBinding', 'enableDouyinTracking',
     'disableDouyinTracking', 'setDouyinSelectedWork', 'syncDouyinObservation', 'syncDouyinObservationIfDue',
     'importDouyinObservation',
+    'getOperatingPreferences', 'saveOperatingPreference',
+    'listOperatingProjects', 'createOperatingProject', 'addOperatingProjectCapability', 'setOperatingCapabilityVersion',
+    'listOperatingSourceAttention', 'listOperationsAttentionVisibility', 'setOperationsAttentionVisibility',
+    'getGitHubProjectBinding', 'bindGitHubProject', 'setGitHubProjectStatus', 'setGitHubTrafficPermission',
+    'refreshGitHubProject', 'getGitHubProjectObservations', 'listGitHubProjectHistory', 'listGitHubProjectSources',
     'getHandoff', 'listGitHubUpgradeReleases', 'refreshGitHubUpgradeRelease', 'createGitHubUpgradeHandoff',
     'getGitHubUpgradeChecklist', 'saveGitHubUpgradeCheck', 'decideGitHubUpgradeChecklist',
     'listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback',
@@ -29,6 +35,7 @@ export function createPersistentPreviewAdapter(fixtureAdapter, { githubTrial = f
     get(target, property) {
       if (property === 'persistentPreview') return true;
       if (property === 'githubTrial') return githubTrial === true;
+      if (property === 'operationsTrial') return operationsTrial === true;
       if (typeof property !== 'string' || !persistent.has(property)) return Reflect.get(target, property);
       return async (...args) => {
         const response = await fetch(`/__preview-api/${property}`, {

@@ -10,6 +10,7 @@ import { readAuthenticatedStagedUpdate } from '../dsh-workbench/src/host/plugin-
 import { hash, requireDirectory, requireFile, samePath } from '../dsh-workbench/scripts/safe-start-layout.mjs';
 import { readLiveUpdateStatus, runLiveUpdate, waitForLiveUpdateRuntime } from '../dsh-workbench/scripts/live-update-transaction.mjs';
 import { verifyAssets } from '../dsh-workbench/scripts/safe-start-transaction.mjs';
+import { runExplicitLiveUpdateWithSafeRetry } from './safe-retry.mjs';
 
 export const inject = ['typert', 'typertGateway', 'profileContext', 'hmr', 'loader'];
 
@@ -174,7 +175,10 @@ export async function apply(ctx) {
     current = Promise.resolve().then(() => {
       const layout = desktopLayout(ctx.profileContext, dshHomePath);
       checkDesktopContext(layout);
-      return runLiveUpdate({ layout, system: createSystem(ctx, peer, layout), ...options });
+      const system = createSystem(ctx, peer, layout);
+      if (options.mode === 'recover') return runLiveUpdate({ layout, system, ...options });
+      return runExplicitLiveUpdateWithSafeRetry({ expectedArchiveDigest: options.expectedArchiveDigest,
+        attempt: (expectedArchiveDigest) => runLiveUpdate({ layout, system, expectedArchiveDigest }), wait: delay });
     });
     void current.then((value) => { result = value; },
       (error) => { result = { status: 'live-update-recovery-blocked', reason: normalizeReason(error) }; })

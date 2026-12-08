@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { WorkbenchStore } from './store.mjs';
 import { ensureDefaultOrganization } from './default-organization.mjs';
 import { createWorkbenchRemoteService } from './remote-service.mjs';
@@ -20,7 +21,7 @@ import pluginPackage from '../../package.json' with { type: 'json' };
 import releaseNotes from '../release/current.json' with { type: 'json' };
 import { createPluginUpdater } from './plugin-updater.mjs';
 import { createVersionQueryConversation } from './version-query-conversation.mjs';
-import { createUpdateMaintenance, hasEnabledWorkbenchAutomation } from './update-maintenance.mjs';
+import { assertOperatingSchemaReadyForLiveUpdate, createUpdateMaintenance, hasEnabledWorkbenchAutomation } from './update-maintenance.mjs';
 import { readLiveUpdateHold } from '../shared/live-update-hold.mjs';
 import { publishSafeStartHealth } from './safe-start-health.mjs';
 import { createDshNativeSessionSettings, inspectDshSessionSettings } from './dsh-session-settings.mjs';
@@ -47,6 +48,12 @@ export async function apply(ctx) {
   const hasNativeToolInvocation = (exec) => isNativeToolInvocation(exec, NativeToolExecutor);
   const stateDir = homePaths.dshHomePath('workbench');
   const initialMaintenanceId = readLiveUpdateHold(stateDir);
+  if (initialMaintenanceId) {
+    // A running update coordinator can restore plugin files but does not migrate the work database.
+    const previousDatabase = new DatabaseSync(path.join(stateDir, 'dsh-workbench.sqlite3'), { readOnly: true });
+    try { assertOperatingSchemaReadyForLiveUpdate(previousDatabase); }
+    finally { previousDatabase.close(); }
+  }
   const runningBuildTime = typeof __WORKBENCH_BUILT_AT__ === 'undefined' ? null : __WORKBENCH_BUILT_AT__;
   const updater = createPluginUpdater({ stateDir, currentVersion: pluginPackage.version, dshCompatibility: releaseNotes.dshCompatibility,
     runningBuildTime, hostUrl: import.meta.url });

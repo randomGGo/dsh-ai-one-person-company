@@ -1,0 +1,52 @@
+.workbench .video-editing-page { min-width: 0; overflow: visible; }
+.workbench .video-editing-page h3,
+.workbench .video-editing-page h4 { margin: 0; }
+.workbench .video-editing-page h3 { font-size: 16px; }
+.workbench .video-editing-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(225px, 330px);
+  gap: 20px;
+}
+.workbench .video-template-filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+.workbench .video-template-filters .button[aria-pressed="true"] {
+  border-color: light-dark(var(--wb-light-selected-line), #52786f);
+  background: light-dark(var(--wb-light-selected), #25343d);
+  color: var(--wb-command-text);
+}
+.workbench .video-template-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.workbench .video-template-card,
+.workbench .video-editing-settings {
+  border: 1px solid var(--wb-command-line);
+  border-radius: 8px;
+  background: light-dark(var(--wb-light-raised), #202933);
+  padding: 14px;
+}
+.workbench .video-template-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.workbench .video-template-card[data-selected="true"] { border-color: light-dark(var(--wb-light-selected-line), #52786f); }
+.workbench .video-template-format { color: var(--ui-muted); font-size: 12px; }
+.workbench .video-template-card h4 { font-size: 15px; }
+.workbench .video-template-card p { flex: 1; margin: 0 0 4px; color: var(--ui-muted); }
+.workbench .video-editing-settings { align-self: start; }
+.workbench .video-current-template { margin: 4px 0 14px; color: var(--ui-muted); font-size: 12px; }
+.workbench .video-setting-fields { display: grid; gap: 11px; }
+.workbench .video-setting-fields label { display: grid; gap: 4px; }
+.workbench .video-setting-fields select {
+  width: 100%; min-height: 34px; padding-inline: 8px; border: 1px solid var(--wb-command-line);
+  border-radius: 5px; background: light-dark(var(--wb-light-raised), #18212a); color: var(--wb-command-text);
+}
+.workbench .video-setting-fields .video-setting-toggle { display: flex; align-items: center; gap: 7px; }
+.workbench .video-setting-toggle input { width: 16px; height: 16px; margin: 0; }
+.workbench .video-setting-status:not(:empty) { margin-top: 10px; color: var(--ui-muted); font-size: 12px; }
+.workbench .video-editing-page > section[aria-labelledby="video-team-title"] { margin-top: 20px; }
+.workbench .video-editing-page > section > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.workbench .video-editing-page video { display: block; max-width: 100%; max-height: 70vh; margin-top: 10px; }
+
+@container workbench-pane (max-width: 1000px) {
+  .workbench .video-template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container workbench-pane (max-width: 680px) {
+  .workbench .video-editing-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+@container workbench-pane (max-width: 330px) {
+  .workbench .video-template-grid { grid-template-columns: minmax(0, 1fr); }
+}

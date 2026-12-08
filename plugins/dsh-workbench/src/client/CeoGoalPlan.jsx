@@ -8,7 +8,7 @@ import { formatTokenUsage } from '../shared/task-telemetry.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { nativeTextAuthorizationStatus } from './actions.mjs';
 
-export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onStaffingApproved, onApplied, onDecisionDeclined, openWorkspaceOnNeeded = false, children }) {
+export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onStaffingApproved, onApplied, onDecisionDeclined, onOpenProjectSource, openWorkspaceOnNeeded = false, children }) {
   const { id: targetId } = target;
   const automaticScopeId = useId();
   const [planState, setPlanState] = useState(target.ceoGoalProgress ?? null);
@@ -278,6 +278,13 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   return <><section className="ceo-goal-plan" aria-label="CEO 交办方案">
     <h3 data-ceo-plan-heading tabIndex={-1} ref={planHeading}>CEO 交办方案</h3>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
+    {['github-source-required', 'douyin-source-required'].includes(planState?.automation?.reason) && planState.receipt?.cardId && <div className="button-row">
+      <button className="button" type="button" disabled={blocked} onClick={() => onOpenProjectSource?.(planState.receipt.cardId)}>打开项目连接</button>
+      <button className="button" type="button" disabled={blocked} onClick={() => operate(async () => {
+        const updated = await adapter.beginCeoGoal({ targetId });
+        publishPlan(updated);
+      })}>核对连接并继续原任务</button>
+    </div>}
     {progressReadFailed && <p role="status">暂时无法读取方案进度，已保留上次结果。{shouldPoll && '稍后自动重试。'}</p>}
     {checkingProgress && <p role="status">正在核对方案进度…</p>}
     {progressCheck && <p role="status">已核对方案状态 · {progressStatusText(progressCheck.status)} · {progressCheck.at.toLocaleTimeString()}</p>}
@@ -581,6 +588,9 @@ function CeoAutomationProgress({ automation, staffing, adapter }) {
     'owner-declined': '你已决定不执行。原方案和会话仍可查看。',
     'ceo-plan-business-changed': '原业务卡片已变化。请核对归属后从原交办继续。',
     'video-output-unavailable': '当前 DSH 未连接可用的视频剪辑或渲染工具。原目标和方案已保留，成片任务尚未启动。',
+    'video-materials-required': '从原任务授权素材和输出目录后可开始剪辑。',
+    'github-source-required': '请在原项目连接 GitHub 并取回本任务需要的数据。',
+    'douyin-source-required': '请在原项目连接抖音账号并取回本任务需要的数据。',
     'independent-review-did-not-accept': '独立复核尚未通过，请查看原复核会话。',
     'independent-review-result-unknown': '独立复核结果待核实，请查看原复核会话。',
     'stage-failed': '当前步骤未完成，可在原任务中核对已有成果和会话。',

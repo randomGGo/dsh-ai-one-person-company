@@ -9,7 +9,7 @@ async function mountWorkbench() {
     if (import.meta.env.DEV) {
       const modeResponse = await fetch('/__preview-api/mode', { cache: 'no-store' });
       if (!modeResponse.ok) throw new Error('无法确认本地预览模式，请重新启动本地网页。');
-      const { shared, githubTrial } = await modeResponse.json();
+      const { shared, githubTrial, operationsTrial } = await modeResponse.json();
       if (shared) {
         document.title = 'AI一人公司 · DSH 共享数据';
         const { createSharedBridgeAdapter } = await import('./shared-bridge-adapter.mjs');
@@ -19,8 +19,9 @@ async function mountWorkbench() {
         const { createFixtureAdapter } = await import('./fixture.mjs');
         const { createPersistentPreviewAdapter } = await import('./persistent-adapter.mjs');
         const fixtureAdapter = createFixtureAdapter();
+        if (operationsTrial) document.title = 'AI一人公司 · 经营工作台候选';
         if (githubTrial) document.title = 'AI一人公司 · GitHub 流程试用';
-        const adapter = createPersistentPreviewAdapter(fixtureAdapter, { githubTrial });
+        const adapter = createPersistentPreviewAdapter(fixtureAdapter, { githubTrial, operationsTrial });
         const acceptanceRequested = new URLSearchParams(window.location.search).get('dev') === 'acceptance';
         const DevelopmentAcceptancePage = acceptanceRequested ? (await import('./DevelopmentAcceptancePage.jsx')).DevelopmentAcceptancePage : undefined;
         createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} preview={true} developmentAcceptancePage={DevelopmentAcceptancePage} />);

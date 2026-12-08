@@ -1,6 +1,11 @@
 import { createStaffingTemplateProposals } from './staffing-template-proposals.mjs';
 import { createRecoveredReviewReworkState, createRecoveredReviewRework, createRecoveredReviewReworkApproval, createRecoveredReviewReworkReservation, createRecoveredReviewReworkActivationPreview, createRecoveredReviewReworkActivation, createRecoveredReviewReworkRevocation } from './recovered-review-rework.mjs';
 import { createAgentTemplateService } from './agent-template-service.mjs';
+import { createVideoTaskWorkspace } from './video-task-workspace.mjs';
+import { createArchiveRecoveryWorkspace } from './archive-recovery-workspace.mjs';
+import { createGitHubProjectObservations } from './github-project-observations.mjs';
+import { createGitHubCliTrafficCredential } from './github-cli-traffic-credential.mjs';
+import { createOperationsWorkspaceActions, effectiveOperatingCapabilityVersion, operatingSourceBlocker, validOperatingProjectScope } from './operations-workspace.mjs';
 import { createGitHubUpgradeActions } from './github-upgrade.mjs';
 import { createGoalWorkflowService } from './goal-workflow.mjs';
 import { createWorkflowFileDeliveryInspector } from './workflow-file-delivery.mjs';
@@ -755,6 +760,25 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   let executionProjectDirectoryPicker = null;
   let executionProjectPickerActive = false;
   const archiveIdentity = new AsyncLocalStorage();
+  const operationsWorkspaceActions = createOperationsWorkspaceActions({ store, requireOwner: () => {
+    if (archiveIdentity.getStore()?.kind !== 'owner' || archiveIdentity.getStore()?.actorId !== LOCAL_OWNER_PRINCIPAL) {
+      throw new Error('operations-owner-required');
+    }
+  } });
+  const videoTaskWorkspace = createVideoTaskWorkspace({ store, stateDir,
+    isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL,
+    canRender: () => !updateMaintenance?.isActive() });
+  const archiveRecovery = createArchiveRecoveryWorkspace({ store, archiveWorkspace,
+    canWriteAutomatically: () => !updateMaintenance?.isActive(), requireOwner: () => {
+    if (archiveIdentity.getStore()?.kind !== 'owner' || archiveIdentity.getStore()?.actorId !== LOCAL_OWNER_PRINCIPAL) {
+      throw new Error('archive-recovery-owner-required');
+    }
+  } });
+  const githubProjectActions = createGitHubProjectObservations({ db: store.db,
+    isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL,
+    validateScope: target => validOperatingProjectScope(store, target),
+    resolveVersion: ({ cardId }) => effectiveOperatingCapabilityVersion(store, cardId, 'github'),
+    credentialProvider: createGitHubCliTrafficCredential() });
   const githubUpgradeActions = createGitHubUpgradeActions({ store,
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL });
   const archiveStatePath = path.join(stateDir, 'archive-governance.sqlite3');
@@ -2222,6 +2246,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL,
     automationDependencies: {
       attach: service => { ceoAutomation = service; },
+      canPrepareVideoTask: () => videoTaskWorkspace.configuration().available === true,
+      getSourceBlocker: input => operatingSourceBlocker(store, input),
       resolveRoute: agentId => extensionProduct.resolveExecutionRoute(agentId),
       nativeAuthorization: nativeTextAuthorization,
       isReady: () => attachedExecutor?.isNativeExecutionReady() === true,
@@ -2241,7 +2267,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     await extensionProduct.close?.();
     throw new Error('duplicate-desktop-product-action');
   }
-  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions, ...ceoGoalPlanning, ...projectWorkspace.actions, ...githubUpgradeActions,
+  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions, ...ceoGoalPlanning, ...projectWorkspace.actions, ...githubUpgradeActions, ...githubProjectActions, ...operationsWorkspaceActions, ...archiveRecovery.actions, ...videoTaskWorkspace.actions,
     listTaskModelRequestReceipts(...args) {
       const identity = archiveIdentity.getStore();
       if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('task-model-receipts-owner-required');
@@ -2429,7 +2455,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     executionPlatformPreflight,
     ceoManualOperations,
     ceoControlledPatrol,
-    hasPendingAutomation: () => ceoLifecyclePatrol.isChecking() || extensionProduct.hasPendingScheduledObservation(),
+    hasPendingAutomation: () => videoTaskWorkspace.isRunning() || archiveRecovery.isWriting() || ceoLifecyclePatrol.isChecking() || extensionProduct.hasPendingScheduledObservation(),
     startCeoLifecyclePatrol: () => ceoLifecyclePatrol.start(),
     startArchiveHealth: () => archiveHealth.start(),
     stopCeoLifecyclePatrol: () => ceoLifecyclePatrol.stop(),
@@ -2551,7 +2577,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       for (const method of ['checkArchiveStructure', 'previewArchiveConnection', 'syncArchiveCards']) ownerMethods.add(method);
       for (const method of Object.keys(archiveHealthActions)) ownerMethods.add(method);
       for (const method of Object.keys(archiveBatchActions)) ownerMethods.add(method);
-      for (const method of [...Object.keys(ceoGoalPlanning), ...Object.keys(projectWorkspace.actions), ...Object.keys(githubUpgradeActions)]) ownerMethods.add(method);
+      for (const method of [...Object.keys(ceoGoalPlanning), ...Object.keys(projectWorkspace.actions), ...Object.keys(githubUpgradeActions), ...Object.keys(githubProjectActions), ...Object.keys(operationsWorkspaceActions), ...Object.keys(archiveRecovery.actions), ...Object.keys(videoTaskWorkspace.actions)]) ownerMethods.add(method);
       for (const method of ['listArchivedCards', 'setCardArchived', 'listArchivedTasks', 'readArchivedTask', 'changeTaskArchive']) ownerMethods.add(method);
       for (const method of ['listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback']) ownerMethods.add(method);
       if (!Array.isArray(args)) throw new Error('owner-product-action-invalid');
@@ -2580,6 +2606,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       archiveWorkspace.setDirectoryPicker(null);
       await closePart(() => archiveHealth.close());
       await closePart(() => archiveBatch.close());
+      await closePart(() => archiveRecovery.close());
+      await closePart(() => videoTaskWorkspace.close());
       await closePart(() => ceoLifecyclePatrol.dispose());
       await closePart(() => ceoScheduleIntake.dispose());
       await closePart(() => extensionProduct.close?.());

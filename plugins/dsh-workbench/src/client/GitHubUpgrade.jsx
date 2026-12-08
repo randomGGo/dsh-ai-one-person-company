@@ -146,6 +146,7 @@ export function GitHubUpgradeChecklist({ adapter, handoff, formatDate, onDecisio
       {checklist && <>
         <div className="project-progress-actions"><b>{checklist.baselineTag} → {checklist.tag}</b>{releaseLink(checklist.url)}</div>
         <p>签收确认收到验收单。实机结果逐项记录。</p>
+        {checklist.recoveredFromArchive && <p>这份验收单从协作档案恢复。请在本机重新登记实机检查结果和签收决定。</p>}
         <ol className="github-upgrade-checklist">
           {checklist.checklist.map(item => <li key={item.id}>
             <b>{item.title}</b><span className="status-pill">{checkStatus[item.result ?? 'pending']}</span>

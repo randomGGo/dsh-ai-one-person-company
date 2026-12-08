@@ -1,5 +1,8 @@
 export function createDouyinProductActionAdapter(productAction) {
   return {
+    getProjectDouyin: (cardId) => productAction('getProjectDouyin', cardId),
+    setProjectDouyinEnabled: (input) => productAction('setProjectDouyinEnabled', input),
+    refreshProjectDouyin: (cardId) => productAction('refreshProjectDouyin', cardId),
     getDouyinObservationState: (cardId) => cardId === undefined ? productAction('getDouyinObservationState') : productAction('getDouyinObservationState', cardId),
     listDouyinObservationSnapshots: (accountIdentity) => accountIdentity === undefined ? productAction('listDouyinObservationSnapshots') : productAction('listDouyinObservationSnapshots', accountIdentity),
     listDouyinObservationDrafts: (accountIdentity) => accountIdentity === undefined ? productAction('listDouyinObservationDrafts') : productAction('listDouyinObservationDrafts', accountIdentity),

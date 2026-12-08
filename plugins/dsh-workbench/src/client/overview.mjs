@@ -48,12 +48,13 @@ export function projectTaskGroup(status) {
   return 'unknown';
 }
 
-export function groupCardsByProject(cards, agents, handoffs, statusForTask = taskDisplayStatus) {
+export function groupCardsByProject(cards, agents, handoffs, statusForTask = taskDisplayStatus, projectAnchors = new Set()) {
   const projects = new Map();
   for (const card of cards) {
     const name = typeof card.projectName === 'string' && card.projectName.trim() ? card.projectName : null;
-    const key = name === null ? null : `project:${name}`;
-    if (!projects.has(key)) projects.set(key, { key, name, cards: [], handoffs: [],
+    const stable = name !== null && projectAnchors.has(card.id);
+    const key = stable ? `project-card:${card.id}` : name === null ? null : `project:${name}`;
+    if (!projects.has(key)) projects.set(key, { key, name, ...(stable ? { anchorCardId: card.id } : {}), cards: [], handoffs: [],
       counts: { executing: 0, queued: 0, followUp: 0, awaitingAcceptance: 0, failed: 0, completed: 0, other: 0, unknown: 0 } });
     projects.get(key).cards.push(card);
   }

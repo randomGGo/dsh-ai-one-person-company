@@ -30,7 +30,8 @@ it('reports the filesystem denial without returning file contents or the raw err
     const receipt = await product.actions.bindArchiveLocation(archive, { movedArchive: false, switchArchive: false });
     const bound = await product.actions.getArchiveLocation();
     expect(receipt).toEqual({ root: bound.root, bindingId: bound.bindingId });
-    await expect(product.actions.syncArchiveCards('previous-binding')).rejects.toThrow('archive-sync-binding-changed');
+    const connectionPlan = await product.actions.previewArchiveConnection(bound.bindingId);
+    await expect(product.actions.syncArchiveCards('previous-binding', connectionPlan.digest)).rejects.toThrow('archive-sync-binding-changed');
     const open = fsp.open;
     const denied = Object.assign(new Error('synthetic filesystem error with file path'), { code: 'EPERM' });
     const read = vi.spyOn(fsp, 'open').mockImplementation((target, ...args) =>

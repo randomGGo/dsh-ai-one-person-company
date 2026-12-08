@@ -402,8 +402,21 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       || bytesRead > opened.size) throw new Error('archive-preview-changed-during-read');
   };
 
+  const saveLinkInMutation = async (cardId, relativePath, expectedBindingId) => {
+    const rel = allowedRel(relativePath);
+    if (LISTED_ONLY_TOP_DIRS.has(rel.split('/')[0])) throw new Error('archive-link-to-listed-only-denied');
+    if (!/\.md$/i.test(rel) && !IMAGE_EXTENSIONS.has(path.extname(rel).toLowerCase())) throw new Error('archive-link-type-not-allowed');
+    const { root, bindingId } = await requireRoot();
+    if (expectedBindingId !== null && expectedBindingId !== bindingId) throw new Error('archive-reference-binding-changed');
+    await assertTrustedRegularFile(root, rel);
+    if ((await requireRoot()).bindingId !== bindingId) throw new Error('archive-binding-changed-during-link');
+    requireCard(cardId);
+    db.prepare('INSERT OR IGNORE INTO archive_workspace_card_links(card_id,rel_path,created_at) VALUES(?,?,?)').run(cardId, rel, new Date().toISOString());
+  };
+
   return {
     withArchiveMutation: serializeMutation,
+    saveRestoredCardArchiveLinkInMutation: saveLinkInMutation,
     setBindingChangeGuard(guard) { assertBindingChangeAllowed = guard; },
     async getArchiveLocation() {
       const row = readLocation.get();
@@ -1186,15 +1199,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
       });
     },
     async saveCardArchiveLink(cardId, relativePath, expectedBindingId = null) { return serializeMutation(async () => {
-      const rel = allowedRel(relativePath);
-      if (LISTED_ONLY_TOP_DIRS.has(rel.split('/')[0])) throw new Error('archive-link-to-listed-only-denied');
-      if (!/\.md$/i.test(rel) && !IMAGE_EXTENSIONS.has(path.extname(rel).toLowerCase())) throw new Error('archive-link-type-not-allowed');
-      const { root, bindingId } = await requireRoot();
-      if (expectedBindingId !== null && expectedBindingId !== bindingId) throw new Error('archive-reference-binding-changed');
-      await assertTrustedRegularFile(root, rel);
-      if ((await requireRoot()).bindingId !== bindingId) throw new Error('archive-binding-changed-during-link');
-      requireCard(cardId);
-      db.prepare('INSERT OR IGNORE INTO archive_workspace_card_links(card_id,rel_path,created_at) VALUES(?,?,?)').run(cardId, rel, new Date().toISOString());
+      await saveLinkInMutation(cardId, relativePath, expectedBindingId);
       return this.listCardArchiveLinks(cardId);
     }); },
     removeCardArchiveLink(cardId, relativePath, expectedBindingId = null) { return serializeMutation(async () => {

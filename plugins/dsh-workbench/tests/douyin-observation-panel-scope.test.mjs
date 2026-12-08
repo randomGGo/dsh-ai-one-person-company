@@ -7,6 +7,7 @@ vi.mock('react', async (importOriginal) => {
     ...React,
     useState(initial) { return hookContext.renderer.useState(initial); },
     useRef(initial) { return hookContext.renderer.useRef(initial); },
+    useMemo(factory, dependencies) { return hookContext.renderer.useMemo(factory, dependencies); },
     useEffect(effect, dependencies) { return hookContext.renderer.useEffect(effect, dependencies); },
   };
 });
@@ -35,6 +36,16 @@ class ComponentHookRunner {
     const index = this.cursor++;
     if (!(index in this.slots)) this.slots[index] = { current: initial };
     return this.slots[index];
+  }
+
+  useMemo(factory, dependencies) {
+    const index = this.cursor++;
+    const previous = this.slots[index];
+    if (!previous || dependencies.length !== previous.dependencies.length
+      || dependencies.some((value, depIndex) => !Object.is(value, previous.dependencies[depIndex]))) {
+      this.slots[index] = { value: factory(), dependencies };
+    }
+    return this.slots[index].value;
   }
 
   useEffect(effect, dependencies) {

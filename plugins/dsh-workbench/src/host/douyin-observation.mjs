@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { DOUYIN_AUDIENCE_METRICS, DOUYIN_WORK_METRICS, sameObservedWork } from '../shared/douyin-observation.mjs';
+import { DOUYIN_AUDIENCE_METRICS, DOUYIN_PROJECT_METRICS, DOUYIN_WORK_METRICS, latestThreeDouyinWorks, sameObservedWork } from '../shared/douyin-observation.mjs';
 import { ensureIndexDefinition } from './sqlite-schema-batch.mjs';
 
 const AUTO_DAY_INDEX = "CREATE UNIQUE INDEX idx_workbench_preview_douyin_auto_day ON workbench_preview_douyin_sync_attempts(attempt_day,account_identity) WHERE attempt_kind='auto'";
@@ -70,6 +70,16 @@ const TABLES = `
     source_json TEXT
   ) STRICT;
   CREATE INDEX IF NOT EXISTS idx_workbench_preview_douyin_snapshots ON workbench_preview_douyin_snapshots(account_identity, observed_at DESC);
+  CREATE TABLE IF NOT EXISTS workbench_project_douyin_settings (
+    card_id TEXT PRIMARY KEY REFERENCES workbench_cards(id),
+    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+    updated_at TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS workbench_project_douyin_accounts (
+    card_id TEXT NOT NULL REFERENCES workbench_cards(id),
+    account_identity TEXT NOT NULL,
+    PRIMARY KEY(card_id,account_identity)
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS workbench_preview_douyin_handoff_drafts (
     draft_id TEXT PRIMARY KEY,
     account_identity TEXT NOT NULL,
@@ -288,6 +298,7 @@ export function createDouyinObservationService({ store, reader, now = () => new 
       else if (!existing) store.db.prepare(`INSERT INTO workbench_preview_douyin_accounts
         (account_identity,card_id,reader_scope,selected_work_json,tracking_enabled,last_status,updated_at)
         VALUES (?,?,?,NULL,0,'not_synced',?)`).run(identity, targetCard, card === 'legacy' ? 'legacy' : card, at);
+      if (targetCard && store.getCard?.(targetCard)?.projectName) store.db.prepare('INSERT OR IGNORE INTO workbench_project_douyin_accounts VALUES(?,?)').run(targetCard, identity);
       return getBinding(identity);
     });
   }
@@ -298,6 +309,7 @@ export function createDouyinObservationService({ store, reader, now = () => new 
     if (!binding) return null;
     return store.transaction(() => {
       ensureNoActiveAttempt(binding.accountIdentity, binding.cardId ?? 'legacy');
+      if (binding.cardId && store.getCard?.(binding.cardId)?.projectName) store.db.prepare('INSERT OR IGNORE INTO workbench_project_douyin_accounts VALUES(?,?)').run(binding.cardId, binding.accountIdentity);
       store.db.prepare('DELETE FROM workbench_preview_douyin_accounts WHERE account_identity=?').run(binding.accountIdentity);
       store.db.prepare('DELETE FROM workbench_preview_douyin_probes WHERE card_id=?').run(binding.cardId ?? 'legacy');
       if (!isLocalScope(binding.readerScope)) resolveReader(binding.cardId, binding.accountIdentity)?.resetIdentityGuard?.();
@@ -391,7 +403,7 @@ export function createDouyinObservationService({ store, reader, now = () => new 
     return `${values.year}-${values.month}-${values.day}`;
   }
 
-  function beginAttempt(kind, accountIdentity = null) {
+  function beginAttempt(kind, accountIdentity = null, latestThree = false) {
     const at = now();
     const iso = at.toISOString();
     const day = today();
@@ -400,7 +412,11 @@ export function createDouyinObservationService({ store, reader, now = () => new 
       if (!binding) return { blocked: 'account_unbound' };
       if (isLocalScope(binding.readerScope)) return { blocked: 'local_import' };
       const card = binding.cardId ?? 'legacy';
+      if (latestThree && store.db.prepare("SELECT 1 FROM workbench_preview_douyin_sync_attempts WHERE account_identity=? AND status='reading'").get(binding.accountIdentity)) {
+        return { blocked: 'reading' };
+      }
       if (store.db.prepare("SELECT 1 FROM workbench_preview_douyin_probes WHERE card_id=? AND status='reading'").get(card)) return { blocked: 'account_probe_in_progress' };
+      if (store.db.prepare('SELECT enabled FROM workbench_project_douyin_settings WHERE card_id=?').get(card)?.enabled === 0) return { blocked: 'tracking_disabled' };
       if (kind === 'auto' && !binding.trackingEnabled) return { blocked: 'tracking_disabled' };
       if (kind === 'auto' && ['login_required', 'login_window_open', 'verification_required', 'account_changed', 'account_identity_unknown'].includes(binding.lastStatus)) return { blocked: 'automatic_paused' };
       if (kind === 'auto' && binding.nextAllowedAt && Date.parse(binding.nextAllowedAt) > at.getTime()) return { blocked: 'backoff', nextAllowedAt: binding.nextAllowedAt };
@@ -442,13 +458,13 @@ export function createDouyinObservationService({ store, reader, now = () => new 
     });
   }
 
-  async function syncKind(kind, accountIdentity = null) {
-    const attempt = beginAttempt(kind, accountIdentity);
+  async function syncKind(kind, accountIdentity = null, latestThree = false) {
+    const attempt = beginAttempt(kind, accountIdentity, latestThree);
     if (attempt.blocked) return { status: attempt.blocked, nextAllowedAt: attempt.nextAllowedAt ?? null, state: getState(accountIdentity) };
     const scopedReader = resolveReader(attempt.binding.cardId, attempt.binding.accountIdentity);
     let result;
     try {
-      result = await resolveReader(attempt.binding.readerScope ?? attempt.binding.cardId, attempt.binding.accountIdentity).read({ selectedWork: attempt.binding.selectedWork, expectedAccountIdentity: attempt.binding.accountIdentity });
+      result = await resolveReader(attempt.binding.readerScope ?? attempt.binding.cardId, attempt.binding.accountIdentity).read({ selectedWork: latestThree ? null : attempt.binding.selectedWork, expectedAccountIdentity: attempt.binding.accountIdentity, ...(latestThree && { latestThree: true }) });
     } catch {
       return syncResult('read_error', attempt.attemptId, attempt.binding.accountIdentity);
     }
@@ -456,14 +472,22 @@ export function createDouyinObservationService({ store, reader, now = () => new 
     if (!result.accountIdentity) return syncResult('account_identity_unknown', attempt.attemptId, attempt.binding.accountIdentity);
     if (result.accountIdentity !== attempt.binding.accountIdentity) return syncResult('account_changed', attempt.attemptId, attempt.binding.accountIdentity);
     try {
-      const period = exactSevenDayRange(result.audience?.period);
-      if (!period) return syncResult('audience_period_unconfirmed', attempt.attemptId, attempt.binding.accountIdentity);
       const observedAt = validIso(result.observedAt);
       if (!observedAt) return syncResult('observation_time_invalid', attempt.attemptId, attempt.binding.accountIdentity);
       if (Math.abs(Date.parse(observedAt) - now().getTime()) > 30 * 60 * 1000) return syncResult('observation_time_invalid', attempt.attemptId, attempt.binding.accountIdentity);
-      if (result.worksCoverage !== 'currently_rendered_cards_only') return syncResult('work_coverage_unknown', attempt.attemptId, attempt.binding.accountIdentity);
+      const coverage = latestThree ? 'latest_three_published_visible' : 'currently_rendered_cards_only';
+      if (result.worksCoverage !== coverage) return syncResult('work_coverage_unknown', attempt.attemptId, attempt.binding.accountIdentity);
       if (!Array.isArray(result.works)) throw new Error('works-invalid');
       const works = result.works.filter((work) => work?.visibility === 'published').map(sanitizeWork);
+      if (latestThree) {
+        const observedWorks = latestThreeDouyinWorks(works);
+        const quality = observedWorks.every(work => Object.keys(DOUYIN_PROJECT_METRICS).every(key => Object.hasOwn(work.metrics, key))) ? 'complete' : 'partial';
+        const snapshot = { id: randomUUID(), accountIdentity: attempt.binding.accountIdentity, observedAt, audiencePeriod: '',
+          worksCoverage: coverage, audience: {}, works: observedWorks, quality };
+        return syncResult('ok', attempt.attemptId, attempt.binding.accountIdentity, { snapshotId: snapshot.id, snapshot, successAt: observedAt });
+      }
+      const period = exactSevenDayRange(result.audience?.period);
+      if (!period) return syncResult('audience_period_unconfirmed', attempt.attemptId, attempt.binding.accountIdentity);
       const audience = sanitizeMetrics(result.audience?.metrics, AUDIENCE_KEYS);
       if (!Object.keys(audience).length) return syncResult('audience_metrics_missing', attempt.attemptId, attempt.binding.accountIdentity);
       const snapshotId = randomUUID();
@@ -473,6 +497,42 @@ export function createDouyinObservationService({ store, reader, now = () => new 
     } catch {
       return syncResult('invalid_observation', attempt.attemptId, attempt.binding.accountIdentity);
     }
+  }
+
+  function activeProjectCard(cardId) {
+    const card = typeof cardId === 'string' && store.getCard(cardId);
+    if (!card?.projectName || card.archivedAt) throw new Error('douyin-project-card-unavailable');
+    return card;
+  }
+
+  function getProjectDouyin(cardId) {
+    activeProjectCard(cardId);
+    const binding = getBinding(null, cardId);
+    const disabled = store.db.prepare('SELECT enabled FROM workbench_project_douyin_settings WHERE card_id=?').get(cardId)?.enabled === 0;
+    const identities = new Set(store.db.prepare('SELECT account_identity AS id FROM workbench_project_douyin_accounts WHERE card_id=?').all(cardId).map(row => row.id));
+    if (binding) identities.add(binding.accountIdentity);
+    const history = [...identities].flatMap(id => store.db.prepare(`SELECT * FROM workbench_preview_douyin_snapshots
+      WHERE account_identity=? AND (works_coverage='latest_three_published_visible' OR source_json IS NOT NULL)
+      ORDER BY observed_at DESC,created_at DESC LIMIT 10`).all(id).map(toSnapshot)).sort((left, right) => right.observedAt.localeCompare(left.observedAt));
+    return { binding, disabled, history: history.map(item => ({ ...item, works: latestThreeDouyinWorks(item.works) })) };
+  }
+
+  function setProjectDouyinEnabled({ cardId, enabled }) {
+    activeProjectCard(cardId);
+    if (typeof enabled !== 'boolean') throw new Error('douyin-project-setting-invalid');
+    return store.transaction(() => {
+      store.db.prepare(`INSERT INTO workbench_project_douyin_settings VALUES(?,?,?)
+        ON CONFLICT(card_id) DO UPDATE SET enabled=excluded.enabled,updated_at=excluded.updated_at WHERE enabled<>excluded.enabled`)
+        .run(cardId, Number(enabled), now().toISOString());
+      return getProjectDouyin(cardId);
+    });
+  }
+
+  async function refreshProjectDouyin(cardId) {
+    activeProjectCard(cardId);
+    const binding = getBinding(null, cardId);
+    if (!binding) return { status: 'account_unbound' };
+    return syncKind('manual', binding.accountIdentity, true);
   }
 
   async function sync(accountIdentity = null) {
@@ -629,6 +689,7 @@ export function createDouyinObservationService({ store, reader, now = () => new 
   }
 
   return {
+    getProjectDouyin, setProjectDouyinEnabled, refreshProjectDouyin: cardId => track(refreshProjectDouyin(cardId)),
     openLogin: (cardId = 'legacy') => track(openLogin(cardId)),
     probeAccount: (input) => track(probeAccount(input)),
     bindAccount,

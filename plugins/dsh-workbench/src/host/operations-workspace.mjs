@@ -1,0 +1,201 @@
+import { createOperatingSourceAttention } from './operating-source-attention.mjs';
+import { createOperatingVideoTeam } from './operating-video-team.mjs';
+import { DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../shared/default-organization.mjs';
+import { CAPABILITY_VERSIONS, OWNER_ATTENTION_ACTIONS, PROJECT_CAPABILITIES, PROJECT_PRESETS, latestCapabilityVersion } from '../shared/operations-workspace.mjs';
+
+export const OPERATIONS_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS workbench_operating_projects (
+    card_id TEXT PRIMARY KEY REFERENCES workbench_cards(id),
+    preset TEXT NOT NULL,
+    preset_version INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS workbench_operating_capabilities (
+    card_id TEXT NOT NULL REFERENCES workbench_cards(id),
+    capability TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (card_id, capability)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS workbench_operating_capability_history (
+    row_id INTEGER PRIMARY KEY,
+    card_id TEXT NOT NULL REFERENCES workbench_cards(id),
+    capability TEXT NOT NULL,
+    old_version INTEGER NOT NULL,
+    new_version INTEGER NOT NULL,
+    changed_at TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS workbench_operating_preferences (
+    setting TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS workbench_attention_visibility (
+    issue_id TEXT PRIMARY KEY,
+    action TEXT NOT NULL,
+    changed_at TEXT NOT NULL
+  ) STRICT;
+`;
+
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export function validOperatingProjectScope(store, { cardId, projectId } = {}) {
+  if (typeof cardId !== 'string' || projectId !== cardId) return false;
+  const card = store.getCard(cardId);
+  return Boolean(card?.projectName && !card.deletedAt && !card.archivedAt);
+}
+
+export function effectiveOperatingCapabilityVersion(store, cardId, capability) {
+  return store.db.prepare('SELECT version FROM workbench_operating_capabilities WHERE card_id=? AND capability=?')
+    .get(cardId, capability)?.version ?? latestCapabilityVersion(capability);
+}
+
+export function operatingSourceBlocker(store, { cardId, goal } = {}) {
+  if (!cardId || typeof goal !== 'string' || !/读取|查看|核对|观察|统计|取数|复盘|比较|分析|汇总/.test(goal)) return null;
+  const db = store.db;
+  if (/GitHub/i.test(goal) && /发布|发行|星标|反馈|流量/.test(goal)) {
+    const binding = db.prepare(`SELECT * FROM workbench_github_project_bindings WHERE project_card_id=? AND project_id=?`).get(cardId, cardId);
+    if (!binding || binding.status !== 'active' || !binding.last_success_at) return 'github-source-required';
+    if (/流量/.test(goal)) {
+      const traffic = db.prepare(`SELECT 1 FROM workbench_github_project_observations WHERE binding_id=? AND repository_owner=?
+        AND repository_name=? AND metric='traffic' LIMIT 1`).get(binding.binding_id, binding.repository_owner, binding.repository_name);
+      if (!binding.traffic_permission || !traffic) return 'github-source-required';
+    }
+  }
+  if (/抖音/.test(goal) && /作品|账号|播放|关注|收藏|转发|评论/.test(goal)) {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_preview_douyin_accounts'").get()) return 'douyin-source-required';
+    const binding = db.prepare(`SELECT a.account_identity,a.last_status,a.last_success_at,COALESCE(s.enabled,1) AS enabled
+      FROM workbench_preview_douyin_accounts a LEFT JOIN workbench_project_douyin_settings s ON s.card_id=a.card_id WHERE a.card_id=?`).get(cardId);
+    if (!binding?.enabled || !binding.last_success_at || binding.last_status !== 'ok') return 'douyin-source-required';
+  }
+  return null;
+}
+
+export function createOperationsWorkspaceActions({ store, requireOwner }) {
+  store.db.exec(OPERATIONS_SCHEMA);
+  if (!store.db.prepare('PRAGMA table_info(workbench_operating_capabilities)').all().some(column => column.name === 'updated_at')) {
+    store.transaction(() => {
+      store.db.exec('ALTER TABLE workbench_operating_capabilities ADD COLUMN updated_at TEXT');
+      store.db.exec('UPDATE workbench_operating_capabilities SET updated_at=created_at');
+    });
+  }
+  const videoTeam = createOperatingVideoTeam(store);
+  const attention = createOperatingSourceAttention(store);
+  const cardInProject = id => {
+    const card = typeof id === 'string' ? store.getCard(id) : null;
+    if (!card?.projectName) throw new Error('operations-project-unavailable');
+    store.requireActiveCard(id);
+    return card;
+  };
+  const capabilitiesFor = (cardId) => store.db.prepare(`SELECT capability,version,created_at AS createdAt
+    FROM workbench_operating_capabilities WHERE card_id=? ORDER BY capability`).all(cardId);
+  const addCapability = (cardId, capability, at) => {
+    store.db.prepare(`INSERT INTO workbench_operating_capabilities (card_id,capability,version,created_at,updated_at)
+      VALUES(?,?,?,?,?) ON CONFLICT(card_id,capability) DO NOTHING`).run(cardId, capability, latestCapabilityVersion(capability), at, at);
+  };
+
+  function listOperatingProjects() {
+    requireOwner();
+    const cards = new Map(store.listCards().map(card => [card.id, card]));
+    const profiles = store.db.prepare(`SELECT card_id AS cardId,1 AS registered,preset,preset_version AS presetVersion,
+      created_at AS createdAt,updated_at AS updatedAt FROM workbench_operating_projects ORDER BY created_at,card_id`).all();
+    const standalone = new Set(store.db.prepare('SELECT DISTINCT card_id FROM workbench_operating_capabilities').all().map(row => row.card_id));
+    for (const item of profiles) standalone.delete(item.cardId);
+    const all = [...profiles, ...[...standalone].map(cardId => ({ cardId, preset: 'general', presetVersion: 1 }))];
+    return all.flatMap(profile => {
+      const card = cards.get(profile.cardId);
+      return card?.projectName ? [{ ...profile, name: card.projectName, capabilities: capabilitiesFor(profile.cardId), videoTeam: videoTeam.list(profile.cardId) }] : [];
+    });
+  }
+
+  async function createOperatingProject({ requestId, name, preset } = {}) {
+    requireOwner();
+    if (typeof requestId !== 'string' || !uuid.test(requestId) || typeof name !== 'string' || !name.trim() || name.trim().length > 80
+      || !Object.hasOwn(PROJECT_PRESETS, preset)) throw new Error('operations-project-invalid');
+    const saved = store.transaction(() => {
+      const prior = store.db.prepare('SELECT preset FROM workbench_operating_projects WHERE card_id=?').get(requestId);
+      if (prior) {
+        if (prior.preset !== preset || cardInProject(requestId).projectName !== name.trim()) throw new Error('request-id-conflict');
+        return { card: store.getCard(requestId), capabilities: capabilitiesFor(requestId) };
+      }
+      const projectName = name.trim();
+      const owner = store.listAgents().find(agent => agent.id === DEFAULT_PROJECT_MANAGER_AGENT_ID && agent.status === 'enabled');
+      const card = store.saveCard({ id: requestId, createOnly: true, title: projectName, projectName,
+        responsibleAgentId: owner?.id ?? null, description: '' });
+      const at = new Date().toISOString();
+      store.db.prepare('INSERT INTO workbench_operating_projects VALUES(?,?,1,?,?)').run(card.id, preset, at, at);
+      if (PROJECT_PRESETS[preset].capability) addCapability(card.id, PROJECT_PRESETS[preset].capability, at);
+      return { card, capabilities: capabilitiesFor(card.id) };
+    });
+    if (preset === 'video') await videoTeam.fill(saved.card.id);
+    return { ...saved, videoTeam: videoTeam.list(saved.card.id) };
+  }
+
+  async function addOperatingProjectCapability({ cardId, capability } = {}) {
+    requireOwner();
+    if (!Object.hasOwn(PROJECT_CAPABILITIES, capability)) throw new Error('operations-capability-invalid');
+    store.transaction(() => {
+      const card = cardInProject(cardId);
+      addCapability(card.id, capability, new Date().toISOString());
+    });
+    if (capability === 'video') await videoTeam.fill(cardId);
+    return { cardId, capabilities: capabilitiesFor(cardId), videoTeam: videoTeam.list(cardId) };
+  }
+
+  function setOperatingCapabilityVersion({ cardId, capability, version, expectedVersion } = {}) {
+    requireOwner();
+    if (!Object.hasOwn(CAPABILITY_VERSIONS, capability) || !Number.isInteger(version)
+      || !Object.hasOwn(CAPABILITY_VERSIONS[capability], version)) throw new Error('operations-capability-version-invalid');
+    return store.transaction(() => {
+      cardInProject(cardId);
+      const current = effectiveOperatingCapabilityVersion(store, cardId, capability);
+      if (current === version) return { cardId, capability, version };
+      if (current !== expectedVersion) throw new Error('operations-capability-version-changed');
+      const at = new Date().toISOString();
+      addCapability(cardId, capability, at);
+      store.db.prepare('UPDATE workbench_operating_capabilities SET version=?,updated_at=? WHERE card_id=? AND capability=?').run(version, at, cardId, capability);
+      store.db.prepare(`INSERT INTO workbench_operating_capability_history(card_id,capability,old_version,new_version,changed_at)
+        VALUES(?,?,?,?,?)`).run(cardId, capability, current, version, at);
+      return { cardId, capability, version };
+    });
+  }
+
+  function getOperatingPreferences() {
+    requireOwner();
+    return Object.fromEntries(store.db.prepare('SELECT setting,value FROM workbench_operating_preferences').all().map(row => [row.setting, row.value]));
+  }
+
+  function saveOperatingPreference({ setting, value } = {}) {
+    requireOwner();
+    const allowed = { 'overview-view': ['graph', 'list', 'projects'], 'desk-task-filter': ['attention', 'running', 'done'] };
+    if (!Object.hasOwn(allowed, setting) || !allowed[setting].includes(value)) throw new Error('operations-preference-invalid');
+    store.db.prepare(`INSERT INTO workbench_operating_preferences VALUES(?,?,?)
+      ON CONFLICT(setting) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE value<>excluded.value`)
+      .run(setting, value, new Date().toISOString());
+    return { setting, value };
+  }
+
+  function listOperationsAttentionVisibility() {
+    requireOwner();
+    return store.db.prepare('SELECT issue_id AS issueId,action,changed_at AS changedAt FROM workbench_attention_visibility').all();
+  }
+
+  function setOperationsAttentionVisibility({ issueId, action } = {}) {
+    requireOwner();
+    if (typeof issueId !== 'string' || issueId.length > 240 || !/^[a-z-]+:[A-Za-z0-9:_-]+$/.test(issueId)
+      || !OWNER_ATTENTION_ACTIONS.includes(action)) throw new Error('operations-attention-invalid');
+    return store.transaction(() => {
+      store.db.prepare(`INSERT INTO workbench_attention_visibility VALUES(?,?,?)
+        ON CONFLICT(issue_id) DO UPDATE SET action=excluded.action,changed_at=excluded.changed_at WHERE action<>excluded.action`)
+        .run(issueId, action, new Date().toISOString());
+      return store.db.prepare('SELECT issue_id AS issueId,action,changed_at AS changedAt FROM workbench_attention_visibility WHERE issue_id=?').get(issueId);
+    });
+  }
+
+  return { listOperatingProjects, createOperatingProject, addOperatingProjectCapability, setOperatingCapabilityVersion,
+    getOperatingPreferences, saveOperatingPreference,
+    listOperationsAttentionVisibility, setOperationsAttentionVisibility,
+    listOperatingSourceAttention() { requireOwner(); return attention.read(); } };
+}

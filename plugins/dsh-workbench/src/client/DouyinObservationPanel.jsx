@@ -125,7 +125,7 @@ export function downloadVideoTeamHandoffMarkdown(draft, { documentRef = document
   return { filename, content };
 }
 
-export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, onCreateHandoffDraft, onViewLinkedHandoff }) {
+export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, onCreateHandoffDraft, onViewLinkedHandoff, projectScope = false }) {
   const [state, setState] = useState(null);
   const availableCards = useMemo(() => cards.filter((card) => card.responsibleAgentId && !card.deletedAt), [cards]);
   const [selectedCardId, setSelectedCardId] = useState(() => availableCards[0]?.id ?? '');
@@ -319,7 +319,7 @@ export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, 
     {state && selectedCardId && typeof adapter.importDouyinObservation === 'function' && <DouyinObservationImport key={selectedCardId} binding={selectedBinding} busy={busy} onImport={importObservation} />}
     {!localBinding && <div className="button-row"><button className="button" type="button" disabled={busy || !selectedCardId} onClick={() => perform(() => adapter.openDouyinLogin(selectedCardId), '已打开该卡片专用登录窗口；登录后关闭窗口再核对账号')}>打开抖音登录窗口</button>
       <button className="button" type="button" disabled={busy || !selectedCardId} onClick={probe}>核对当前账号</button>
-      {state?.binding && <button className="button button-primary" type="button" disabled={busy} onClick={() => perform(() => adapter.syncDouyinObservation(accountIdentity))}>手动同步</button>}
+      {!projectScope && state?.binding && <button className="button button-primary" type="button" disabled={busy} onClick={() => perform(() => adapter.syncDouyinObservation(accountIdentity))}>手动同步</button>}
     </div>}
     {!localBinding && state?.probe && <p role="status">最近账号核对：{STATUS_TEXT[state.probe.status] ?? state.probe.status}{state.probe.accountIdentity ? ` · ${state.probe.accountIdentity}` : state.probe.accountDisplayName ? ` · 可见名称“${state.probe.accountDisplayName}”，缺少稳定抖音号/账号 ID` : ''} · {formatDate(state.probe.observedAt)}。核对不会保存统计数据。</p>}
     {!state?.binding ? <div className="douyin-observation-binding">
@@ -333,11 +333,11 @@ export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, 
       <p><b>最近状态：</b>{STATUS_TEXT[state.binding.lastStatus] ?? state.binding.lastStatus}{state.binding.lastAttemptDay ? ` · ${state.binding.lastAttemptDay}` : ''}</p>
       {state.binding.lastSuccessAt && <p><b>最近成功观察：</b>{formatDate(state.binding.lastSuccessAt)} · 快照 {state.binding.lastSnapshotId}</p>}
       {state.binding.nextAllowedAt && <p><b>自动同步暂缓至：</b>{formatDate(state.binding.nextAllowedAt)}</p>}
-      {!state.binding.trackingEnabled ? <><label><input type="checkbox" disabled={busy} checked={trackingConfirmed} onChange={(event) => setTrackingConfirmed(event.target.checked)} />启用该账号每天至多一次的只读自动观察</label><button className="button" type="button" disabled={busy || !trackingConfirmed} onClick={() => perform(() => adapter.enableDouyinTracking({ accountIdentity, confirmed: true }), '每日观察已启用')}>启用每日观察</button></> : <button className="button" type="button" disabled={busy} onClick={() => perform(() => adapter.disableDouyinTracking(accountIdentity), '每日观察已关闭')}>关闭每日观察</button>}
+      {!projectScope && (!state.binding.trackingEnabled ? <><label><input type="checkbox" disabled={busy} checked={trackingConfirmed} onChange={(event) => setTrackingConfirmed(event.target.checked)} />启用该账号每天至多一次的只读自动观察</label><button className="button" type="button" disabled={busy || !trackingConfirmed} onClick={() => perform(() => adapter.enableDouyinTracking({ accountIdentity, confirmed: true }), '每日观察已启用')}>启用每日观察</button></> : <button className="button" type="button" disabled={busy} onClick={() => perform(() => adapter.disableDouyinTracking(accountIdentity), '每日观察已关闭')}>关闭每日观察</button>)}
       </>}
       <label><input type="checkbox" disabled={busy} checked={clearConfirmed} onChange={(event) => setClearConfirmed(event.target.checked)} />确认解除此卡片的账号绑定（历史快照和交接单保留）</label><button className="button" type="button" disabled={busy || !clearConfirmed} onClick={() => perform(() => adapter.clearDouyinAccountBinding({ accountIdentity, confirmed: true }), '卡片账号绑定已解除')}>解除绑定</button>
     </div>}
-    {state?.binding && !localBinding && <div className="douyin-observation-selection">
+    {!projectScope && state?.binding && !localBinding && <div className="douyin-observation-selection">
       <h4>指定旧作品（可选）</h4>
       <p className="note">默认读取近 30 天已发布作品。旧作品需使用作品 ID，或同时提供完全匹配的标题和发布日期。</p>
       <label>作品 ID<input disabled={busy} value={selectedWorkDraft.workId} onChange={(event) => setSelectedWorkDraft((old) => ({ ...old, workId: event.target.value }))} /></label>
