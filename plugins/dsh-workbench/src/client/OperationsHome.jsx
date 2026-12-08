@@ -54,6 +54,7 @@ const reasons = {
   login_required: '请在创作者中心登录原绑定账号。',
   verification_required: '请按抖音页面提示完成验证。',
   account_changed: '当前登录和项目绑定账号不一致。',
+  publication_order_unconfirmed: '同日作品的发布时间不足以确认最近三条，已保留上次成功的快照。',
   account_identity_unknown: '请核对当前登录账号。',
   login_window_open: '请完成登录并关闭登录窗口。',
 };

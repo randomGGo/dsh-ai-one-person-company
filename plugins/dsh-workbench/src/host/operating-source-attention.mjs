@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 const DOUYIN_OWNER = new Set(['login_required', 'verification_required', 'account_changed', 'account_identity_unknown', 'login_window_open']);
 const GITHUB_OWNER = new Set(['github-project-source-not-found', 'github-project-traffic-credential-required',
   'github-project-traffic-permission-required', 'github-project-traffic-access-denied']);
-const DOUYIN_RETRY = new Set(['read_error', 'layout_changed', 'unknown_page', 'interrupted', 'work_coverage_unknown']);
+const DOUYIN_RETRY = new Set(['read_error', 'layout_changed', 'unknown_page', 'interrupted', 'work_coverage_unknown', 'publication_order_unconfirmed']);
 
 export function createOperatingSourceAttention(store) {
   const { db } = store;

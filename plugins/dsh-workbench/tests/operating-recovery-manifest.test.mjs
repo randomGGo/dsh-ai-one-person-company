@@ -87,7 +87,7 @@ test('a single archive recovers module observation history and source controls w
     const liveCard = first.store.saveCard({ title: '合成作品观察', projectName: '合成作品观察', responsibleAgentId: 'synthetic-owner' });
     const accountIdentity = 'synthetic-creator-live';
     const works = [
-      { workId: 'work-1', title: '合成较新作品', releaseDate: '2026-12-08', visibility: 'published',
+      { workId: 'work-1', title: '合成较新作品', releaseDate: '2026-12-08', releaseTime: '14:25', visibility: 'published',
         metrics: { playCount: '1.2万', favoriteCount: '0', commentCount: '1,234' } },
       { workId: 'work-2', title: '合成较早作品', releaseDate: '2026-12-07', visibility: 'published',
         metrics: { playCount: '49', followersGained: '0', shareCount: '2' } },

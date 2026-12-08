@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { DOUYIN_PROJECT_METRICS } from '../shared/douyin-observation.mjs';
+import { DOUYIN_PROJECT_METRICS, isDouyinReleaseTime } from '../shared/douyin-observation.mjs';
 import { formatLocalDateTime } from '../shared/local-dates.mjs';
 import { DouyinObservationPanel } from './DouyinObservationPanel.jsx';
 
@@ -27,7 +27,7 @@ export function ProjectDouyin({ adapter, card, onCreateHandoffDraft, onViewLinke
     try {
       const result = await action();
       await readback();
-      if (result?.status && result.status !== 'ok') setMessage('本次暂未取回数据。已保存的快照可继续查看。');
+      if (result?.status && !['ok', 'publication_order_unconfirmed'].includes(result.status)) setMessage('本次暂未取回数据。已保存的快照可继续查看。');
     } catch {
       setMessage('暂时无法完成操作，可从原处重试。');
     } finally {
@@ -35,6 +35,7 @@ export function ProjectDouyin({ adapter, card, onCreateHandoffDraft, onViewLinke
     }
   };
   const requiresOwner = !state.disabled && ownerRequired.has(state.binding?.lastStatus);
+  const orderUnconfirmed = state.binding?.lastStatus === 'publication_order_unconfirmed';
   const latest = state.history.find(item => item.accountIdentity === state.binding?.accountIdentity);
   const hasMissing = latest?.works.some(work => Object.keys(DOUYIN_PROJECT_METRICS).some(key => work.metrics[key] == null));
   const observedSource = latest?.source?.kind === 'sample' ? '合成样例' : latest?.source?.kind === 'manual' ? '后台数据导入' : '创作者中心作品列表';
@@ -48,13 +49,13 @@ export function ProjectDouyin({ adapter, card, onCreateHandoffDraft, onViewLinke
       <button className="button" type="button" disabled={working} onClick={() =>
         run(() => adapter.setProjectDouyinEnabled({ cardId: card.id, enabled: state.disabled }))}>{state.disabled ? '启用' : '停用'}</button>
     </div>
-    {message && <p role="alert">{message}</p>}
+    {(message || orderUnconfirmed) && <p role="alert">{message || '同日作品的发布顺序尚未确认，已保留上次成功的快照。'}</p>}
     {latest && <>
       <p>{observedSource} · 账号 {latest.accountIdentity} · {formatLocalDateTime(latest.observedAt)}</p>
       {hasMissing && <p>作品列表缺少部分字段，可以核对平台后台数据。</p>}
       <details open className="operations-observation-data"><summary>最近作品 · {latest.works.length} 条</summary>
         <ul>{latest.works.map(work => <li key={work.workId ?? `${work.releaseDate}:${work.title}`}>
-          <strong>{work.title}</strong> · {work.releaseDate}
+          <strong>{work.title}</strong> · {work.releaseDate}{isDouyinReleaseTime(work.releaseTime) && ` ${work.releaseTime}（北京时间）`}
           <dl>{Object.entries(DOUYIN_PROJECT_METRICS).map(([key, label]) =>
             <div key={key}><dt>{label}</dt><dd>{work.metrics[key] ?? '未取得'}</dd></div>)}</dl>
         </li>)}</ul>
