@@ -34,25 +34,29 @@ function capturePlan(rows) {
     digest: hash(rows.map(row => [row.id, row.seq, row.requested_at, row.scope_binding_sha256])) };
 }
 
-function stillAuthorized(store, row) {
+function currentQueueGrant(store, row) {
   try {
     const task = store.getHandoff(row.id);
     if (!task?.cardId || task.snapshot?.purpose === 'query' || store.hasUndispatchedRetryReceipt(row.id)
-      || store.getManagedSessionExecutionChoice(row.id)?.mode === 'reuse') return false;
+      || store.getManagedSessionExecutionChoice(row.id)?.mode === 'reuse') return null;
     const proof = store.assertExecutionIsolation({ handoffId: row.id, phase: 'queue' });
     const native = proof?.mode === 'native-text-proof' && store.getNativeTextAuthorization(row.id);
-    return Boolean(native && native.grantHandoffId === row.id
+    return native && native.grantHandoffId === row.id
       && proof.authorizationVerified === true && proof.authorizationId === native.authorizationId
       && native.modelRequests === 0 && !native.goalWorkflowStage
       && proof.allowDshFileTools !== true && proof.allowArchiveExcerpts !== true
       && !proof.managedSessionReuseDigest && !proof.managedSessionGovernedRecoveryDigest
-      && proof.bindingDigest === row.scope_binding_sha256);
-  } catch { return false; }
+      && proof.bindingDigest === row.scope_binding_sha256 ? native : null;
+  } catch { return null; }
 }
 
 function samePlan(left, right) {
   return left?.version === LIVE_UPDATE_QUEUE_PROTOCOL && right?.version === LIVE_UPDATE_QUEUE_PROTOCOL
     && left.count === right.count && left.digest === right.digest;
+}
+
+function matchesCheckpoint(expected, rows) {
+  try { return samePlan(expected, capturePlan(rows)); } catch { return false; }
 }
 
 function authorizeJournal(store, operationId, state, buildTime) {
@@ -74,13 +78,30 @@ function authorizeJournal(store, operationId, state, buildTime) {
   return journal.queueCheckpoint;
 }
 
-export function updateQueueCheckpoint({ store, operationId, state, buildTime, maintenance }) {
+export async function updateQueueCheckpoint({ store, operationId, state, buildTime, maintenance, resolveExecutionRoute }) {
   if (!UUID.test(operationId ?? '') || !['plan','park','resume'].includes(state)) throw new Error('live-update-queue-checkpoint-invalid');
   if (state !== 'resume' && (maintenance?.active !== true || maintenance.operationId !== operationId
     || maintenance.inFlightActions !== 0 || ['watches','operations','preparing','launching','activeCount']
       .some(key => maintenance.execution?.[key] !== 0))) throw new Error('live-update-queue-checkpoint-not-quiet');
   if (state === 'resume' && maintenance?.active !== false) throw new Error('live-update-queue-checkpoint-hold-changed');
   const expected = authorizeJournal(store, operationId, state, buildTime);
+  const verifiedRoutes = new Map();
+  if (state === 'resume' && typeof resolveExecutionRoute === 'function') {
+    const checkpoints = queueRows(store.db, 'queued_paused', operationId);
+    if (matchesCheckpoint(expected, checkpoints)) {
+      for (const row of checkpoints) {
+        const grant = currentQueueGrant(store, row);
+        if (!grant) continue;
+        try {
+          const route = await resolveExecutionRoute(grant.employeeId, grant.modelSelection);
+          if (route?.provider === grant.provider && route.model === grant.model) verifiedRoutes.set(row.id, grant.authorizationId);
+        } catch { /* Leave a task paused if its approved route cannot be verified. */ }
+      }
+      if (!samePlan(expected, authorizeJournal(store, operationId, state, buildTime))) {
+        throw new Error('live-update-queue-checkpoint-changed');
+      }
+    }
+  }
   return store.transaction(() => {
     const { db } = store;
     if (state === 'resume') {
@@ -88,9 +109,7 @@ export function updateQueueCheckpoint({ store, operationId, state, buildTime, ma
       if (!checkpoints.length) return { status: 'settled', resumed: 0, needsReview: 0 };
       // A user or another process may have changed the preserved queue between releases.
       // Never authorize a subset of a different checkpoint.
-      let matches;
-      try { matches = samePlan(expected, capturePlan(checkpoints)); } catch { matches = false; }
-      if (!matches) {
+      if (!matchesCheckpoint(expected, checkpoints)) {
         db.prepare("UPDATE workbench_execution_queue SET pause_reason=? WHERE state='queued_paused' AND pause_reason=?")
           .run('升级后队列身份需重新核对；在原任务继续', marker(operationId));
         return { status: 'settled', resumed: 0, needsReview: checkpoints.length };
@@ -99,17 +118,21 @@ export function updateQueueCheckpoint({ store, operationId, state, buildTime, ma
         WHERE handoff_id=? AND seq=? AND state='queued_paused' AND pause_reason=? AND scope_binding_sha256=?`);
       let resumed = 0;
       for (const row of checkpoints) {
-        const authorized = stillAuthorized(store, row);
-        const result = resume.run(authorized ? 'queued' : 'queued_paused',
-          authorized ? null : '升级后原授权需重新核对；在原任务继续', row.id, row.seq, marker(operationId), row.scope_binding_sha256);
+        const grant = currentQueueGrant(store, row);
+        const verified = grant && verifiedRoutes.get(row.id) === grant.authorizationId;
+        const reason = verified ? null : grant
+          ? '升级后原模型线路不可用或已变化；请在原任务核对模型和授权'
+          : '升级后原授权需重新核对；在原任务继续';
+        const result = resume.run(verified ? 'queued' : 'queued_paused', reason,
+          row.id, row.seq, marker(operationId), row.scope_binding_sha256);
         if (Number(result.changes) !== 1) throw new Error('live-update-queue-checkpoint-changed');
-        if (authorized) resumed++;
+        if (verified) resumed++;
       }
       return { status: 'settled', resumed, needsReview: checkpoints.length - resumed };
     }
     const rows = queueRows(db, 'queued', operationId);
     const plan = capturePlan(rows);
-    if (rows.some(row => !stillAuthorized(store, row))) throw new Error('live-update-queue-checkpoint-unavailable');
+    if (rows.some(row => !currentQueueGrant(store, row))) throw new Error('live-update-queue-checkpoint-unavailable');
     if (state === 'plan') return plan;
     if (!samePlan(expected, plan)) throw new Error('live-update-queue-checkpoint-changed');
     const pause = db.prepare(`UPDATE workbench_execution_queue SET state='queued_paused',pause_reason=?
