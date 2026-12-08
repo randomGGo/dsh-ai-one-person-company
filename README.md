@@ -101,7 +101,7 @@ flowchart TD
 
 ### 旧版本保留数据升级
 
-0.1.5 可以在插件内先升级到 [0.1.6](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.6)。默认发行保留为 0.1.6 供这一步使用。0.1.6 只查默认发行，因此安装后可能提示已是最新。
+[0.1.6](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.6) 是历史升级桥接版本，旧附件可在该发行页获取。GitHub 的 Latest 标记指向当前稳定版。
 
 **0.1.6 可保留工作记录直升到 0.1.64。** 解压 Windows 维护包并按包内说明配置。保存草稿，等任务结束后正常退出 DSH，再在解压目录运行 `node safe-start-launcher.mjs --upgrade-to v0.1.64`。工具会核对适用的更新包，备份工作记录和插件，应用后重开 DSH。再从插件内依次更新到 0.1.65、0.1.67、0.1.68 和 0.1.69。从侧栏打开「AI 一人公司」，在顶部核对「当前版本」和「最新稳定版」。如遇 GitHub 查询受限，工具会显示可重试的时间。等待时可照常使用 DSH，重试前再正常退出。[Windows 维护包](https://github.com/randomGGo/dsh-ai-one-person-company/releases/download/v0.1.59/ai-workbench-safe-start.zip) · [0.1.64 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.64)
 
