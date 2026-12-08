@@ -2,6 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DEFAULT_ARCHIVE_AGENT_ID } from '../shared/default-organization.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
 
+export function rotationPacketDigest(packet) {
+  const { handoffId, checkpointVersion, checkpoint, archive, executionBinding, savedBy } = packet;
+  return createHash('sha256').update(JSON.stringify({ handoffId, checkpointVersion, checkpoint, archive, executionBinding, savedBy }), 'utf8').digest('hex');
+}
+
 const schemaSql = `CREATE TABLE IF NOT EXISTS workbench_context_governance (
   handoff_id TEXT PRIMARY KEY,
   version INTEGER NOT NULL,
@@ -269,11 +274,6 @@ export function createContextGovernanceService({ store, archiveMaintenance = nul
     } catch (error) {
       return { ready: false, reason: error?.message || 'archive-state-uncertain' };
     }
-  }
-
-  function rotationPacketDigest(packet) {
-    const { handoffId, checkpointVersion, checkpoint, archive, executionBinding, savedBy } = packet;
-    return createHash('sha256').update(JSON.stringify({ handoffId, checkpointVersion, checkpoint, archive, executionBinding, savedBy }), 'utf8').digest('hex');
   }
 
   async function prepareRotation(handoffId, expectedVersion, parkedSource = null) {

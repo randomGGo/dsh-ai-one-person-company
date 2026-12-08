@@ -11,6 +11,9 @@ import { ensureDefaultOrganization } from '../src/host/default-organization.mjs'
 import { createDesktopProduct } from '../src/host/desktop-product.mjs';
 import { createWorkbenchRemoteService } from '../src/host/remote-service.mjs';
 import { HandoffExecutor } from '../src/host/execution.mjs';
+import { createUpdateMaintenance } from '../src/host/update-maintenance.mjs';
+import { updateQueueCheckpoint } from '../src/host/live-update-queue.mjs';
+import { liveRotationMarker, liveRotationReviewMarker, liveUpdateHoldPath, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
 import { SessionLifecycle } from '../src/host/session-lifecycle.mjs';
 import { installWorkbenchLlmRequestScheduler, createRequestSlotPool } from '../src/host/llm-request-scheduler.mjs';
 import { installOptionalWorkbenchSessionToolGate } from '../src/host/session-tool-gate.mjs';
@@ -493,6 +496,126 @@ describe('Native text host product integration', () => {
     }
   }, 15_000);
 
+
+  it.each(['accepted', 'restored', 'cancelled', 'route changed'])('parks a started Native rotation and resumes only through the verified %s journal', async (outcome) => {
+    const f = await fixture({ allowArchiveExcerpts: false, maxModelRequests: 2 });
+    const gate = { started: deferred(), release: deferred() };
+    const nextGate = { started: deferred(), release: deferred() };
+    const operationId = randomUUID();
+    const oldBuild = '2026-12-08T20:00:00.000Z';
+    const newBuild = '2026-12-08T21:00:00.000Z';
+    const hold = liveUpdateHoldPath(f.stateDir);
+    const journalDir = path.join(f.stateDir, 'safe-start');
+    const journalPath = path.join(journalDir, 'live-active.json');
+    fs.mkdirSync(journalDir, { recursive: true });
+    const maintenance = createUpdateMaintenance({ readPersistentOperation: () => readLiveUpdateHold(f.stateDir) });
+    f.executor.maintenance = maintenance;
+    let journal = { formatVersion: 1, id: operationId, hostPid: process.pid, rotationProtocol: 1, phase: 'holding',
+      previous: { buildTime: oldBuild }, candidate: { buildTime: newBuild } };
+    const writeJournal = () => fs.writeFileSync(journalPath, JSON.stringify(journal));
+    const call = (state, buildTime = oldBuild) => updateQueueCheckpoint({ store: f.store, operationId, state, buildTime,
+      maintenance: { ...maintenance.status(), execution: f.executor.getUpdateMaintenanceActivity() },
+      resolveExecutionRoute: f.product.resolveExecutionRoute,
+      resumeParkedRotation: (binding) => f.executor.resumeParkedRotation(binding) });
+    try {
+      f.sessionController.setNextFollowGate(gate);
+      const started = f.executor.start(f.handoff.id);
+      const { request: source, agent: first } = await waitForPrompt(f, started);
+      projectPromptRequest(f, first, source);
+      f.sessionController.acceptPrompt(source.sessionId);
+      await started;
+      await gate.started.promise;
+      const route = await f.runtime.request(first, 1);
+      await f.runtime.stream(first, route, () => (async function* () { yield 'Synthetic stage one'; })());
+      const checkpoint = f.product.contextGovernance.get(f.handoff.id);
+      const saved = f.product.contextGovernance.saveCheckpoint({ handoffId: f.handoff.id, expectedVersion: checkpoint.version,
+        stage: '首段核对', progress: '已完成合成第一阶段', nextStep: '从第二阶段继续', blockers: [], archiveDisposition: 'no-content-change' });
+      const binding = f.store.getAgentSessionState({ taskId: f.handoff.id, employeeId: f.employee.id }).find((item) => item.isCurrent);
+      const requestSwitch = first.ctx.tools.get('workbench_request_session_switch', first);
+      await f.runtime.agentRegistry.withInitiator(first, () => requestSwitch.execute({ expectedBindingVersion: binding.bindingVersion,
+        reason: 'Second phase of the same authorized task' }, { name: requestSwitch.name, agent: first }));
+
+      writeJournal();
+      fs.writeFileSync(hold, JSON.stringify({ version: 1, operationId, rotationProtocol: 1 }));
+      maintenance.begin(operationId);
+      const sourceEnd = { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } };
+      f.sessionController.appendEvents(source.sessionId, [sourceEnd]);
+      gate.release.resolve({ frames: [{ type: 'event', event: { seq: 3, ...sourceEnd } }] });
+      await vi.waitFor(() => expect(f.executor.getUpdateMaintenanceActivity()).toMatchObject({ watches: 0, activeCount: 0, hasParkedRotations: true }));
+      expect(f.store.getHandoff(f.handoff.id).execution).toMatchObject({ status: 'interrupted', sessionId: source.sessionId,
+        requestId: source.requestId, queue: { state: 'claimed', pauseReason: liveRotationMarker(operationId) } });
+      expect(f.product.contextGovernance.get(f.handoff.id).version).toBe(saved.version);
+      await f.executor.refresh(f.handoff.id);
+      await vi.waitFor(() => expect(f.executor.watches.size).toBe(0));
+      expect(f.sessionController.prompts).toHaveLength(1);
+      await expect(call('resume')).rejects.toThrow('live-update-queue-checkpoint-hold-changed');
+      const proof = await call('plan');
+      expect(proof).toMatchObject({ count: 0, rotations: [{ handoffId: f.handoff.id, digest: expect.stringMatching(/^[a-f0-9]{64}$/) }] });
+      if (outcome !== 'cancelled') {
+        journal = { ...journal, queueCheckpoint: proof };
+        writeJournal();
+        expect(await call('park')).toEqual(proof);
+      }
+
+      const unchanged = f.store.getNativeTextAuthorization(f.handoff.id);
+      if (outcome === 'route changed') {
+        f.setModelCatalogOverride(() => ({ default: { provider, model: 'unapproved-changed-model' },
+          groups: [{ id: provider, name: provider, models: [{ id: 'unapproved-changed-model', name: 'Changed model' }] }] }));
+      }
+      const verifiedOutcome = outcome === 'route changed' ? 'accepted' : outcome;
+      const runningBuild = verifiedOutcome === 'accepted' ? newBuild : oldBuild;
+      journal = { ...journal, phase: 'verified', outcome: verifiedOutcome };
+      writeJournal();
+      fs.unlinkSync(hold);
+      maintenance.end(operationId);
+      f.sessionController.setNextFollowGate(nextGate);
+      let manualStart;
+      if (outcome === 'route changed') {
+        expect(await call('resume', runningBuild)).toEqual({ status: 'settled', resumed: 0, needsReview: 1 });
+        expect(f.store.getHandoff(f.handoff.id).execution).toMatchObject({ status: 'interrupted', sessionId: source.sessionId,
+          requestId: source.requestId, error: expect.stringContaining('原模型线路'), queue: { pauseReason: liveRotationReviewMarker(operationId) } });
+        expect(await call('resume', runningBuild)).toEqual({ status: 'settled', resumed: 0, needsReview: 1 });
+        expect(f.store.getNativeTextAuthorization(f.handoff.id)).toEqual(unchanged);
+        expect(f.sessionController.prompts).toHaveLength(1);
+        expect(f.sessionController.createCount).toBe(1);
+        f.setModelCatalogOverride(null);
+        const inspected = await f.product.invokeOwnerAction('inspectTaskContinuation', [{ handoffId: f.handoff.id }]);
+        expect(inspected.status).toBe('reviewable');
+        const reviewed = await f.product.invokeOwnerAction('approveTaskContinuation', [{ handoffId: f.handoff.id,
+          expectedEvidence: buildTaskContinuationEvidence(inspected.review), confirmOriginalResultReviewed: true }]);
+        expect(reviewed.status).toBe('approved');
+        manualStart = f.product.invokeOwnerAction('continueTaskContinuation', [{ receiptId: reviewed.receiptId }]);
+      } else {
+        expect(await call('resume', runningBuild)).toEqual({ status: 'settled', resumed: 1, needsReview: 0 });
+      }
+      const { request: resumed, agent: next } = await f.sessionController.waitForPrompt(({ request }) => request.requestId !== source.requestId);
+      expect(resumed.sessionId).not.toBe(source.sessionId);
+      expect(resumed.content[0].text).toContain('从第二阶段继续');
+      expect(resumed.content[0].text).toContain('已完成合成第一阶段');
+      expect(await call('resume', runningBuild)).toEqual({ status: 'settled', resumed: 0, needsReview: 0 });
+      projectPromptRequest(f, next, resumed);
+      const nextRoute = await f.runtime.request(next, 1);
+      await f.runtime.stream(next, nextRoute, () => (async function* () { yield 'Synthetic stage two'; })());
+      f.sessionController.acceptPrompt(resumed.sessionId);
+      if (manualStart) await expect(manualStart).resolves.toMatchObject({ status: 'started' });
+      await nextGate.started.promise;
+      nextGate.release.resolve({ frames: [
+        { type: 'event', event: { seq: 3, type: 'assistant/message', data: { turn: 1,
+          message: { content: [{ type: 'text', text: '{"version":1,"summary":"已从合成断点完成","metrics":[]}' }] } } } },
+        { type: 'event', event: { seq: 4, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } } },
+      ] });
+      await vi.waitFor(() => expect(f.store.getHandoff(f.handoff.id)).toMatchObject({ id: f.handoff.id,
+        execution: { status: 'completed', requestId: resumed.requestId, result: { summary: '已从合成断点完成' }, queue: { state: 'done' } } }));
+      await f.executor.refresh(f.handoff.id);
+      expect(f.sessionController.prompts).toHaveLength(2);
+      expect(f.store.getNativeTextAuthorization(f.handoff.id)).toMatchObject({ authorizationId: f.grant.authorizationId, modelRequests: 2 });
+    } finally {
+      f.sessionController.acceptPrompt();
+      gate.release.resolve({ frames: [] });
+      nextGate.release.resolve({ frames: [] });
+      await f.executor.dispose(); await f.scheduler.dispose(); await f.toolGate.dispose(); await f.product.close();
+    }
+  }, 15_000);
 
   it('pins a task title before the first Native prompt so DSH auto-title makes no extra model request', async () => {
     const f = await fixture({ allowArchiveExcerpts: false });

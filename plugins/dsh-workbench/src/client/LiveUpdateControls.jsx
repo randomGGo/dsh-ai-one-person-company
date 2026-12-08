@@ -76,7 +76,8 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
         operationPending.current = retry || value?.recoveryRequired === true;
         setState(value);
         setReadProblem(null);
-        if (value?.status === 'cancelled' && (value.reason === 'live-update-workspace-not-ready' || ACTIVITY_REASONS.has(value.reason))) {
+        if (value?.needsTaskReview > 0 || value?.status === 'cancelled'
+          && (value.reason === 'live-update-workspace-not-ready' || ACTIVITY_REASONS.has(value.reason))) {
           void reviewTasks.current?.();
         }
       } catch {
@@ -113,7 +114,8 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
     : ['cancelled', 'live-update-recovery-blocked', 'unavailable'].includes(state?.status)
       ? REASON_TEXT[state.reason] ?? STATUS_TEXT[state.status]
       : state?.status === 'candidate-previously-restored' ? null : STATUS_TEXT[state?.status];
-  const outcomeMessage = [outcome, previouslyRestored && STATUS_TEXT['candidate-previously-restored']].filter(Boolean).join(' ');
+  const outcomeMessage = [outcome, previouslyRestored && STATUS_TEXT['candidate-previously-restored'],
+    state?.needsTaskReview > 0 && needsTaskReview && '请打开下方原任务查看待核对事项。'].filter(Boolean).join(' ');
   const applyBlocked = ['unavailable', 'recovery-unavailable', 'safe-start-recovery-pending'].includes(state?.status);
   const workspaceCheckFailed = !inProgress && state?.reason === 'live-update-workspace-not-ready'
     && ['cancelled', 'live-update-recovery-blocked', 'unavailable'].includes(state.status);

@@ -11,7 +11,7 @@ import { formatSafeStartMessage, PROCESS_SCAN, preflight, prepareReleaseUpdate, 
 import { encodeUpdateZip } from '../scripts/package-update.mjs';
 import { readLiveUpdateStatus, runLiveUpdate, waitForLiveUpdateRuntime } from '../scripts/live-update-transaction.mjs';
 import { verifyReleaseProvenance } from '../scripts/release-provenance.mjs';
-import { liveUpdateHoldPath, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
+import { liveUpdateHoldPath, readLiveUpdateHold, readLiveRotationHold } from '../src/shared/live-update-hold.mjs';
 import { createUpdateMaintenance } from '../src/host/update-maintenance.mjs';
 import { readReleasePackageEvidence } from '../src/host/release-package-evidence.mjs';
 import { publishSafeStartHealth } from '../src/host/safe-start-health.mjs';
@@ -23,7 +23,7 @@ afterEach(() => {
   for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
 });
 
-function release(version, commit, startedAt, liveUpdateQueueProtocol) {
+function release(version, commit, startedAt, liveUpdateQueueProtocol, liveUpdateRotationProtocol) {
   const files = new Map([
     ['index.mjs', Buffer.from(`export const version = '${version}';`)],
     ['client.bundle.js', Buffer.from(`version=${version}`)],
@@ -33,7 +33,7 @@ function release(version, commit, startedAt, liveUpdateQueueProtocol) {
     format: 'dsh-workbench-release-provenance', formatVersion: 1, sbomStandard: null,
     package: { name: '@local/dsh-workbench', version },
     source: { commit, dirty: false },
-    ...(startedAt ? { build: { startedAt, liveUpdateProtocol: 1, liveUpdateQueueProtocol } } : {}),
+    ...(startedAt ? { build: { startedAt, liveUpdateProtocol: 1, liveUpdateQueueProtocol, liveUpdateRotationProtocol } } : {}),
     assets: [...files].map(([name, bytes]) => ({ path: name, bytes: bytes.length, sha256: hash(bytes) })),
   }));
   files.set('release-provenance.json', manifest);
@@ -711,14 +711,14 @@ it('writes a bounded local readiness receipt only for a valid launcher challenge
   });
 });
 
-function liveFixture({ checkpoint = false } = {}) {
+function liveFixture({ checkpoint = false, rotation = false } = {}) {
   const scenario = fixture();
   const { system, layout, stage, dist, database } = scenario;
   database.liveUpdateDataHash = database.dataHash;
   const oldTime = '2026-11-21T00:00:00.000Z';
   const newTime = '2026-11-22T00:00:00.000Z';
-  for (const [name, bytes] of release('1.0.0', 'a'.repeat(40), oldTime)) fs.writeFileSync(path.join(dist, name), bytes);
-  stage.files = release('2.0.0', 'b'.repeat(40), newTime, checkpoint ? 1 : undefined);
+  for (const [name, bytes] of release('1.0.0', 'a'.repeat(40), oldTime, rotation ? 1 : undefined, rotation ? 1 : undefined)) fs.writeFileSync(path.join(dist, name), bytes);
+  stage.files = release('2.0.0', 'b'.repeat(40), newTime, checkpoint ? 1 : undefined, rotation ? 1 : undefined);
   const dbFile = path.join(layout.stateDir, 'workbench.sqlite3');
   fs.writeFileSync(dbFile, 'baseline');
   let hostPid = 4242;
@@ -733,12 +733,14 @@ function liveFixture({ checkpoint = false } = {}) {
   const previousInstanceId = host.hostInstanceId;
   let busy = false;
   let queued = false;
+  let parkedRotation = false;
   let contextMatches = true;
   const read = () => {
     const maintenance = host.hold.status();
-    if (maintenance.active) maintenance.execution = { watches: Number(busy), operations: 0, launching: 0, preparing: 0, activeCount: 0, hasQueuedHandoffs: queued };
+    if (maintenance.active) maintenance.execution = { watches: Number(busy), operations: 0, launching: 0, preparing: 0, activeCount: 0, hasQueuedHandoffs: queued,
+      hasParkedRotations: parkedRotation };
     return { hostPid, hostInstanceId: host.hostInstanceId, runningBuildTime: host.runningBuildTime, liveUpdateProtocol: 1,
-      ...(checkpoint ? { liveUpdateQueueProtocol: 1 } : {}), maintenance };
+      ...(checkpoint ? { liveUpdateQueueProtocol: 1 } : {}), ...(rotation ? { liveUpdateRotationProtocol: 1 } : {}), maintenance };
   };
   Object.assign(system, {
     checkUpdateEnvironment: vi.fn(async () => ({ hash: (contextMatches ? '1' : '2').repeat(64), hostPid })),
@@ -760,7 +762,7 @@ function liveFixture({ checkpoint = false } = {}) {
     waitForRuntime: vi.fn(async () => read()),
   });
   return { ...scenario, dbFile, oldTime, newTime, getRuntime: read,
-    setBusy: (value) => { busy = value; }, setQueued: (value) => { queued = value; }, setContextMatches: (value) => { contextMatches = value; },
+    setBusy: (value) => { busy = value; }, setQueued: (value) => { queued = value; }, setParkedRotation: (value) => { parkedRotation = value; }, setContextMatches: (value) => { contextMatches = value; },
     live: () => runLiveUpdate({ layout, system, expectedArchiveDigest: stage.archiveDigest }), previousInstanceId,
     restartHost: () => { hostPid++; start(); },
     makeLatestWork: () => {
@@ -832,6 +834,43 @@ it('durably binds a queue checkpoint before parking and resumes only after verif
   expect(f.system.backupDatabase).toHaveBeenCalledExactlyOnceWith(expect.any(String), journal().id);
   expect(await runLiveUpdate({ layout: f.layout, system: f.system, mode: 'recover' })).toEqual({ status: 'no-recovery-required' });
   expect(steps).toEqual(['plan', 'park', 'resume']);
+});
+
+it.each(['accepted', 'restored', 'cancelled'])('seals a started rotation and releases it from the verified %s build', async (outcome) => {
+  const f = liveFixture({ checkpoint: true, rotation: true });
+  const proof = { version: 1, count: 0, digest: 'a'.repeat(64), rotations: [{ handoffId: randomUUID(), digest: 'd'.repeat(64) }] };
+  const journal = () => JSON.parse(fs.readFileSync(path.join(f.layout.stateDir, 'safe-start', 'live-active.json'), 'utf8'));
+  f.setParkedRotation(true);
+  if (outcome === 'cancelled') f.setBusy(true);
+  if (outcome === 'restored') {
+    const apply = f.system.reloadPlugin.getMockImplementation();
+    f.system.reloadPlugin.mockImplementationOnce(async () => { await apply(); return { application: 'rejected' }; });
+  }
+  const steps = [];
+  let launched = 0;
+  f.system.updateQueueCheckpoint = vi.fn(async ({ state, operationId }) => {
+    steps.push(state);
+    expect(operationId).toBe(journal().id);
+    if (state !== 'resume') {
+      expect(readLiveRotationHold(f.layout.stateDir)).toBe(operationId);
+      expect(journal()).toMatchObject({ phase: 'holding', rotationProtocol: 1 });
+      if (state === 'park') expect(journal().queueCheckpoint).toEqual(proof);
+      return proof;
+    }
+    expect(journal()).toMatchObject({ phase: 'verified', outcome, rotationProtocol: 1 });
+    expect(journal().queueCheckpoint).toEqual(outcome === 'cancelled' ? undefined : proof);
+    expect(readLiveUpdateHold(f.layout.stateDir)).toBeNull();
+    expect(f.getRuntime()).toMatchObject({ runningBuildTime: outcome === 'accepted' ? f.newTime : f.oldTime, maintenance: { active: false } });
+    launched += 1;
+    return outcome === 'restored' ? { status: 'settled', resumed: 0, needsReview: 1 } : { status: 'settled', resumed: 1 };
+  });
+  const expected = { status: outcome, ...(outcome === 'restored' && { needsTaskReview: 1 }) };
+  expect(await f.live()).toMatchObject(expected);
+  expect(readLiveUpdateStatus({ layout: f.layout })).toMatchObject(expected);
+  expect(steps).toEqual(outcome === 'cancelled' ? ['resume'] : ['plan', 'park', 'resume']);
+  expect(f.system.backupDatabase).toHaveBeenCalledTimes(outcome === 'cancelled' ? 0 : 1);
+  expect(await runLiveUpdate({ layout: f.layout, system: f.system, mode: 'recover' })).toEqual({ status: 'no-recovery-required' });
+  expect(launched).toBe(1);
 });
 
 it('reconciles a lost resume receipt from the same verified journal without switching or rolling back again', async () => {

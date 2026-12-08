@@ -1,6 +1,8 @@
 import { agentSavePayload } from '../shared/agent-save-intent.mjs';
 import { verifyFailedReviewRecoveryBinding } from './failed-review-recovery.mjs';
 import { captureTaskExecutionHost, compareTaskExecutionHost } from './task-execution-host.mjs';
+import { isHeldLiveRotation, isLiveRotationReview, liveRotationMarker, readLiveRotationHold } from '../shared/live-update-hold.mjs';
+import { inspectLiveRotation, liveRotationGrant } from './live-update-rotation.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
@@ -5064,7 +5066,7 @@ export class WorkbenchStore {
     });
   }
 
-  rotateAgentSessionExecution({ intentId = null, continuationReceiptId = null, expectedSessionId, expectedRequestId, sessionId, requestId }) {
+  rotateAgentSessionExecution({ intentId = null, continuationReceiptId = null, expectedSessionId, expectedRequestId, sessionId, requestId, liveUpdateOperationId = null }) {
     const id = intentId === null ? null : requiredText(intentId, 'intent-id', 120);
     const continuationReceipt = continuationReceiptId === null ? null : requiredText(continuationReceiptId, 'continuation-receipt-id', 120);
     const nextSession = requiredText(sessionId, 'session-id', 120);
@@ -5176,6 +5178,11 @@ export class WorkbenchStore {
         || !handoff || handoff.agentId !== intent.employee_id || !['running', 'interrupted'].includes(handoff.execution.status)
         || handoff.execution.sessionId !== expectedSessionId || handoff.execution.requestId !== expectedRequestId
         || !intent.resume_packet_json) throw new Error('agent-session-rotation-conflict');
+      const queued = this.db.prepare('SELECT pause_reason AS pauseReason FROM workbench_execution_queue WHERE handoff_id=?').get(handoff.id);
+      const heldForLiveUpdate = isHeldLiveRotation(queued?.pauseReason);
+      if (liveUpdateOperationId && (!heldForLiveUpdate || queued.pauseReason !== liveRotationMarker(liveUpdateOperationId))
+        || heldForLiveUpdate && !liveUpdateOperationId && !continuationReceipt) throw new Error('live-update-rotation-hold-changed');
+      if (liveUpdateOperationId) this.db.prepare("UPDATE workbench_execution_queue SET pause_reason=NULL WHERE handoff_id=?").run(handoff.id);
       const packet = JSON.parse(intent.resume_packet_json);
       if (continuation && JSON.stringify(packet) !== continuation.packet_json) throw new Error('continuation-governance-packet-mismatch');
       if (packet.status !== 'ready' || packet.handoffId !== intent.task_id
@@ -5434,8 +5441,22 @@ export class WorkbenchStore {
       status: row.status, version: Number(row.version), createdAt: row.created_at, updatedAt: row.updated_at };
   }
 
+  parkExecutionSlotForLiveUpdate(input, operationId) {
+    return this.transaction(() => {
+      if (!operationId || readLiveRotationHold(path.dirname(this.databasePath)) !== operationId
+        || !liveRotationGrant(this, this.getHandoff(input.handoffId))) throw new Error('live-update-rotation-hold-changed');
+      const park = this.parkExecutionSlot({ ...input, readySwitch: true });
+      const marked = this.db.prepare(`UPDATE workbench_execution_queue SET pause_reason=?
+        WHERE handoff_id=? AND state='claimed' AND pause_reason IS NULL`).run(liveRotationMarker(operationId), input.handoffId);
+      if (Number(marked.changes) !== 1 || !inspectLiveRotation(this, input.handoffId, operationId)) {
+        throw new Error('live-update-rotation-checkpoint-unavailable');
+      }
+      return park;
+    });
+  }
+
   parkExecutionSlot({ handoffId, sessionId, requestId, terminalSeq, terminalTurn, terminalReason, idleConfirmed,
-    noOtherRequests, executionSourceId, switchIntentId = null }) {
+    noOtherRequests, executionSourceId, switchIntentId = null, readySwitch = false }) {
     if (terminalReason !== 'completed' || idleConfirmed !== true || noOtherRequests !== true || executionSourceId !== null
       || !Number.isSafeInteger(terminalSeq) || terminalSeq < 0 || typeof terminalTurn !== 'string' || !terminalTurn) {
       throw new Error('execution-slot-park-evidence-invalid');
@@ -5454,7 +5475,7 @@ export class WorkbenchStore {
       const intent = switchIntentId === null ? null : this.db.prepare(`SELECT expected_binding_version,status,from_session_id,target_session_id,target_request_id
         FROM workbench_agent_session_switch_intents WHERE intent_id=? AND task_id=? AND employee_id=?`)
         .get(switchIntentId, handoffId, handoff.agent_id);
-      const validIntent = intent?.status === 'blocked' && intent.from_session_id === sessionId
+      const validIntent = intent?.status === (readySwitch ? 'ready' : 'blocked') && intent.from_session_id === sessionId
         && intent.expected_binding_version === binding.binding_version
         && intent.target_session_id === null && intent.target_request_id === null;
       if (!required && !validIntent) throw new Error('execution-slot-park-governance-not-required');
@@ -5792,8 +5813,23 @@ export class WorkbenchStore {
     const targetRequest = requiredText(targetRequestId, 'continuation-target-request-id', 120);
     if (targetRequest === fromRequest) throw new Error('continuation-request-reuse-forbidden');
     if (switchIntentId || targetSession !== fromSession) {
-      return this.rotateAgentSessionExecution({ intentId: switchIntentId, continuationReceiptId: receiptKey,
-        expectedSessionId: fromSession, expectedRequestId: fromRequest, sessionId: targetSession, requestId: targetRequest });
+      return this.transaction(() => {
+        const task = this.getHandoff(taskKey);
+        if (switchIntentId && isLiveRotationReview(task?.execution.queue?.pauseReason)) {
+          const reviewed = this.db.prepare(`SELECT packet_json, binding_version FROM workbench_owner_task_continuation_receipts
+            WHERE receipt_id=? AND handoff_id=? AND from_session_id=? AND from_request_id=? AND status='launch_claimed'`)
+            .get(receiptKey, taskKey, fromSession, fromRequest);
+          if (!reviewed) throw new Error('continuation-execution-binding-invalid');
+          const updated = this.db.prepare(`UPDATE workbench_agent_session_switch_intents SET status='ready',
+            resume_packet_json=?,blocked_reason='',updated_at=?
+            WHERE intent_id=? AND task_id=? AND from_session_id=? AND expected_binding_version=?
+              AND status IN ('requested','ready','blocked') AND target_session_id IS NULL AND target_request_id IS NULL`)
+            .run(reviewed.packet_json, new Date().toISOString(), switchIntentId, taskKey, fromSession, reviewed.binding_version);
+          if (Number(updated.changes) !== 1) throw new Error('continuation-governance-rotation-not-ready');
+        }
+        return this.rotateAgentSessionExecution({ intentId: switchIntentId, continuationReceiptId: receiptKey,
+          expectedSessionId: fromSession, expectedRequestId: fromRequest, sessionId: targetSession, requestId: targetRequest });
+      });
     }
     return this.transaction(() => {
       const receipt = this.db.prepare('SELECT * FROM workbench_owner_task_continuation_receipts WHERE receipt_id=?').get(receiptKey);

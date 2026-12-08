@@ -645,7 +645,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
     } finally { await context.close(); }
   });
 
-  it('shows the interrupted task and opens it for review from the update center', async () => {
+  it.each(['cancelled', 'accepted'])('opens the original task for review after an update is %s', async (status) => {
     const task = { handoffId: 'synthetic-interrupted-aa53bbcd', cardId: 'synthetic-card', queueState: 'claimed', executionStatus: 'interrupted' };
     const initial = { channel: 'stable', operationStatus: 'idle', maintenance: { active: false } };
     const states = new Map([['interrupted-receipt', initial]]);
@@ -653,14 +653,15 @@ describe('LocalReleaseCenter update lifecycle', () => {
     try {
       await page.exposeFunction('readInterruptedUpdateStatus', () => {
         states.set('interrupted-receipt', { ...initial, maintenance: { ...initial.maintenance, queuedHandoffs: [task] } });
-        return { status: 'cancelled', reason: 'live-update-workspace-not-ready' };
+        return status === 'cancelled' ? { status, reason: 'live-update-workspace-not-ready' } : { status, needsTaskReview: 1 };
       });
       await page.evaluate(() => {
         const adapter = window.makeReleaseAdapter('interrupted-receipt');
         adapter.liveUpdate = { getStatus: window.readInterruptedUpdateStatus };
         window.mountReleaseCenter(adapter, true, (value) => { window.openedOriginalTask = value; });
       });
-      await expectText(page.locator('.release-update-stage [role="status"]'), '请打开下方中断的原任务核对执行结果');
+      await expectText(page.locator('.release-update-stage [role="status"]'), status === 'cancelled'
+        ? '请打开下方中断的原任务核对执行结果' : '请打开下方原任务查看待核对事项');
       await page.getByText('执行中断，请核对原会话结果', { exact: true }).waitFor();
       await page.getByRole('button', { name: '打开原任务 · aa53bbcd' }).click();
       expect(await page.evaluate(() => window.openedOriginalTask)).toEqual(task);

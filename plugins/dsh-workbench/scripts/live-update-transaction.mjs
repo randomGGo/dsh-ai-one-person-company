@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { LIVE_UPDATE_PROTOCOL, LIVE_UPDATE_QUEUE_PROTOCOL, liveUpdateHoldPath, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
+import { LIVE_UPDATE_PROTOCOL, LIVE_UPDATE_QUEUE_PROTOCOL, LIVE_UPDATE_ROTATION_PROTOCOL, liveUpdateHoldPath, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
 import { verifyReleaseProvenance, verifyReleaseProvenanceBytes } from './release-provenance.mjs';
 import { assetHashes, boundPluginRootContract, hash, INSTALL_ASSETS, installedPluginAssets, requireDirectory, requireFile } from './safe-start-layout.mjs';
 import { cleanDatabase, copyAssets, eligible, exists, hasPendingSafeStart, matches, verifyAssets, withUpdateLock, writeJson } from './safe-start-transaction.mjs';
@@ -14,8 +14,12 @@ const OUTCOMES = ['accepted', 'restored', 'cancelled'];
 const QUIET_COUNTS = ['watches', 'operations', 'preparing', 'launching', 'activeCount'];
 
 function validQueueCheckpoint(checkpoint) {
+  const rotations = checkpoint?.rotations ?? [];
   return checkpoint?.version === LIVE_UPDATE_QUEUE_PROTOCOL && Number.isSafeInteger(checkpoint.count)
-    && checkpoint.count > 0 && checkpoint.count <= 100 && HEX.test(checkpoint.digest ?? '');
+    && checkpoint.count >= 0 && Array.isArray(rotations) && checkpoint.count + rotations.length > 0
+    && checkpoint.count + rotations.length <= 100 && HEX.test(checkpoint.digest ?? '')
+    && rotations.every((item) => UUID.test(item?.handoffId ?? '') && HEX.test(item?.digest ?? ''))
+    && new Set(rotations.map((item) => item.handoffId)).size === rotations.length;
 }
 
 function readJournal(file, pluginRoot) {
@@ -29,7 +33,10 @@ function readJournal(file, pluginRoot) {
     || ![value.previous, value.candidate].every((asset) => BUILD.test(asset?.buildTime ?? '')
       && INSTALL_ASSETS.every((name) => HEX.test(asset?.hashes?.[name] ?? '')))
     || value.previous.buildTime === value.candidate.buildTime
-    || (value.queueCheckpoint !== undefined && !validQueueCheckpoint(value.queueCheckpoint))
+    || (value.rotationProtocol !== undefined && value.rotationProtocol !== LIVE_UPDATE_ROTATION_PROTOCOL)
+    || (value.needsTaskReview !== undefined && (!Number.isSafeInteger(value.needsTaskReview) || value.needsTaskReview < 1 || value.needsTaskReview > 200))
+    || (value.queueCheckpoint !== undefined && (!validQueueCheckpoint(value.queueCheckpoint)
+      || (value.queueCheckpoint.rotations?.length && value.rotationProtocol !== LIVE_UPDATE_ROTATION_PROTOCOL)))
     || (['verified', 'finished'].includes(value.phase) && !OUTCOMES.includes(value.outcome))) throw new Error('live-update-journal-invalid');
   return value;
 }
@@ -52,6 +59,7 @@ function snapshotCandidate(candidate) {
     throw new Error('live-update-candidate-source-invalid');
   }
   return { files, buildTime: buildTime(provenance), queueProtocol: provenance.build.liveUpdateQueueProtocol,
+    rotationProtocol: provenance.build.liveUpdateRotationProtocol,
     hashes: Object.fromEntries([...files].map(([name, bytes]) => [name, hash(bytes)])) };
 }
 
@@ -60,7 +68,7 @@ function onBuild(runtime, hostPid, target) {
     && UUID.test(runtime.hostInstanceId ?? '') && runtime.runningBuildTime === target.buildTime;
 }
 
-function maintenanceActivity(runtime, operationId, checkpointQueue = false) {
+function maintenanceActivity(runtime, operationId, checkpointQueue = false, checkpointRotations = false) {
   const maintenance = runtime?.maintenance;
   if (maintenance?.active !== true || maintenance.operationId !== operationId) return 'unknown';
   const activity = maintenance.execution;
@@ -69,18 +77,18 @@ function maintenanceActivity(runtime, operationId, checkpointQueue = false) {
   const counts = [maintenance.inFlightActions, ...QUIET_COUNTS.map((key) => activity[key])];
   if (counts.some((count) => !Number.isSafeInteger(count) || count < 0)) return 'unknown';
   if (counts.some((count) => count > 0)) return 'settling';
-  return activity.hasQueuedHandoffs ? 'queued' : 'quiet';
+  return activity.hasQueuedHandoffs || checkpointRotations && activity.hasParkedRotations === true ? 'queued' : 'quiet';
 }
 
 function isQuiet(runtime, operationId) {
   return maintenanceActivity(runtime, operationId) === 'quiet';
 }
 
-function drainState(runtime, { hostPid, buildTime, operationId, hostInstanceId, previousInstanceId, checkpointQueue }) {
+function drainState(runtime, { hostPid, buildTime, operationId, hostInstanceId, previousInstanceId, checkpointQueue, checkpointRotations }) {
   if (!onBuild(runtime, hostPid, { buildTime })
     || (hostInstanceId && runtime.hostInstanceId !== hostInstanceId)
     || runtime.hostInstanceId === previousInstanceId) return 'unknown';
-  return maintenanceActivity(runtime, operationId, checkpointQueue);
+  return maintenanceActivity(runtime, operationId, checkpointQueue, checkpointRotations);
 }
 
 export async function waitForLiveUpdateRuntime(readRuntime, expected) {
@@ -113,6 +121,7 @@ export function readLiveUpdateStatus({ layout, hostPid }) {
     if (hostPid !== undefined && journal.hostPid !== hostPid) return { status: 'idle', recoveryRequired: false, ...restored };
     return { status: journal.outcome, recoveryRequired: false, ...restored,
       ...(journal.outcome === 'accepted' ? { appliedBuildTime: journal.candidate.buildTime } : {}),
+      ...(journal.needsTaskReview > 0 && { needsTaskReview: journal.needsTaskReview }),
       ...(journal.reason ? { reason: journal.reason } : {}) };
   } catch (error) {
     return { status: 'recovery-unavailable', recoveryRequired: false, reason: safeReason(error) };
@@ -169,6 +178,7 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
         operationId: journal.id, previousInstanceId });
       if (!onBuild(runtime, journal.hostPid, target) || !isQuiet(runtime, journal.id)
         || (journal.queueCheckpoint && runtime.liveUpdateQueueProtocol !== LIVE_UPDATE_QUEUE_PROTOCOL)
+        || (journal.rotationProtocol && runtime.liveUpdateRotationProtocol !== journal.rotationProtocol)
         || runtime.hostInstanceId === previousInstanceId) throw new Error('live-update-host-readback-mismatch');
       return runtime;
     }
@@ -193,19 +203,23 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
       const checked = await system.readRuntime();
       if (!onBuild(checked, journal.hostPid, target) || checked.maintenance?.active !== false
         || checked.hostInstanceId !== runtime.hostInstanceId) throw new Error('live-update-release-readback-mismatch');
-      if (journal.queueCheckpoint) {
-        if (checked.liveUpdateQueueProtocol !== LIVE_UPDATE_QUEUE_PROTOCOL || typeof system.updateQueueCheckpoint !== 'function') {
+      let needsTaskReview = 0;
+      if (journal.queueCheckpoint || journal.rotationProtocol && journal.outcome === 'cancelled') {
+        if (checked.liveUpdateQueueProtocol !== LIVE_UPDATE_QUEUE_PROTOCOL || typeof system.updateQueueCheckpoint !== 'function'
+          || journal.rotationProtocol && checked.liveUpdateRotationProtocol !== journal.rotationProtocol) {
           throw new Error('live-update-queue-checkpoint-host-unsupported');
         }
         // Recovery after a host restart binds the existing verified outcome to this host before asking it to consume the markers.
         writeJson(file, journal);
         const resumed = await system.updateQueueCheckpoint({ operationId: journal.id, state: 'resume', hostInstanceId: checked.hostInstanceId });
         if (resumed?.status !== 'settled') throw new Error('live-update-queue-checkpoint-resume-unverified');
+        if (Number.isSafeInteger(resumed.needsReview) && resumed.needsReview > 0 && resumed.needsReview <= 200) needsTaskReview = resumed.needsReview;
       }
-      const terminal = { ...journal, phase: 'finished', finishedAt: new Date().toISOString() };
+      const terminal = { ...journal, phase: 'finished', finishedAt: new Date().toISOString(), ...(needsTaskReview > 0 && { needsTaskReview }) };
       writeJson(file, terminal);
       return { status: journal.outcome, operationId: journal.id,
         ...(journal.outcome === 'accepted' ? { appliedBuildTime: target.buildTime } : {}),
+        ...(needsTaskReview > 0 && { needsTaskReview }),
         ...(journal.reason ? { reason: journal.reason } : {}) };
     }
     async function restore(journal, reason) {
@@ -287,32 +301,37 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
       const checkpointQueue = typeof system.updateQueueCheckpoint === 'function'
         && runtime.liveUpdateQueueProtocol === LIVE_UPDATE_QUEUE_PROTOCOL
         && next.queueProtocol === LIVE_UPDATE_QUEUE_PROTOCOL;
+      const checkpointRotations = checkpointQueue && runtime.liveUpdateRotationProtocol === LIVE_UPDATE_ROTATION_PROTOCOL
+        && next.rotationProtocol === LIVE_UPDATE_ROTATION_PROTOCOL;
       let journal = { formatVersion: 1, id: randomUUID(), phase: 'holding', pluginRoot: layout.pluginRoot,
         hostPid: context.hostPid, contextHash: context.hash, rootContractHash, previous,
         candidate: { buildTime: next.buildTime, hashes: next.hashes },
-        archiveDigest: candidate.archiveDigest, schemaHash: candidate.manifest.installPolicy.schemaHash };
+        archiveDigest: candidate.archiveDigest, schemaHash: candidate.manifest.installPolicy.schemaHash,
+        ...(checkpointRotations && { rotationProtocol: LIVE_UPDATE_ROTATION_PROTOCOL }) };
       const paths = runPaths(journal.id);
       fs.mkdirSync(paths.root);
       copyAssets(dist, paths.backup, previous.hashes);
       writeJson(file, journal);
-      writeJson(holdPath, { version: LIVE_UPDATE_PROTOCOL, operationId: journal.id });
+      writeJson(holdPath, { version: LIVE_UPDATE_PROTOCOL, operationId: journal.id,
+        ...(checkpointRotations && { rotationProtocol: LIVE_UPDATE_ROTATION_PROTOCOL }) });
       let before;
       try {
         await system.beginMaintenance({ operationId: journal.id, hostInstanceId: runtime.hostInstanceId });
         const waitInput = { hostPid: journal.hostPid, buildTime: previousBuild, operationId: journal.id,
-          hostInstanceId: runtime.hostInstanceId, ...(checkpointQueue ? { checkpointQueue: true } : {}) };
+          hostInstanceId: runtime.hostInstanceId, checkpointQueue, checkpointRotations };
         const held = await system.waitForRuntime(waitInput);
         const drain = drainState(held, waitInput);
         if (drain === 'settling') throw new Error('live-update-settling-tasks');
         if (drain === 'queued' && checkpointQueue) {
           const request = { operationId: journal.id, hostInstanceId: runtime.hostInstanceId };
           const proof = await system.updateQueueCheckpoint({ ...request, state: 'plan' });
-          if (!validQueueCheckpoint(proof)) throw new Error('live-update-queue-checkpoint-unavailable');
+          if (!validQueueCheckpoint(proof) || proof.rotations?.length && !checkpointRotations) throw new Error('live-update-queue-checkpoint-unavailable');
           journal = { ...journal, queueCheckpoint: proof };
           writeJson(file, journal);
           const parked = await system.updateQueueCheckpoint({ ...request, state: 'park' });
           if (!validQueueCheckpoint(parked) || parked.digest !== proof.digest || parked.count !== proof.count
-            || drainState(await system.readRuntime(), waitInput) !== 'quiet') throw new Error('live-update-queue-checkpoint-changed');
+            || JSON.stringify(parked.rotations) !== JSON.stringify(proof.rotations)
+            || drainState(await system.readRuntime(), { ...waitInput, checkpointRotations: false }) !== 'quiet') throw new Error('live-update-queue-checkpoint-changed');
         } else if (drain === 'queued') throw new Error('live-update-queued-handoffs');
         else if (drain !== 'quiet') throw new Error('live-update-work-or-host-not-ready');
         before = await inspect(journal);
