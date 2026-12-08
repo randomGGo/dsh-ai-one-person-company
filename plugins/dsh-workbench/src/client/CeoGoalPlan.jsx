@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { canRetryCeoBusiness, CEO_DECISION_LABELS, normalizeCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
+import { canRetryCeoBusiness, CEO_DECISION_LABELS, ceoBusinessChoiceNames, normalizeCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
 import { businessWorkflowTemplateForGoal } from '../shared/business-workflow-templates.mjs';
 import { canAssignCardAgent } from '../shared/saved-goal.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
@@ -193,8 +193,8 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     <button type="button" className="button button-primary" disabled={blocked || disabled} onClick={onClick}>{label}</button>;
   const retryable = ['clarification', 'question', 'failed', 'invalid', 'stale'].includes(planState?.status);
   const decision = planState?.status === 'question' ? planState.proposal.decision : null;
-  const businessChoiceRequired = typeof adapter.beginCeoGoal === 'function' && canRetryCeoBusiness(planState)
-    && planState.scope.businessCardIds?.length > 1;
+  const businessChoices = typeof adapter.beginCeoGoal === 'function' && canRetryCeoBusiness(planState)
+    && planState.scope.businessCardIds?.length > 1 ? ceoBusinessChoiceNames(planState.scope.cards) : [];
   const template = businessWorkflowTemplateForGoal(target.goal);
   const apply = (event) => {
     const trigger = event.currentTarget;
@@ -304,17 +304,19 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
           <p>影响 · {decision.impact}</p>
         </section>}
         <p>{planState.proposal.reason}</p>
-        <label>{planState.proposal.question}<textarea maxLength={500} value={clarification} disabled={blocked}
-          onChange={event => setClarification(event.target.value)} /></label>
+        {businessChoices.length === 0 && <label>{planState.proposal.question}<textarea maxLength={500} value={clarification} disabled={blocked}
+          onChange={event => setClarification(event.target.value)} /></label>}
       </> : <p role="status">{planState.status === 'stale' ? '任务归属已变化，请重新拟案或手动安排。'
         : planState.status === 'invalid' ? 'CEO 未返回可核对的方案。' : '本次拟案未完成。'}</p>}
       {planState.status === 'clarification'
         ? button('确认改写并继续拟案', () => operate(() => prepare(true, planState.proposalDigest)))
-        : businessChoiceRequired ? button('确认业务并继续', () => operate(async () => {
-          const state = await readWithDeadline(() => adapter.beginCeoGoal({ targetId,
-            previousHandoffId: planState.handoffId, clarification: clarification.trim() }));
-          publishPlan(state);
-        }), !clarification.trim())
+        : businessChoices.length > 0 ? <div role="group" aria-label="请选择交办所属业务" className="detail-actions">
+          {businessChoices.map(name => <React.Fragment key={name}>{button(`按「${name}」继续`, () => operate(async () => {
+            const state = await readWithDeadline(() => adapter.beginCeoGoal({ targetId,
+              previousHandoffId: planState.handoffId, clarification: name }));
+            publishPlan(state);
+          }))}</React.Fragment>)}
+        </div>
           : button(decision ? '记录答复并核对拟案范围' : '重新核对拟案范围', () => operate(() => prepare(true)), planState.status === 'question' && !planState.proposal.businessConflict && !clarification.trim())}
     </>}
     {draft && (executionBoundary || videoUnavailable) && <section aria-label={executionBoundary ? '待决定的交办方案' : '已保留的视频方案'}>

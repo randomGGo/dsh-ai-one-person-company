@@ -250,6 +250,41 @@ it('offers a manual receipt check if the automatic retry also fails', async () =
   }, { clock: true });
 });
 
+it('continues the original ambiguous business assignment with one explicit choice', async () => {
+  await withPlanPage(`
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { CeoGoalPlan } from './CeoGoalPlan.jsx';
+    const cards = [
+      { id: 'a', title: '合成库存项目', projectName: '合成一期库存' },
+      { id: 'b', title: '合成库存项目', projectName: '合成二期库存' },
+    ];
+    let plan = { status: 'question', handoffId: 'original-plan',
+      proposal: { reason: '目标匹配多张业务卡片', question: '同名业务，请填写所属项目名称。' },
+      scope: { automated: true, businessCardIds: cards.map(card => card.id), cards },
+      automation: { status: 'needs-clarification' } };
+    window.businessSelections = [];
+    const adapter = { getCeoGoalPlan: async () => plan, beginCeoGoal: async request => {
+      window.businessSelections.push(request);
+      plan = { status: 'working', handoffId: 'continued-plan', automation: { status: 'planning' },
+        progress: { phase: 'planning', agentName: 'CEO Agent' } };
+      return plan;
+    } };
+    createRoot(document.getElementById('root')).render(<CeoGoalPlan adapter={adapter}
+      target={{ id: 'target-1', goal: '给合成库存项目整理交接要点' }} agents={[]}
+      onDraftChange={() => {}} onApplied={() => {}} />);
+  `, async page => {
+    const choices = page.getByRole('group', { name: '请选择交办所属业务', exact: true });
+    await choices.getByRole('button', { name: '按「合成一期库存」继续', exact: true }).waitFor({ timeout: 1500 });
+    if (await page.getByRole('textbox').count()) throw new Error('Business names still require typing');
+    await choices.getByRole('button', { name: '按「合成二期库存」继续', exact: true }).click();
+    await page.getByRole('region', { name: 'CEO 拟案进度' }).waitFor({ timeout: 1500 });
+    await page.waitForFunction(() => JSON.stringify(window.businessSelections) === JSON.stringify([
+      { targetId: 'target-1', previousHandoffId: 'original-plan', clarification: '合成二期库存' },
+    ]), null, { timeout: 1500 });
+  });
+});
+
 it('opens the real CEO planning session while external delivery remains pending', async () => {
   await withPlanPage(`
     import React from 'react';
