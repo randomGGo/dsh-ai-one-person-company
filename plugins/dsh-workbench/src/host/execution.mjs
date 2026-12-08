@@ -1425,7 +1425,27 @@ export class HandoffExecutor {
     }
   }
 
-  async #rotateAgentSessionIfRequested(handoffId, sessionId, requestId) {
+  async #confirmParkedRotationSource({ handoffId, sessionId, requestId, terminalSeq, terminalTurn }) {
+    const agent = this.#liveAgentForSession(sessionId, true);
+    await agent.whenIdle();
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(1500)]);
+    const iterator = this.sessionController.follow({ address: { kind: 'session', sessionId } }, signal)[Symbol.asyncIterator]();
+    try {
+      const { value, done } = await iterator.next();
+      const terminal = value?.type === 'snapshot' && value.cursor === terminalSeq && eventFromFrame(value).at(-1);
+      return !done && !signal.aborted && terminal?.type === 'turn/end' && terminal.seq === terminalSeq
+        && String(terminal.data?.turn) === terminalTurn && terminal.data?.reason?.kind === 'completed'
+        && this.agentRegistry.get(sessionId) === agent && agent.session?.id === sessionId
+        && !this.store.listAgentSessionUsages(undefined, { sessionId, statuses: ['starting', 'running', 'interrupted'] })
+          .some((usage) => usage.taskId !== handoffId || usage.requestId !== requestId);
+    } finally {
+      controller.abort();
+      try { Promise.resolve(iterator.return?.()).catch(() => {}); } catch {}
+    }
+  }
+
+  async #rotateAgentSessionIfRequested(handoffId, sessionId, requestId, terminalEvent) {
     const handoff = this.store.getHandoff(handoffId);
     const requests = this.store.getAgentSessionSwitchRequests?.({ taskId: handoffId })
       ?.filter((item) => ['requested', 'ready', 'blocked', 'draining'].includes(item.status)
@@ -1464,9 +1484,22 @@ export class HandoffExecutor {
       }
     }
     const park = this.store.getExecutionSlotPark?.(handoffId);
-    if (park?.status === 'parked') {
-      const reclaimed = this.store.reclaimParkedExecutionSlot({ handoffId, sessionId, requestId, expectedVersion: park.version });
-      if (!reclaimed.claimed) return { status: 'blocked', reason: reclaimed.reason ?? 'execution-slot-reclaim-failed' };
+    const parked = park?.status === 'parked';
+    const keepParked = (reason) => {
+      this.store.failHandoffExecution(handoffId, `续作暂缓；请核对原会话与检查点（${reason}）`, 'interrupted', null, { sessionId, requestId });
+      return true;
+    };
+    if (parked) {
+      if (terminalEvent?.seq !== park.terminalSeq || String(terminalEvent?.data?.turn) !== park.terminalTurn) {
+        return keepParked('parked-session-terminal-changed');
+      }
+      if (intent.resumePacket?.executionBinding?.status === 'running') {
+        const parkedBoundary = await this.sessionLifecycle.revalidateSwitchAtSafeBoundary(intent.intentId, {
+          actorSessionId: sessionId, expectedRequestId: requestId,
+          confirmParkedBoundary: (record) => this.#confirmParkedRotationSource(record),
+        });
+        if (parkedBoundary.status !== 'ready') return keepParked(parkedBoundary.reason);
+      }
     }
     const reuseChoice = this.store.getManagedSessionExecutionChoice?.(handoffId);
     const reuseAssignment = this.store.getManagedSessionReuseForHandoff?.(handoffId);
@@ -1504,8 +1537,10 @@ export class HandoffExecutor {
         }
       } else {
         if (reuseChoice?.nativeSessionSettings) throw new Error('session-switch-native-settings-reselection-required');
-        const created = await this.sessionController.create({ cwd: this.cwd, sessionId: nextSessionId });
-        if (created?.sessionId !== nextSessionId) throw new Error('dsh-session-create-identity-mismatch');
+        if (!parked) {
+          const created = await this.sessionController.create({ cwd: this.cwd, sessionId: nextSessionId });
+          if (created?.sessionId !== nextSessionId) throw new Error('dsh-session-create-identity-mismatch');
+        }
       }
       const verified = await this.sessionLifecycle.revalidateSwitchAtSafeBoundary(intent.intentId, {
         actorSessionId: sessionId, expectedRequestId: requestId,
@@ -1517,10 +1552,21 @@ export class HandoffExecutor {
       if (reuseSwitch && this.verifyManagedSessionReuse({ handoffId, sessionId: nextSessionId, phase: 'switch' }) !== true) {
         throw new Error('managed-session-reuse-history-authorization-changed');
       }
-      const rotated = this.store.rotateAgentSessionExecution({ intentId: intent.intentId,
-        expectedSessionId: sessionId, expectedRequestId: requestId,
-        sessionId: nextSessionId, requestId: nextRequestId });
-      if (!reuseSwitch) this.precreatedSessions.add(nextSessionId);
+      const rotate = () => this.store.rotateAgentSessionExecution({ intentId: intent.intentId,
+        expectedSessionId: sessionId, expectedRequestId: requestId, sessionId: nextSessionId, requestId: nextRequestId });
+      let rotated;
+      if (parked) {
+        if (!await this.#confirmParkedRotationSource(park)) return keepParked('parked-session-binding-changed');
+        const claimed = this.store.transaction(() => {
+          const result = this.store.reclaimParkedExecutionSlot({ handoffId, sessionId, requestId, expectedVersion: park.version });
+          return result.claimed ? { handoff: rotate() } : result;
+        });
+        if (!claimed.handoff) return keepParked(claimed.reason ?? 'execution-slot-reclaim-failed');
+        rotated = claimed.handoff;
+      } else {
+        rotated = rotate();
+        if (!reuseSwitch) this.precreatedSessions.add(nextSessionId);
+      }
       const operation = Promise.resolve().then(() => this.#startClaimed(rotated));
       this.operations.add(operation);
       operation.finally(() => this.operations.delete(operation));
