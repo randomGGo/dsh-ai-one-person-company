@@ -6,6 +6,7 @@ const handoffId = 'task-video-1';
 const sourcePaths = ['D:/synthetic/source.mp4'];
 const outputDirectory = 'D:/synthetic/output';
 const agents = [
+  { id: 'director', projectName, status: 'enabled', roleLabel: '导演' },
   { id: 'footage', projectName, status: 'enabled', roleLabel: '素材整理' },
   { id: 'editor', projectName, status: 'enabled', roleLabel: '视频剪辑' },
   { id: 'reviewer', projectName, status: 'enabled', roleLabel: '内容审核' },
@@ -21,7 +22,7 @@ describe('video editing readiness', () => {
 
   it('returns actionable blockers when a role, renderer, or task permission is missing', () => {
     const result = assessVideoEditingReadiness({
-      projectName, handoffId, agents: agents.slice(0, 2), tool: null,
+      projectName, handoffId, agents: agents.slice(0, 3), tool: null,
       authorization: { ...authorization, handoffId: 'another-task', readPaths: [], writeDirectory: null },
       sourcePaths, outputDirectory,
     });

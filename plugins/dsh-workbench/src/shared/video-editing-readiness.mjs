@@ -1,6 +1,6 @@
 import { teamAgentMatchesRole } from './team-workflows.mjs';
 
-export const VIDEO_EDITING_ROLE_KEYS = ['footage', 'editor', 'contentReviewer'];
+export const VIDEO_EDITING_ROLE_KEYS = ['director', 'footage', 'editor', 'contentReviewer'];
 
 function enabledProjectMembers(agents, projectName, roleKey) {
   return agents.filter((agent) => agent.projectName === projectName

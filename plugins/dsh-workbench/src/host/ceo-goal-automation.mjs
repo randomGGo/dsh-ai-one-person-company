@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { taskIsHidden } from './task-archive.mjs';
 import { ORG_LIMITS } from '../../../../src/shared/org-types.ts';
 import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
@@ -18,6 +18,8 @@ function staffingSkillNames(agent, skills) {
 export function createCeoGoalAutomation({
   store, goalWorkflow, readPlan, prepare, apply, resolveRoute, start, isReady, nativeAuthorization, continuation, getWorkspaceSelection,
   canPrepareVideoTask = () => false, getSourceBlocker = () => null,
+  inspectOperatingCapability = () => null, provisionOperatingCapability = null, operatingMemberAllowed = () => true,
+  bindExistingOperatingScope = null,
 }) {
   const find = targetId => store.db.prepare('SELECT * FROM workbench_ceo_goal_automation WHERE target_id=?').get(targetId);
   const previousPlan = store.db.prepare('SELECT previous_handoff_id FROM workbench_ceo_goal_plans WHERE target_id=?');
@@ -76,6 +78,11 @@ export function createCeoGoalAutomation({
     }) };
   }
 
+  function operatingCapability(operating) {
+    if (!operating) return null;
+    return inspectOperatingCapability({ cardId: operating.cardId, capability: operating.capability });
+  }
+
   function read(targetId, state = readPlan(targetId)) {
     const row = find(targetId);
     if (!row || state.handoffId && state.handoffId !== row.plan_handoff_id) return state;
@@ -106,8 +113,15 @@ export function createCeoGoalAutomation({
     }
     if (row.pause_reason === 'execution-boundary' || row.pause_reason === 'execution-budget'
       || row.pause_reason === 'model-scope-changed' || row.pause_reason === 'independent-reviewer-required'
-      || ['video-materials-required', 'github-source-required', 'douyin-source-required'].includes(row.pause_reason)) {
+      || ['video-materials-required', 'github-source-required', 'douyin-source-required', 'operating-capability-required', 'operating-source-changed'].includes(row.pause_reason)) {
       automationState.status = 'needs-approval';
+    }
+    const operating = state.scope?.operating ?? state.operating ?? null;
+    if (row.pause_reason === 'operating-capability-required' && state.status === 'ready') {
+      const staffingTask = staffingProgress?.phase === 'completed' && store.getHandoff(staffingProgress.handoffId);
+      const advice = staffingTask && parseStaffingResult(staffingTask.execution.result?.summary);
+      try { automationState.capability = operatingCapability(operating); } catch { /* The associated card is no longer available. */ }
+      if (advice?.reason) automationState.advice = advice.reason;
     }
     const workflow = state.status === 'applied' ? goalWorkflow.get(state.receipt.handoffId) : null;
     if (state.status === 'applied') {
@@ -136,7 +150,7 @@ export function createCeoGoalAutomation({
     let tokens = null;
     try { tokens = tokenUsage(row, state, workflow); } catch { /* Observational data must not block progress. */ }
     return { ...state, automation: automationState, progress: progress(row.plan_handoff_id), tokens,
-      staffingProgress, routing: planTask?.snapshot.ceoPlanScope?.routing ?? null };
+      staffingProgress, ...(operating && { operating }), routing: planTask?.snapshot.ceoPlanScope?.routing ?? null };
   }
 
   function decisionHeld(targetId, state) {
@@ -203,7 +217,8 @@ export function createCeoGoalAutomation({
       const candidates = state.scope.members.filter(agent => {
         if ([hr.id, DEFAULT_ARCHIVE_AGENT_ID, PREVIEW_TASK_WORKFLOW_AGENT_ID].includes(agent.id)) return false;
         const current = agents.get(agent.id);
-        return canAssignCardAgent(current, projectName) && canExecuteCeoSpecialty(current, state.scope.routing);
+        return canAssignCardAgent(current, projectName) && canExecuteCeoSpecialty(current, state.scope.routing)
+          && (!state.scope.operating || operatingMemberAllowed(state.scope.operating.cardId, current));
       })
         .map((agent, index) => {
           const skillNames = staffingSkillNames(agents.get(agent.id), skills);
@@ -213,7 +228,8 @@ export function createCeoGoalAutomation({
       const task = store.createHandoff({ requestId: randomUUID(), goal: '核对交办岗位是否能复用现有成员',
         cardId: null, agentId: hr.id, query: true, queryScope: { version: 1, kind: 'question-only' } }, null, {
         ceoStaffingScope: { targetId: row.target_id, planHandoffId: row.plan_handoff_id, projectName,
-          goal, role: ceoStaffingRole(state.scope.routing, state.proposal.missingRole) ?? '项目执行', candidates },
+          goal, role: ceoStaffingRole(state.scope.routing, state.proposal.missingRole) ?? '项目执行', candidates,
+          ...(state.scope.operating && { operating: state.scope.operating, capability: operatingCapability(state.scope.operating) }) },
       });
       store.db.prepare('UPDATE workbench_ceo_goal_automation SET staff_handoff_id=? WHERE target_id=?').run(task.id, row.target_id);
       return task.id;
@@ -224,15 +240,19 @@ export function createCeoGoalAutomation({
     const targetId = row.target_id;
     const newAssignment = !state.receipt;
     const projectIdentity = state.proposal?.kind === 'existing' ? state.proposal.cardId : state.receipt?.cardId;
+    const operating = state.scope?.operating ?? state.operating;
     const workspace = workspaceNeeded ? getWorkspaceSelection(projectIdentity) : null;
     const fileTools = workspace?.selection ?? null;
     const reviewer = store.listAgents().find(agent => (agent.id === PREVIEW_TASK_WORKFLOW_AGENT_ID || agent.roleLabel === '任务拆分与验收')
-      && agent.id !== ownerId && canAssignCardAgent(agent, projectName));
+      && agent.id !== ownerId && canAssignCardAgent(agent, projectName)
+      && (!operating || operatingMemberAllowed(projectIdentity, agent)));
     const plan = newAssignment ? state.proposal : goalWorkflow.get(state.receipt.handoffId);
     const steps = plan?.steps ?? [];
     const planScope = state.scope ?? store.getHandoff(row.plan_handoff_id)?.snapshot.ceoPlanScope;
     const maxModelRequests = ROUTINE_MODEL_REQUESTS - (planScope?.businessRetry || planScope?.budgetRetry ? 1 : 0);
-    const sourceBlock = getSourceBlocker({ cardId: projectIdentity, goal: store.getUnassignedTarget(targetId)?.goal });
+    const sourceBlocked = () => getSourceBlocker({ cardId: projectIdentity, goal: store.getUnassignedTarget(targetId)?.goal,
+      operating });
+    const sourceBlock = sourceBlocked();
     const reason = sourceBlock ?? (steps.length * minimumRoutineStepRequests(workspaceNeeded) > maxModelRequests ? 'execution-budget'
       : workspaceNeeded && !fileTools ? 'needs-file-workspace'
       : !reviewer ? 'independent-reviewer-required' : null);
@@ -251,29 +271,33 @@ export function createCeoGoalAutomation({
       return;
     }
     if (row.expires_at <= Date.now() || find(targetId)?.pause_reason) return;
-    const verifyIssueScope = () => !workspace || getWorkspaceSelection(projectIdentity)?.scopeId === workspace.scopeId;
-    if (!verifyIssueScope()) { markPaused('needs-file-workspace', targetId); return; }
+    const currentScopeBlocker = () => sourceBlocked()
+      ?? (workspace && getWorkspaceSelection(projectIdentity)?.scopeId !== workspace.scopeId ? 'needs-file-workspace' : null);
+    const currentBlock = currentScopeBlocker();
+    if (currentBlock) { markPaused(currentBlock, targetId); return; }
+    const verifyIssueScope = () => !currentScopeBlocker();
     await continuation.issue({ ...input, expectedPreviewDigest: preview.previewDigest,
       expiresAt: Math.min(row.expires_at, workspace?.expiresAt ?? row.expires_at),
       maxDispatches: preview.maxDispatches, maxModelRequests, verifyIssueScope });
   }
 
   function stageVideoTask(row, state, ownerId, projectName) {
-    if (!canPrepareVideoTask()) { markPaused('video-output-unavailable', row.target_id); return; }
+    if (!canPrepareVideoTask() && !state.scope?.operating && !state.operating && !state.receipt) { markPaused('video-output-unavailable', row.target_id); return; }
     if (!state.receipt) {
       const reviewer = store.listAgents().find(agent => agent.roleLabel === '内容审核'
-        && agent.id !== ownerId && canAssignCardAgent(agent, projectName));
+        && agent.id !== ownerId && canAssignCardAgent(agent, projectName)
+        && (!state.scope?.operating || operatingMemberAllowed(state.scope.operating.cardId, agent)));
       apply({ targetId: row.target_id, handoffId: state.handoffId, proposalDigest: state.proposalDigest,
         plan: { ...state.proposal, ownerId } }, true, reviewer?.id ?? null);
     }
-    markPaused('video-materials-required', row.target_id);
+    markPaused(canPrepareVideoTask() ? 'video-materials-required' : 'video-output-unavailable', row.target_id);
   }
 
   async function drive(targetId) {
     const row = find(targetId);
     if (!row || row.pause_reason || taskIsHidden(store.db, 'target', targetId)) return;
     if (row.expires_at <= Date.now()) { markPaused('model-scope-changed', targetId); return; }
-    const state = readPlan(targetId);
+    let state = readPlan(targetId);
     if (state.status === 'prepared') {
       await startTextStage(targetId, row, row.plan_handoff_id);
       return;
@@ -307,25 +331,36 @@ export function createCeoGoalAutomation({
       return;
     }
     if (state.status !== 'ready') return;
+    if (!state.scope.operating && state.proposal.kind === 'existing' && bindExistingOperatingScope) {
+      const capability = state.scope.routing?.requiresVideoOutput ? 'video'
+        : /读取|查看|核对|观察|统计|取数|复盘|比较|分析|汇总/.test(goal)
+          ? /GitHub/i.test(goal) ? 'github' : /抖音/.test(goal) ? 'douyin' : null : null;
+      if (capability) state = bindExistingOperatingScope(targetId, state.handoffId, state.proposal.cardId, capability);
+    }
     const { proposal, scope } = state;
     const existing = proposal.kind === 'existing' ? store.getCard(proposal.cardId) : null;
     const projectName = existing?.projectName ?? proposal.projectName ?? null;
     const workspaceNeeded = Boolean(scope.routing?.needsWorkspace || proposal.steps.some(step => step.executionKind === 'file_write'));
-    let ownerId = state.staffedOwnerId ?? proposal.ownerId;
+    const capability = operatingCapability(scope.operating);
+    const readyTeamEditor = capability?.ready && capability.kind === 'team' ? capability.editorId : null;
+    let ownerId = state.staffedOwnerId ?? readyTeamEditor ?? proposal.ownerId;
     const proposedOwner = ownerId && store.getEnabledAgentProfile(ownerId);
-    if (!state.staffedOwnerId && (proposal.missingRole || !canAssignCardAgent(proposedOwner, projectName)
-      || !canExecuteCeoSpecialty(proposedOwner, scope.routing))) {
+    if (capability && !capability.ready || !state.staffedOwnerId && !readyTeamEditor && (proposal.missingRole
+      || !canAssignCardAgent(proposedOwner, projectName) || !canExecuteCeoSpecialty(proposedOwner, scope.routing)
+      || scope.operating && !operatingMemberAllowed(scope.operating.cardId, proposedOwner))) {
       const staffId = makeStaffingTask(row, state, projectName);
       if (!staffId) { markPaused('staffing-unavailable', targetId); return; }
       const staffTask = store.getHandoff(staffId);
       if (staffTask.execution.status === 'pending') { await startTextStage(targetId, row, staffId); return; }
       if (['queued', 'starting', 'running'].includes(staffTask.execution.status)) return;
-      if (scope.routing?.requiresVideoOutput && !canPrepareVideoTask()) { markPaused('video-output-unavailable', targetId); return; }
       const advice = staffTask.execution.status === 'completed' && parseStaffingResult(staffTask.execution.result?.summary);
+      if (capability && !capability.ready && advice) { markPaused('operating-capability-required', targetId); return; }
+      if (!scope.operating && scope.routing?.requiresVideoOutput && !canPrepareVideoTask()) { markPaused('video-output-unavailable', targetId); return; }
       const candidate = staffTask.snapshot.ceoStaffingScope.candidates.find(agent => agent.id === advice?.agentId);
       const current = candidate && store.getEnabledAgentProfile(candidate.id);
       if (!candidate || !canAssignCardAgent(current, projectName) || candidate.roleLabel !== current.roleLabel
-        || candidate.projectName !== current.projectName || !canExecuteCeoSpecialty(current, scope.routing)) {
+        || candidate.projectName !== current.projectName || !canExecuteCeoSpecialty(current, scope.routing)
+        || scope.operating && !operatingMemberAllowed(scope.operating.cardId, current)) {
         markPaused(advice?.agentId === null ? 'staffing-no-match' : 'staffing-unavailable', targetId);
         return;
       }
@@ -387,8 +422,9 @@ export function createCeoGoalAutomation({
     const existing = find(targetId);
     if (existing) {
       const current = readPlan(targetId);
+      const operating = current.scope?.operating ?? current.operating;
       const sourceReady = ['github-source-required', 'douyin-source-required'].includes(existing.pause_reason)
-        && current.receipt?.cardId && !getSourceBlocker({ cardId: current.receipt.cardId, goal: store.getUnassignedTarget(targetId)?.goal });
+        && current.receipt?.cardId && !getSourceBlocker({ cardId: current.receipt.cardId, goal: store.getUnassignedTarget(targetId)?.goal, operating });
       if ((sourceReady || existing.pause_reason === 'video-output-unavailable' && canPrepareVideoTask()) && existing.expires_at > Date.now()) {
         store.db.prepare('UPDATE workbench_ceo_goal_automation SET pause_reason=NULL WHERE target_id=? AND pause_reason=?')
           .run(targetId, existing.pause_reason);
@@ -396,13 +432,16 @@ export function createCeoGoalAutomation({
       await advance(targetId);
       return read(targetId);
     }
-    if (readPlan(targetId).status !== 'idle') return read(targetId);
+    const initial = readPlan(targetId);
+    const projectPrepared = initial.status === 'prepared' && initial.scope?.operating;
+    if (initial.status !== 'idle' && !projectPrepared) return read(targetId);
     if (!isReady()) throw new Error('native-not-ready');
     const route = await resolveRoute(DEFAULT_CEO_AGENT_ID);
     if (!route?.provider || !route.model) throw new Error('native-not-ready');
     store.transaction(() => {
-      if (find(targetId) || readPlan(targetId).status !== 'idle') return;
-      const state = prepare({ targetId }, true);
+      const current = readPlan(targetId);
+      if (find(targetId) || (projectPrepared ? current.status !== 'prepared' || current.handoffId !== initial.handoffId : current.status !== 'idle')) return;
+      const state = projectPrepared ? current : prepare({ targetId }, true);
       if (state.status !== 'prepared') throw new Error('ceo-plan-start-unavailable');
       store.db.prepare(`INSERT INTO workbench_ceo_goal_automation
         (target_id, plan_handoff_id, provider, model, expires_at) VALUES(?,?,?,?,?)`)
@@ -444,5 +483,30 @@ export function createCeoGoalAutomation({
     }
   }
 
-  return { begin, read, decisionHeld, declineDecision, onTerminal, isCurrentStaffing, resumeStaffing };
+  async function approveOperatingCapability({ targetId, handoffId, proposalDigest, cardId, capability } = {}) {
+    const row = find(targetId ?? null);
+    const state = readPlan(targetId ?? null);
+    const operating = state.scope?.operating ?? state.operating;
+    const expected = row && operating && row.plan_handoff_id === handoffId && operating.cardId === cardId && operating.capability === capability;
+    if (!expected || typeof proposalDigest !== 'string' || !proposalDigest || !provisionOperatingCapability) {
+      throw new Error('ceo-plan-capability-changed');
+    }
+    const task = store.getHandoff(handoffId);
+    if (createHash('sha256').update(JSON.stringify([handoffId, task.execution.result?.summary])).digest('hex') !== proposalDigest) {
+      throw new Error('ceo-plan-capability-changed');
+    }
+    if (row.pause_reason !== 'operating-capability-required') {
+      if (operatingCapability(operating)?.ready) return read(targetId);
+      throw new Error('ceo-plan-capability-changed');
+    }
+    if (state.status !== 'ready' || row.expires_at <= Date.now() || decisionHeld(targetId, state)) throw new Error('ceo-plan-capability-changed');
+    await provisionOperatingCapability({ cardId, capability });
+    if (!operatingCapability(operating)?.ready) throw new Error('ceo-plan-capability-unconfirmed');
+    store.db.prepare(`UPDATE workbench_ceo_goal_automation SET pause_reason=NULL
+      WHERE target_id=? AND plan_handoff_id=? AND pause_reason='operating-capability-required'`).run(targetId, handoffId);
+    await advance(targetId);
+    return read(targetId);
+  }
+
+  return { begin, read, decisionHeld, declineDecision, onTerminal, isCurrentStaffing, resumeStaffing, approveOperatingCapability };
 }

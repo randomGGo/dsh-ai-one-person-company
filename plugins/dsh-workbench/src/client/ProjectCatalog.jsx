@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { groupCardsByProject, operatingProjectCard } from './overview.mjs';
 import { CAPABILITY_VERSIONS, PROJECT_CAPABILITIES, PROJECT_PRESETS, latestCapabilityVersion } from '../shared/operations-workspace.mjs';
+import { VideoAgentComboCatalog } from './VideoAgentComboCatalog.jsx';
 
 const handoffGoals = {
   video: '将已确认的口播素材制作成可播放 MP4。先核对素材、剪辑工具和权限，再交付成片供验收。',
@@ -90,7 +91,7 @@ export function OperatingDirectionEntry({ adapter, cards = [], capability, busy,
       {selected && <ProjectCapabilityControls key={`${selected.card.id}:${capability}`} adapter={adapter} card={selected.card} profile={selected.profile} busy={busy}
         builtinGitHub={selected.card.id === 'dsh-workbench-default-card-v1-workbench'} onChange={operating.refresh}
         capabilityFilter={capability}
-        onHandoff={(card) => onHandoff?.(card, directionGoals[capability])} />}
+        onHandoff={(card) => onHandoff?.(card, directionGoals[capability], capability)} />}
     </> : <p role="status">还没有项目。请选择「新建项目」。</p>}
     {capability === 'video' && tasks.length > 0 && <section aria-label="视频原任务">
       <h3>打开视频原任务</h3><ul>{tasks.map(task => <li key={task.id}>
@@ -109,7 +110,7 @@ export function ProjectCapabilityControls({ adapter, card, profile, builtinGitHu
   if (!card || typeof adapter?.addOperatingProjectCapability !== 'function') return null;
   const enabled = new Set(profile?.capabilities.map(item => item.capability));
   if (builtinGitHub) enabled.add('github');
-  const options = Object.keys(PROJECT_CAPABILITIES).filter(id => (!capabilityFilter || id === capabilityFilter) && !enabled.has(id));
+  const options = Object.keys(PROJECT_CAPABILITIES).filter(id => id !== 'video' && (!capabilityFilter || id === capabilityFilter) && !enabled.has(id));
   const team = profile?.videoTeam ?? [];
   const version = profile?.capabilities.find(item => item.capability === 'github')?.version ?? latestCapabilityVersion('github');
   const add = async event => {
@@ -144,18 +145,10 @@ export function ProjectCapabilityControls({ adapter, card, profile, builtinGitHu
         {Object.entries(CAPABILITY_VERSIONS.github).map(([id, label]) => <option key={id} value={id}>v{id} · {label}</option>)}
       </select>
     </label>}
-    {enabled.has('video') && team.length > 0 && <details><summary>视频剪辑团队 · {team.length} 位</summary>
-      <ul>{team.map(member => <li key={member.role}>{member.name} · {member.status === 'enabled' ? '在岗' : '待核对'}</li>)}</ul>
-    </details>}
-    {enabled.has('video') && team.length < 4 && <button className="button" type="button" disabled={busy || working}
-      onClick={async () => {
-        setWorking(true); setError(false);
-        try { await adapter.addOperatingProjectCapability({ cardId: card.id, capability: 'video' }); onChange(); }
-        catch { setError(true); }
-        finally { setWorking(false); }
-      }}>补齐视频团队</button>}
+    {(!capabilityFilter || capabilityFilter === 'video') && <VideoAgentComboCatalog enabled={enabled.has('video')} team={team} busy={busy || working}
+      onEnable={async () => { await adapter.addOperatingProjectCapability({ cardId: card.id, capability: 'video' }); onChange(); }} />}
     {[...enabled].filter(id => handoffGoals[id] && (!capabilityFilter || id === capabilityFilter)).map(id => <button className="button" key={id} type="button" disabled={busy}
-      onClick={() => onHandoff?.(card, handoffGoals[id])}>交办{PROJECT_CAPABILITIES[id]}</button>)}
+      onClick={() => onHandoff?.(card, handoffGoals[id], id)}>交办{PROJECT_CAPABILITIES[id]}</button>)}
     {options.length > 0 && <details className="operations-project-picker">
       <summary>添加能力</summary>
       <form onSubmit={add}>

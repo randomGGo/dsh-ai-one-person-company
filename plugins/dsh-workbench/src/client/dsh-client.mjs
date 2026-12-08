@@ -347,6 +347,8 @@ export async function apply(ctx) {
         createUnassignedTargetHandoff: (input) => productAction('createUnassignedTargetHandoff', input),
         createUnassignedTargetAttributionHandoff: (input) => productAction('createUnassignedTargetAttributionHandoff', input),
         saveCeoPlanningTarget: (input) => productAction('saveCeoPlanningTarget', input),
+        saveProjectCeoTarget: (input) => productAction('saveProjectCeoTarget', input),
+        approveCeoOperatingCapability: (input) => productAction('approveCeoOperatingCapability', input),
         getCeoGoalPlan: (input) => productAction('getCeoGoalPlan', input),
         beginCeoGoal: (input) => productAction('beginCeoGoal', input),
         declineCeoGoalDecision: (input) => productAction('declineCeoGoalDecision', input),
@@ -393,6 +395,8 @@ export async function apply(ctx) {
         syncTaskAttentionRecords: (input) => productAction('syncTaskAttentionRecords', input),
         listTaskAttentionRecords: (input) => productAction('listTaskAttentionRecords', input),
         videoEditing: Object.freeze({
+          ensureProjectVideoTeam: (input) => productAction('ensureVideoTaskTeam', input),
+          selectOutputDirectory: (input) => productAction('selectVideoTaskOutputDirectory', input),
           preparePaths: (input) => productAction('prepareVideoTaskPaths', input),
           getTaskState: (input) => productAction('getVideoTaskState', input),
           openArtifact: (input) => productAction('openVideoTaskArtifact', input),

@@ -196,6 +196,126 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   expect(starts).toHaveLength(3);
 });
 
+it('uses the original stable project for a source requirement, human resources review and idempotent approval', async () => {
+  const { store, starts, complete, call, read, begin } = await fixture();
+  const projectName = '同名合成项目';
+  const card = store.saveCard({ title: projectName, projectName, responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  const other = store.saveCard({ title: projectName, projectName, responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  registerOperatingProjectForCard(store, card.id);
+  registerOperatingProjectForCard(store, other.id);
+  const neighbor = await store.createAgent({ name: '另一同名项目成员', projectName });
+  const input = { requestId: randomUUID(), cardId: card.id, capability: 'github', goal: '读取 GitHub 发行并整理摘要' };
+  const target = await call('saveProjectCeoTarget', input);
+  expect(await call('saveProjectCeoTarget', input)).toMatchObject({ id: target.id, cardId: card.id });
+  expect(() => call('saveProjectCeoTarget', { ...input, cardId: other.id })).toThrow('request-id-conflict');
+  expect(starts).toEqual([]);
+  const ceo = await begin(target.id);
+  expect(ceo.scope.cards.map(item => item.id)).toEqual([card.id]);
+  expect(ceo.scope.members.map(item => item.id)).not.toContain(neighbor.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿原项目核对来源', cardRef: 'C1', ownerId: DEFAULT_PROJECT_MANAGER_AGENT_ID, steps: oneStep });
+  const pending = await read(target.id);
+  expect(pending.automation.status).toBe('staffing');
+  const hr = store.getHandoff(pending.staffingProgress.handoffId);
+  expect(hr.snapshot.ceoStaffingScope.capability).toMatchObject({ cardId: card.id, capability: 'github', kind: 'module', ready: false });
+  const candidate = hr.snapshot.ceoStaffingScope.candidates.find(item => item.id === DEFAULT_PROJECT_MANAGER_AGENT_ID);
+  await complete(hr.id, { agentRef: candidate.ref, reason: '原项目已有负责人，需要添加 GitHub 观察模块' });
+  const blocked = await read(target.id);
+  expect(blocked.automation).toMatchObject({ reason: 'operating-capability-required', capability: { cardId: card.id, capability: 'github' } });
+  const approval = { targetId: target.id, handoffId: ceo.handoffId, proposalDigest: blocked.proposalDigest, cardId: card.id, capability: 'github' };
+  await expect(call('approveCeoOperatingCapability', { ...approval, cardId: other.id })).rejects.toThrow('ceo-plan-capability-changed');
+  const added = await call('approveCeoOperatingCapability', approval);
+  expect(added).toMatchObject({ status: 'applied', receipt: { targetId: target.id, cardId: card.id, handoffId: expect.any(String) },
+    automation: { reason: 'github-source-required' } });
+  expect(await call('approveCeoOperatingCapability', approval)).toMatchObject({ receipt: added.receipt });
+  expect(store.db.prepare('SELECT card_id FROM workbench_operating_capabilities WHERE capability=?').all('github')).toEqual([{ card_id: card.id }]);
+  expect(starts).toEqual([ceo.handoffId, hr.id]);
+});
+
+it.each([false, true])('keeps the original project paused when its repository or reviewer is out of scope (%s)', async sourceChanged => {
+  const { store, starts, complete, call, read, begin } = await fixture();
+  const projectName = '同名来源复核';
+  const card = store.saveCard({ title: projectName, projectName, responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  const other = store.saveCard({ title: projectName, projectName, responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  registerOperatingProjectForCard(store, card.id);
+  registerOperatingProjectForCard(store, other.id);
+  await call('addOperatingProjectCapability', { cardId: card.id, capability: 'github' });
+  if (!sourceChanged) {
+    store.db.prepare("UPDATE agents SET status='disabled' WHERE project_name IS NULL AND role_label='任务拆分与验收'").run();
+    const unrelated = await store.createAgent({ name: '另一同名项目审核岗', projectName });
+    store.db.prepare("UPDATE agents SET role_label='任务拆分与验收' WHERE id=?").run(unrelated.id);
+    store.saveCard({ ...other, responsibleAgentId: unrelated.id });
+  }
+  const binding = randomUUID(), at = new Date().toISOString(), observationId = randomUUID();
+  store.db.prepare(`INSERT INTO workbench_github_project_bindings (binding_id,project_id,project_card_id,repository_owner,repository_name,
+    status,traffic_permission,last_success_at,last_error,created_at,updated_at) VALUES(?,?,?,'synthetic','original','active',0,?,NULL,?,?)`)
+    .run(binding, card.id, card.id, at, at, at);
+  store.db.prepare(`INSERT INTO workbench_github_project_observations (observation_id,binding_id,project_id,project_card_id,repository_owner,
+    repository_name,metric,captured_at,payload_json) VALUES(?,?,?,?,'synthetic','original','releases',?,'[]')`)
+    .run(observationId, binding, card.id, card.id, at);
+  const target = await call('saveProjectCeoTarget', { requestId: randomUUID(), cardId: card.id, capability: 'github',
+    goal: '读取 GitHub 发行并输出简报' });
+  const ceo = await begin(target.id);
+  expect(ceo.scope.operating).toMatchObject({ cardId: card.id, source: 'synthetic/original', evidence: [{ id: observationId, capturedAt: at }] });
+  if (sourceChanged) store.db.prepare("UPDATE workbench_github_project_bindings SET repository_name='other' WHERE binding_id=?").run(binding);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '原卡内安排', cardRef: 'C1', ownerId: DEFAULT_PROJECT_MANAGER_AGENT_ID, steps: oneStep });
+  const result = await read(target.id);
+  expect(result).toMatchObject({ status: 'applied', receipt: { cardId: card.id, firstTaskId: null },
+    automation: { reason: sourceChanged ? 'operating-source-changed' : 'independent-reviewer-required' } });
+  expect(starts).toEqual([ceo.handoffId]);
+});
+
+it('adds one missing project specialist only after the Owner confirms and reuses the original CEO task', async () => {
+  const { store, starts, complete, call, read, begin } = await fixture();
+  const projectName = '合成办公代码交办';
+  const card = store.saveCard({ title: projectName, projectName, responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  registerOperatingProjectForCard(store, card.id);
+  await call('addOperatingProjectCapability', { cardId: card.id, capability: 'code' });
+  const target = await call('saveProjectCeoTarget', { requestId: randomUUID(), cardId: card.id, capability: 'code',
+    goal: '给本项目写 Python 去重脚本。只提供代码片段，不用落盘，不运行。' });
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '项目需要软件开发', cardRef: 'C1',
+    missingRole: '软件开发', steps: oneStep });
+  const pending = await read(target.id);
+  await complete(pending.staffingProgress.handoffId, { agentRef: null, reason: '现有成员没有专职软件开发' });
+  const blocked = await read(target.id);
+  expect(blocked.automation).toMatchObject({ status: 'needs-staffing', approvalRole: '软件开发' });
+  const before = store.listAgents().length;
+  const approval = { targetId: target.id, handoffId: ceo.handoffId, proposalDigest: blocked.proposalDigest, projectName,
+    input: { requestId: randomUUID(), name: '合成新增开发岗', projectName } };
+  const role = await call('createCeoStaffingAgent', approval);
+  const repeated = await call('createCeoStaffingAgent', approval);
+  expect(repeated.id).toBe(role.id);
+  expect(store.listAgents()).toHaveLength(before + 1);
+  const result = await read(target.id);
+  expect(result).toMatchObject({ status: 'applied', receipt: { targetId: target.id, cardId: card.id, firstTaskId: expect.any(String) } });
+  expect(store.getHandoff(result.receipt.firstTaskId).agentId).toBe(role.id);
+  expect(starts).toEqual([ceo.handoffId, pending.staffingProgress.handoffId, result.receipt.firstTaskId]);
+});
+
+it('fills the video team on the original CEO task and opens that task even when local rendering is unavailable', async () => {
+  const { store, starts, complete, call, read, begin } = await fixture();
+  const card = store.saveCard({ title: '合成剪辑项目', projectName: '合成剪辑项目', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  registerOperatingProjectForCard(store, card.id);
+  const target = await call('saveProjectCeoTarget', { requestId: randomUUID(), cardId: card.id, capability: 'video',
+    goal: '将已有口播素材剪成可播放 MP4' });
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿原视频项目', cardRef: 'C1', steps: oneStep });
+  const pending = await read(target.id);
+  await complete(pending.staffingProgress.handoffId, { agentRef: null, reason: '需补齐剪辑组合 Agent' });
+  const blocked = await read(target.id);
+  expect(blocked.automation.capability).toMatchObject({ cardId: card.id, kind: 'team', ready: false });
+  const approval = { targetId: target.id, handoffId: ceo.handoffId, proposalDigest: blocked.proposalDigest, cardId: card.id, capability: 'video' };
+  const ready = await call('approveCeoOperatingCapability', approval);
+  expect(ready).toMatchObject({ status: 'applied', automation: { reason: 'video-output-unavailable' },
+    receipt: { targetId: target.id, cardId: card.id, handoffId: expect.any(String), firstTaskId: null } });
+  expect(await call('approveCeoOperatingCapability', approval)).toMatchObject({ receipt: ready.receipt });
+  const team = store.db.prepare('SELECT role,agent_id FROM workbench_operating_team WHERE card_id=?').all(card.id);
+  expect(team.map(row => row.role).sort()).toEqual(['contentReviewer', 'director', 'editor', 'footage']);
+  expect(new Set(team.map(row => row.agent_id)).size).toBe(4);
+  expect(store.getHandoff(ready.receipt.handoffId).execution.status).toBe('pending');
+  expect(starts).toEqual([ceo.handoffId, pending.staffingProgress.handoffId]);
+});
+
 it('rechecks a GitHub source gate and resumes the same CEO receipt after binding becomes ready', async () => {
   const { store, save, begin, read, complete, starts, call } = await fixture();
   const cardId = 'dsh-workbench-default-card-v1-workbench';

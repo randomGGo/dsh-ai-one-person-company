@@ -25,6 +25,15 @@ test('one project request creates one stable card and reuses its video team, wit
   assert.equal(first.videoTeam.length, 4);
   assert.deepEqual((await api.createOperatingProject(request)).videoTeam, first.videoTeam);
   const second = await api.createOperatingProject({ ...request, requestId: randomUUID(), preset: 'github' });
+  const oldEditor = first.videoTeam.find(member => member.role === 'editor');
+  store.db.prepare("UPDATE agents SET status='disabled' WHERE id=?").run(oldEditor.id);
+  assert.deepEqual(api.inspectOperatingTaskCapability({ cardId: first.card.id, capability: 'video' }).roles, ['editor']);
+  const repaired = await api.addOperatingProjectCapability({ cardId: first.card.id, capability: 'video' });
+  assert.notEqual(repaired.videoTeam.find(member => member.role === 'editor').id, oldEditor.id);
+  assert.equal(repaired.videoTeam.filter(member => member.status === 'enabled').length, 4);
+  assert.deepEqual((await api.addOperatingProjectCapability({ cardId: first.card.id, capability: 'video' })).videoTeam, repaired.videoTeam);
+  assert.equal(store.db.prepare('SELECT status FROM agents WHERE id=?').get(oldEditor.id).status, 'disabled');
+  assert.equal(api.inspectOperatingTaskCapability({ cardId: second.card.id, capability: 'video' }).ready, false);
   await api.addOperatingProjectCapability({ cardId: second.card.id, capability: 'douyin' });
   assert.equal((await api.addOperatingProjectCapability({ cardId: second.card.id, capability: 'douyin' })).capabilities.length, 2);
   const anchors = new Set(api.listOperatingProjects().map(item => item.cardId));

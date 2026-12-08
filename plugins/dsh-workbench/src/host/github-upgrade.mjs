@@ -30,6 +30,11 @@ export const GITHUB_UPGRADE_CHECKLIST = [
 const PROJECT_CARD_ID = 'dsh-workbench-default-card-v1-workbench';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+function currentProjectCard(store) {
+  const card = store.getCard(PROJECT_CARD_ID);
+  return card?.projectName && !card.archivedAt && !card.deletedAt ? card : null;
+}
+
 function normalizeRelease(value, tag) {
   const url = `https://github.com/${RELEASE_REPOSITORY}/releases/tag/${tag}`;
   if (!Number.isSafeInteger(value?.id) || value.id <= 0 || value.tag_name !== tag || value.html_url !== url
@@ -76,7 +81,7 @@ export function createGitHubUpgradeActions({ store, isOwnerAction, fetchImpl = g
 
   async function refreshGitHubUpgradeRelease() {
     requireOwner();
-    if (!store.listCards().some(card => card.projectName === ACTIVE_PROJECT_NAME)) throw new Error('github-upgrade-project-unavailable');
+    if (!currentProjectCard(store)) throw new Error('github-upgrade-project-unavailable');
     if (refreshing) return refreshing;
     refreshing = (async () => {
       const signal = AbortSignal.timeout(10_000);
@@ -113,8 +118,7 @@ export function createGitHubUpgradeActions({ store, isOwnerAction, fetchImpl = g
         if (prior.change_id !== releaseId || prior.project_name !== release.project_name || prior.repository !== release.repository) throw new Error('request-id-conflict');
         return { ...projectRelease(release), submittedTaskId: prior.handoff_id };
       }
-      const cards = store.listCards().filter(card => card.projectName === release.project_name);
-      const card = cards.find(item => item.id === PROJECT_CARD_ID) ?? cards[0];
+      const card = currentProjectCard(store);
       if (!card) throw new Error('github-upgrade-project-unavailable');
       const handoff = store.createHandoff({ requestId: newRequestId ?? randomUUID(), agentId: DEFAULT_CEO_AGENT_ID, cardId: card.id,
         goal: `${release.tag} 升级验收单（从 ${release.baseline_tag} 升级）`,

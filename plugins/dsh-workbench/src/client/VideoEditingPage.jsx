@@ -52,12 +52,13 @@ const blockerLabels = {
   'source-permission-missing': '指定素材尚未获得此任务的读取授权',
   'output-permission-missing': '成片目录尚未获得此任务的写入授权',
 };
-const roleLabels = { footage: '素材整理', editor: '视频剪辑', contentReviewer: '内容审核' };
+const roleLabels = { director: '剪辑统筹', footage: '素材整理', editor: '视频剪辑', contentReviewer: '内容审核' };
 
 export function VideoEditingPage({ projectName, handoffId, agents = [], videoTool, authorization,
   selectedSourcePath = null, onSelectSource, outputDirectory, onSelectOutputDirectory,
   artifacts = [], playback = null, renderStatus = null, rendering = false,
-  onRenderOriginalTask, onOpenOriginalTask, onOpenArtifact, settingsOnly = false }) {
+  onRenderOriginalTask, onOpenOriginalTask, onOpenArtifact, onProvisionTeam, onRecheckTools,
+  onRequestPathAuthorization, toolsRefreshing = false, teamUpdating = false, settingsOnly = false }) {
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [{ templateId, settings }, setPreferences] = useState(readPreferences);
   const [status, setStatus] = useState('');
@@ -150,6 +151,27 @@ export function VideoEditingPage({ projectName, handoffId, agents = [], videoToo
         <li key={`${blocker.key}-${index}`}>{blockerLabels[blocker.key] ?? blocker.key}
           {blocker.roleKey ? `：${roleLabels[blocker.roleKey] ?? blocker.roleKey}` : ''}
           {blocker.path ? `：${blocker.path}` : ''}</li>)}</ul>}
+      {readiness.missingRoles.length > 0 && <button className="button" type="button" disabled={!onProvisionTeam || teamUpdating || rendering}
+        onClick={onProvisionTeam}>{teamUpdating ? '正在补齐同项目团队…' : '在本项目重新核对并补齐视频团队'}</button>}
+      {!readiness.toolReady && <section aria-label="视频工具配置">
+        <p role="status">{videoTool?.status === 'configured-invalid'
+          ? '本机视频工具配置存在缺项或摘要不匹配。'
+          : '当前 Host 未发现摘要锁定且可用的 FFmpeg 与 ffprobe。'}</p>
+        <button className="button" type="button" disabled={!onRecheckTools || toolsRefreshing || rendering}
+          onClick={onRecheckTools}>{toolsRefreshing ? '正在核对…' : '重新核对工具'}</button>
+        <details><summary>查看配置说明</summary>
+          <p>在本机 DSH 启动环境配置 FFmpeg 和 ffprobe 的绝对路径及 SHA-256 摘要，然后重启 DSH。此页只核对当前 Host 已加载的配置。</p>
+          <ul><li>DSH_VIDEO_FFMPEG_PATH</li><li>DSH_VIDEO_FFMPEG_SHA256</li>
+            <li>DSH_VIDEO_FFPROBE_PATH</li><li>DSH_VIDEO_FFPROBE_SHA256</li></ul>
+          <p>自动字幕还需配置 DSH_VIDEO_WHISPER_PATH、DSH_VIDEO_WHISPER_SHA256、DSH_VIDEO_WHISPER_MODEL_PATH 和 DSH_VIDEO_WHISPER_MODEL_SHA256。</p>
+        </details>
+      </section>}
+      {readiness.blockers.some(blocker => blocker.key === 'source-selection-required'
+        || blocker.key === 'source-permission-missing' || blocker.key === 'output-permission-missing'
+        || blocker.key === 'task-permission-mismatch') && <button className="button" type="button"
+          disabled={!onRequestPathAuthorization || rendering} onClick={onRequestPathAuthorization}>
+        回到此原任务确认素材与输出范围
+      </button>}
       <div>
         {onSelectSource && <button className="button" type="button" disabled={!handoffId || rendering}
           onClick={() => onSelectSource(handoffId)}>选择本次 MP4 素材</button>}
@@ -158,6 +180,7 @@ export function VideoEditingPage({ projectName, handoffId, agents = [], videoToo
           onClick={() => onSelectOutputDirectory(handoffId)}>选择受控成片目录</button>}
         {outputDirectory && <code>{outputDirectory}</code>}
       </div>
+      {!onSelectSource && <p>Host 未提供单文件选择器；Owner 可在本任务内填写 MP4 绝对路径。</p>}
       <label><input type="checkbox" checked={ownerConfirmed} disabled={!handoffId || rendering}
         onChange={event => setOwnerConfirmed(event.target.checked)} />我已确认在原任务授权范围内读取所选素材并写入成片目录</label>
       {handoffId && settings.subtitles && !subtitlesAvailable && <p role="status">
@@ -173,7 +196,8 @@ export function VideoEditingPage({ projectName, handoffId, agents = [], videoToo
       </button>
       {renderStatus && <p role={renderStatus.status === 'failed' ? 'alert' : 'status'}>
         {renderStatus.status === 'playable' ? '成片已关联原任务并可播放。'
-          : renderStatus.reason === 'ffmpeg-not-configured' ? '未配置可信的本机 FFmpeg。'
+          : renderStatus.reason === 'video-team-incomplete' ? '原项目剪辑团队未齐备。请在本任务补齐成员后重试。'
+            : renderStatus.reason === 'ffmpeg-not-configured' ? '未配置可信的本机 FFmpeg。'
             : renderStatus.reason === 'local-subtitle-tool-unavailable' ? '本机 Whisper 或模型的文件摘要不匹配，请核对配置。'
               : renderStatus.reason === 'selected-feature-needs-audio' ? '自动字幕与长停顿压缩需要含音轨的素材。'
                 : renderStatus.reason === 'silence-audio-video-offset' ? '素材的音画时间轴不一致。可关闭长停顿压缩，保留原音画关系。'

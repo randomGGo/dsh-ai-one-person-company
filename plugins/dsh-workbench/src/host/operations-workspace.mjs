@@ -1,6 +1,7 @@
 import { createOperatingSourceAttention } from './operating-source-attention.mjs';
 import { createOperatingVideoTeam } from './operating-video-team.mjs';
 import { DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../shared/default-organization.mjs';
+import { VIDEO_EDITING_ROLE_KEYS } from '../shared/video-editing-readiness.mjs';
 import { CAPABILITY_VERSIONS, OWNER_ATTENTION_ACTIONS, PROJECT_CAPABILITIES, PROJECT_PRESETS, latestCapabilityVersion } from '../shared/operations-workspace.mjs';
 
 export const OPERATIONS_SCHEMA = `
@@ -83,12 +84,58 @@ export function registerOperatingProjectForCard(store, cardId, preset = 'general
   });
 }
 
-export function operatingSourceBlocker(store, { cardId, goal } = {}) {
-  if (!cardId || typeof goal !== 'string' || !/读取|查看|核对|观察|统计|取数|复盘|比较|分析|汇总/.test(goal)) return null;
+export function captureOperatingTaskScope(store, { cardId, capability }) {
+  if (!Object.hasOwn(PROJECT_CAPABILITIES, capability) || !validOperatingProjectScope(store, { cardId, projectId: cardId })) {
+    throw new Error('operations-project-unavailable');
+  }
+  const scope = { cardId, capability };
+  const { db } = store;
+  if (capability === 'github') {
+    const binding = db.prepare(`SELECT binding_id,repository_owner,repository_name FROM workbench_github_project_bindings
+      WHERE project_id=? AND project_card_id=?`).get(cardId, cardId);
+    if (binding) {
+      scope.source = `${binding.repository_owner}/${binding.repository_name}`;
+      const latest = db.prepare(`SELECT observation_id AS id,metric,captured_at AS capturedAt FROM workbench_github_project_observations
+        WHERE binding_id=? AND repository_owner=? AND repository_name=? ORDER BY captured_at DESC,observation_id DESC LIMIT 12`)
+        .all(binding.binding_id, binding.repository_owner, binding.repository_name);
+      scope.evidence = [...new Map(latest.reverse().map(entry => [entry.metric, entry])).values()];
+    }
+  }
+  if (capability === 'douyin' && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_preview_douyin_accounts'").get()) {
+    const binding = db.prepare('SELECT account_identity,last_success_at FROM workbench_preview_douyin_accounts WHERE card_id=?').get(cardId);
+    if (binding?.account_identity) {
+      scope.source = binding.account_identity;
+      scope.evidence = binding.last_success_at ? [{ capturedAt: binding.last_success_at }] : [];
+    }
+  }
+  return scope;
+}
+
+export function operatingTaskMemberAllowed(store, cardId, agent) {
+  if (!cardId || !agent?.projectName) return true;
+  const card = store.getCard(cardId);
+  if (!card || card.projectName !== agent.projectName) return false;
+  if (card.responsibleAgentId === agent.id) return true;
+  const { db } = store;
+  const anotherProject = db.prepare(`SELECT 1 FROM workbench_operating_projects p JOIN workbench_cards c ON c.id=p.card_id
+    WHERE c.project_name=? AND p.card_id<>? AND c.deleted_at IS NULL AND c.archived_at IS NULL LIMIT 1`)
+    .get(card.projectName, cardId);
+  if (!anotherProject) return true;
+  return Boolean(db.prepare('SELECT 1 FROM workbench_operating_team WHERE card_id=? AND agent_id=?').get(cardId, agent.id)
+    || db.prepare(`SELECT 1 FROM workbench_ceo_goal_plans WHERE json_extract(scope_json,'$.operating.cardId')=?
+      AND json_extract(scope_json,'$.staffing.agentId')=? LIMIT 1`).get(cardId, agent.id));
+}
+
+export function operatingSourceBlocker(store, { cardId, goal, operating } = {}) {
+  if (operating?.source && captureOperatingTaskScope(store, { cardId, capability: operating.capability }).source !== operating.source) {
+    return 'operating-source-changed';
+  }
+  if (!cardId || typeof goal !== 'string' || !operating && !/读取|查看|核对|观察|统计|取数|复盘|比较|分析|汇总/.test(goal)) return null;
   const db = store.db;
-  const githubMetrics = /GitHub/i.test(goal) && [
+  const githubMetrics = (operating?.capability === 'github' || /GitHub/i.test(goal)) && [
     ['releases', /发布|发行/], ['stars', /星标/], ['feedback', /反馈/], ['traffic', /流量/],
   ].filter(([, words]) => words.test(goal)).map(([metric]) => metric);
+  if (operating?.capability === 'github' && !githubMetrics.length) githubMetrics.push('releases');
   if (githubMetrics?.length) {
     const binding = db.prepare(`SELECT * FROM workbench_github_project_bindings WHERE project_card_id=? AND project_id=?`).get(cardId, cardId);
     if (!binding || binding.status !== 'active' || !binding.last_success_at) return 'github-source-required';
@@ -99,7 +146,7 @@ export function operatingSourceBlocker(store, { cardId, goal } = {}) {
     if (githubMetrics.some(metric => !available.has(metric) || (metric !== 'releases' && version < 2)
       || (metric === 'traffic' && !binding.traffic_permission))) return 'github-source-required';
   }
-  if (/抖音/.test(goal) && /作品|账号|播放|关注|收藏|转发|评论/.test(goal)) {
+  if (operating?.capability === 'douyin' || /抖音/.test(goal) && /作品|账号|播放|关注|收藏|转发|评论/.test(goal)) {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_preview_douyin_accounts'").get()) return 'douyin-source-required';
     const binding = db.prepare(`SELECT a.account_identity,a.last_status,a.last_success_at,COALESCE(s.enabled,1) AS enabled
       FROM workbench_preview_douyin_accounts a LEFT JOIN workbench_project_douyin_settings s ON s.card_id=a.card_id WHERE a.card_id=?`).get(cardId);
@@ -130,6 +177,20 @@ export function createOperationsWorkspaceActions({ store, requireOwner }) {
     store.db.prepare(`INSERT INTO workbench_operating_capabilities (card_id,capability,version,created_at,updated_at)
       VALUES(?,?,?,?,?) ON CONFLICT(card_id,capability) DO NOTHING`).run(cardId, capability, latestCapabilityVersion(capability), at, at);
   };
+
+  function inspectOperatingTaskCapability({ cardId, capability } = {}) {
+    if (!Object.hasOwn(PROJECT_CAPABILITIES, capability)) return null;
+    cardInProject(cardId);
+    const video = capability === 'video' ? videoTeam.list(cardId) : [];
+    const installed = capabilitiesFor(cardId).some(item => item.capability === capability)
+      || capability === 'github' && cardId === 'dsh-workbench-default-card-v1-workbench';
+    const roles = capability === 'video' ? VIDEO_EDITING_ROLE_KEYS
+      .filter(role => !video.some(member => member.role === role && member.status === 'enabled')) : [];
+    return { cardId, capability, ...(capability === 'video'
+      ? { kind: 'team', roles, ready: installed && roles.length === 0, videoTeam: video,
+        editorId: video.find(member => member.role === 'editor' && member.status === 'enabled')?.id ?? null }
+      : { kind: 'module', ready: installed }) };
+  }
 
   function listOperatingProjects() {
     requireOwner();
@@ -229,7 +290,7 @@ export function createOperationsWorkspaceActions({ store, requireOwner }) {
     });
   }
 
-  return { listOperatingProjects, createOperatingProject, addOperatingProjectCapability, setOperatingCapabilityVersion,
+  return { listOperatingProjects, createOperatingProject, addOperatingProjectCapability, setOperatingCapabilityVersion, inspectOperatingTaskCapability,
     getOperatingPreferences, saveOperatingPreference,
     listOperationsAttentionVisibility, setOperationsAttentionVisibility,
     listOperatingSourceAttention() { requireOwner(); return attention.read(); } };

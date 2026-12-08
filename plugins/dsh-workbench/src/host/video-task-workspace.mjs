@@ -9,7 +9,8 @@ function localPath(value) {
     && !/^\\\\/.test(value) && !value.includes('\0');
 }
 
-export function createVideoTaskWorkspace({ store, stateDir, isOwnerAction, canRender = () => true }) {
+export function createVideoTaskWorkspace({ store, stateDir, isOwnerAction, canRender = () => true,
+  canSelectOutputDirectory = () => false, pickOutputDirectory, readTeam, fillTeam }) {
   const approvals = new Map();
   const running = new Map();
   function originalTask(handoffId) {
@@ -64,17 +65,32 @@ export function createVideoTaskWorkspace({ store, stateDir, isOwnerAction, canRe
 
   const actions = {
     prepareVideoTaskPaths,
-    getVideoTaskState(input) {
-      requireOwner(input?.handoffId);
+    async getVideoTaskState(input) {
+      const task = requireOwner(input?.handoffId);
       const scope = approvals.get(input.handoffId);
-      return desktop.getTaskState({ handoffId: input.handoffId,
+      const state = await desktop.getTaskState({ handoffId: input.handoffId,
         sourcePath: input.sourcePath ?? scope?.sourcePath, outputDirectory: input.outputDirectory ?? scope?.outputDirectory });
+      return { ...state, canSelectOutputDirectory: canSelectOutputDirectory(),
+        ...(readTeam && { videoTeam: readTeam(task.cardId).videoTeam }) };
+    },
+    async ensureVideoTaskTeam({ handoffId } = {}) {
+      const task = requireOwner(handoffId);
+      if (typeof fillTeam !== 'function' || !canRender()) throw new Error('video-team-unavailable');
+      return fillTeam(task.cardId);
+    },
+    async selectVideoTaskOutputDirectory({ handoffId } = {}) {
+      const task = requireOwner(handoffId);
+      if (!canSelectOutputDirectory() || typeof pickOutputDirectory !== 'function') throw new Error('video-output-directory-picker-unavailable');
+      const directory = await pickOutputDirectory();
+      if (originalTask(task.id).cardId !== task.cardId) throw new Error('video-original-task-changed');
+      return directory;
     },
     openVideoTaskArtifact(input) { requireOwner(input?.handoffId); return desktop.openArtifact(input); },
     async renderVideoTask(input) {
       const task = requireOwner(input?.handoffId);
       if (running.has(task.id)) return { status: 'running' };
       if (!canRender()) return { status: 'blocked', reason: 'video-workbench-maintenance' };
+      if (readTeam && !readTeam(task.cardId).ready) return { status: 'blocked', reason: 'video-team-incomplete' };
       const work = desktop.renderVideo(input);
       running.set(task.id, work);
       try { return await work; } finally { running.delete(task.id); }

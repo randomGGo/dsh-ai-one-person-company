@@ -620,6 +620,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const requestId = useRef(null);
   const [queryFollowupSaves, setQueryFollowupSaves] = useState(() => new Map());
   const ceoRequestId = useRef(null);
+  const [ceoOperatingDraft, setCeoOperatingDraft] = useState(null);
   const detailRef = useRef(null);
   const cardDetailHeadingRef = useRef(null);
   const reviewShortcutRef = useRef(null);
@@ -1890,7 +1891,18 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
-  const openOperatingHandoff = (card, proposedGoal) => {
+  const openOperatingHandoff = (card, proposedGoal, capability = null) => {
+    if (capability && typeof adapter.saveProjectCeoTarget === 'function' && typeof adapter.beginCeoGoal === 'function') {
+      if (ceoGoal.trim() || hasUnsavedDraft) { setError('请先保存或放弃当前草稿，再打开此项目交办。'); return false; }
+      if (!changeTab('desk')) return false;
+      setCeoOperatingDraft({ cardId: card.id, capability });
+      ceoRequestId.current = null;
+      setCeoGoal(String(proposedGoal).slice(0, 500));
+      setCeoGoalSaveFeedback(null);
+      setCeoSavedTargetId(null);
+      requestAnimationFrame(() => deskGoalInput.current?.focus());
+      return true;
+    }
     if (busyRef.current || hasUnsavedDraft) { setError('请先处理当前草稿，再打开此项目交办。'); return; }
     if (!startCardHandoff(card)) return false;
     setGoal(String(proposedGoal).slice(0, 500));
@@ -2642,20 +2654,24 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     completeHandoffSave(handoff, card, false);
   }, undefined, reportError);
 
-  const unassignedTargetInput = (text, targetRequestId, intent = null) => {
-    const signature = JSON.stringify(intent ? ['unassigned-target', text, { intent }] : ['unassigned-target', text]);
+  const unassignedTargetSignature = (text, intent, project) => JSON.stringify(['unassigned-target', text,
+    ...(intent ? [{ intent }] : []), ...(project ? [project] : [])]);
+  const unassignedTargetInput = (text, targetRequestId, intent = null, project = null) => {
+    const signature = unassignedTargetSignature(text, intent, project);
     if (!targetRequestId.current || targetRequestId.current.signature !== signature) targetRequestId.current = { id: globalThis.crypto.randomUUID(), signature };
-    return { requestId: targetRequestId.current.id, goal: text, ...(intent ? { intent } : {}) };
+    return { requestId: targetRequestId.current.id, goal: text, ...(intent ? { intent } : {}), ...(project ?? {}) };
   };
   const findUnassignedTarget = async (source, input) => {
     const latest = await readWithDeadline(() => typeof source.getWorkspaceOverview === 'function'
       ? source.getWorkspaceOverview(undefined, false, workspaceRef.current) : source.getWorkspace());
-    return latest.unassignedTargets?.find(item => item.id && item.requestId === input.requestId && item.goal === input.goal);
+    return latest.unassignedTargets?.find(item => item.id && item.requestId === input.requestId && item.goal === input.goal
+      && (!input.cardId || input.cardId === item.cardId));
   };
   const persistUnassignedTarget = async (source, input) => {
-    const target = await readWithDeadline(() => workspace.ceoGoalPlanningCapability === true && typeof source.saveCeoPlanningTarget === 'function'
-      ? source.saveCeoPlanningTarget(input) : source.saveUnassignedTarget(input));
-    if (!target?.id || target.requestId !== input.requestId || target.goal !== input.goal) {
+    const target = await readWithDeadline(() => input.cardId ? source.saveProjectCeoTarget(input)
+      : workspace.ceoGoalPlanningCapability === true && typeof source.saveCeoPlanningTarget === 'function'
+        ? source.saveCeoPlanningTarget(input) : source.saveUnassignedTarget(input));
+    if (!target?.id || target.requestId !== input.requestId || target.goal !== input.goal || input.cardId && input.cardId !== target.cardId) {
       throw new Error('回执与本次目标不一致。');
     }
     if (source !== currentSaveAdapter.current) return null;
@@ -2777,6 +2793,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const finishCeoGoal = (target, control) => {
     setCeoGoal('');
+    setCeoOperatingDraft(null);
     ceoRequestId.current = null;
     if (activeTab === 'desk') {
       if (deskFilter !== 'running') setDeskTaskLimit(undefined);
@@ -2828,7 +2845,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     setCeoGoalSaveFeedback({ saving: true });
     setCeoSavedTargetId(null);
-    const saved = await persistUnassignedTarget(adapter, unassignedTargetInput(text, ceoRequestId));
+    const saved = await persistUnassignedTarget(adapter, unassignedTargetInput(text, ceoRequestId, null, ceoOperatingDraft));
     if (saved) {
       finishCeoGoal(saved.target, ceoGoalSaveButton);
       setMessage('已交给 CEO，正在判断业务归属并安排任务。');
@@ -2842,9 +2859,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const checkCeoGoalSave = () => run(async () => {
     const attempt = ceoRequestId.current;
     const text = ceoGoal.trim();
-    if (!attempt || attempt.signature !== JSON.stringify(['unassigned-target', text])) return;
+    if (!attempt || attempt.signature !== unassignedTargetSignature(text, null, ceoOperatingDraft)) return;
     setCeoGoalSaveFeedback({ checking: true, canCheck: true });
-    const target = await findUnassignedTarget(adapter, { requestId: attempt.id, goal: text });
+    const target = await findUnassignedTarget(adapter, { requestId: attempt.id, goal: text, ...ceoOperatingDraft });
     if (adapter !== currentSaveAdapter.current) return;
     if (!target) {
       setCeoGoalSaveFeedback({ canCheck: true, error: '暂未查到本次目标。可再次核对，或按原内容重试。' });
@@ -4526,7 +4543,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
   const submitDeskGoal = () => {
-    if (PERSONAL_ARCHIVE_GOAL.test(ceoGoal.trim())) {
+    if (!ceoOperatingDraft && PERSONAL_ARCHIVE_GOAL.test(ceoGoal.trim())) {
       const opened = openDeskArchive();
       if (opened) setCeoGoal('');
       return;
@@ -5144,7 +5161,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {canSaveUnassignedTarget && <AssignmentGoal goal={ceoGoal} goalInput={deskGoalInput} busy={busy} feedback={ceoGoalSaveFeedback}
           saveButton={ceoGoalSaveButton} checkButton={ceoGoalCheckButton}
           clarificationAvailable={workspace.ceoGoalPlanningCapability === true}
-          automaticAvailable={typeof adapter.beginCeoGoal === 'function'} onManualHandoff={openManualHandoff}
+          automaticAvailable={typeof adapter.beginCeoGoal === 'function'} onManualHandoff={ceoOperatingDraft ? null : openManualHandoff}
+          projectLabel={ceoOperatingDraft && workspace.cards.find(card => card.id === ceoOperatingDraft.cardId)?.projectName}
+          onClearProject={() => { setCeoOperatingDraft(null); setCeoGoalSaveFeedback(null); }}
           onConfigureModel={() => {
             if (!changeTab('agentSettings')) return;
             const ceo = workspace.agents.find(agent => agent.id === DEFAULT_CEO_AGENT_ID);
@@ -5304,9 +5323,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 onStateChanged={() => { refreshOperatingAttention(); refreshCapabilities(); }}
                 defaultRepository={builtinGitHub ? RELEASE_REPOSITORY : undefined}
                 version={profile?.capabilities.find(item => item.capability === 'github')?.version ?? 2}
-                onOpenSuggestionHandoff={goal => openOperatingHandoff(card, goal)} />}
+                onOpenSuggestionHandoff={goal => openOperatingHandoff(card, goal, 'github')} />}
             {profile?.capabilities.some(item => item.capability === 'douyin') && workspace.douyinObservationCapability === true &&
-              <ProjectDouyin key={card.id} adapter={adapter} card={card} onAction={openOperatingHandoff} onStateChanged={refreshOperatingAttention}
+              <ProjectDouyin key={card.id} adapter={adapter} card={card} onAction={(sourceCard, text) => openOperatingHandoff(sourceCard, text, 'douyin')} onStateChanged={refreshOperatingAttention}
                 onCreateHandoffDraft={useDouyinProjectDraft} onViewLinkedHandoff={viewDouyinHandoff} />}
           </>}
           cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={openCardDetails} onViewHandoff={viewOverviewHandoff}

@@ -96,6 +96,49 @@ test('an interrupted handoff rolls back and each retry or intentional new task m
   assert.equal(restartedStore.listHandoffs().length, 2);
 });
 
+test('release refresh and task retries stay on the stable project card after rename despite same-name card noise', async t => {
+  const { store, actions, reopen } = setup(t);
+  await actions.refreshGitHubUpgradeRelease();
+  const originalCard = store.getCard('dsh-workbench-default-card-v1-workbench');
+  const created = actions.createGitHubUpgradeHandoff({ releaseId: 174 });
+  const originalTaskId = created.tasks[0].id;
+  actions.decideGitHubUpgradeChecklist({ handoffId: originalTaskId, decision: 'accepted' });
+
+  store.saveCard({ ...originalCard, title: '经营工作台项目', projectName: 'AI经营工作台' });
+  const sameNameNoise = store.saveCard({ title: '同名卡片噪声', projectName: ACTIVE_PROJECT_NAME,
+    responsibleAgentId: originalCard.responsibleAgentId });
+
+  const refreshed = await actions.refreshGitHubUpgradeRelease();
+  assert.equal(refreshed.tasks[0].id, originalTaskId);
+  assert.equal(refreshed.tasks[0].cardId, originalCard.id);
+  assert.equal(refreshed.tasks[0].status, 'accepted');
+  const retry = actions.createGitHubUpgradeHandoff({ releaseId: 174 });
+  assert.equal(retry.submittedTaskId, originalTaskId);
+  assert.equal(retry.tasks.length, 1);
+  assert.notEqual(sameNameNoise.id, originalCard.id);
+  assert.equal(store.listHandoffs().length, 1);
+
+  const { actions: restarted, store: restartedStore } = reopen();
+  const readback = await restarted.refreshGitHubUpgradeRelease();
+  assert.equal(readback.tasks[0].cardId, originalCard.id);
+  assert.equal(readback.tasks[0].status, 'accepted');
+  assert.equal(restarted.createGitHubUpgradeHandoff({ releaseId: 174 }).submittedTaskId, originalTaskId);
+  assert.equal(restartedStore.listHandoffs().length, 1);
+});
+
+test('does not substitute another same-name card when the fixed project card is unavailable', async t => {
+  const { store, actions } = setup(t);
+  await actions.refreshGitHubUpgradeRelease();
+  const originalCard = store.getCard('dsh-workbench-default-card-v1-workbench');
+  store.saveCard({ title: '同名卡片噪声', projectName: ACTIVE_PROJECT_NAME,
+    responsibleAgentId: originalCard.responsibleAgentId });
+  store.setCardArchived({ cardId: originalCard.id, archived: true, expectedUpdatedAt: originalCard.updatedAt });
+
+  await assert.rejects(actions.refreshGitHubUpgradeRelease(), /github-upgrade-project-unavailable/);
+  assert.throws(() => actions.createGitHubUpgradeHandoff({ releaseId: 174 }), /github-upgrade-project-unavailable/);
+  assert.equal(store.listHandoffs().length, 0);
+});
+
 test('owner decisions are singular, with independent manual results and original task readback', async t => {
   const { actions, state, reopen } = setup(t);
   await actions.refreshGitHubUpgradeRelease();

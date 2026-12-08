@@ -23,33 +23,36 @@ export function createOperatingVideoTeam(store) {
     if (inFlight.has(cardId)) return inFlight.get(cardId);
     const operation = (async () => {
       const card = store.getCard(cardId);
-      if (!card?.projectName || card.archivedAt) throw new Error('operations-project-unavailable');
+      if (!card?.projectName || card.archivedAt || card.deletedAt) throw new Error('operations-project-unavailable');
       const projectName = card.projectName;
       const goal = '用已确认的口播素材剪成片，交付可播放 MP4。';
       const director = teamProposalForTemplate('video-script-storyboard', projectName, goal).roles.find(role => role.key === 'director');
       const { roles } = teamProposalForTemplate('video-existing-footage-edit', projectName, goal);
-      const add = (role, agentId) => store.db.prepare(`INSERT OR IGNORE INTO workbench_operating_team
-        VALUES(?,?,?,1,?)`).run(cardId, role, agentId, new Date().toISOString());
+      const add = (role, agentId, priorId) => store.db.prepare(`INSERT INTO workbench_operating_team VALUES(?,?,?,1,?)
+        ON CONFLICT(card_id,role) DO UPDATE SET agent_id=excluded.agent_id,created_at=excluded.created_at
+        WHERE workbench_operating_team.agent_id IS ?`).run(cardId, role, agentId, new Date().toISOString(), priorId);
       for (const role of [director, ...roles]) {
-        if (list(cardId).some(member => member.role === role.key)) continue;
+        const team = list(cardId);
+        const prior = team.find(member => member.role === role.key);
+        if (prior?.status === 'enabled') continue;
         const multipleIdentities = store.db.prepare(`SELECT 1 FROM workbench_operating_projects p JOIN workbench_cards c ON c.id=p.card_id
           WHERE c.project_name=? AND p.card_id<>? AND c.deleted_at IS NULL LIMIT 1`).get(projectName, cardId);
         const reusable = !multipleIdentities && store.listTeamProposalAgents().find(agent => agent.status === 'enabled'
-          && agent.projectName === projectName && teamAgentMatchesRole(agent, role.key)
+          && agent.projectName === projectName && teamAgentMatchesRole(agent, role.key) && !team.some(member => member.id === agent.id)
           && !store.db.prepare('SELECT 1 FROM workbench_operating_team WHERE agent_id=? AND card_id<>?').get(agent.id, cardId));
         if (reusable) {
-          add(role.key, reusable.id);
+          add(role.key, reusable.id, prior?.id ?? null);
           continue;
         }
-        const requestId = 'video-' + createHash('sha256').update(JSON.stringify([cardId, role.key])).digest('hex');
+        const requestId = 'video-' + createHash('sha256').update(JSON.stringify([cardId, role.key, ...(prior ? [prior.id] : [])])).digest('hex');
         await store.createAgent({ requestId, name: role.name, description: role.description, projectName,
           instructions: role.instruction, deliverables: role.guide.deliverable }, { plannedProject: {
           binding: { projectCardId: cardId, role: role.key, version: 1 }, roleLabel: role.roleLabel,
           admit: () => {
             const current = store.getCard(cardId);
-            if (current?.projectName !== projectName || current.archivedAt) throw new Error('operations-project-changed');
+            if (current?.projectName !== projectName || current.archivedAt || current.deletedAt) throw new Error('operations-project-changed');
           },
-          onSaved: agent => add(role.key, agent.id),
+          onSaved: agent => add(role.key, agent.id, prior?.id ?? null),
         } });
       }
       return list(cardId);
