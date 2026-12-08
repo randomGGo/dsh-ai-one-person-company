@@ -1891,11 +1891,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
-  const openOperatingHandoff = (card, proposedGoal, capability = null) => {
+  const openOperatingHandoff = (card, proposedGoal, capability = null, sourceSnapshotId) => {
     if (capability && typeof adapter.saveProjectCeoTarget === 'function' && typeof adapter.beginCeoGoal === 'function') {
       if (ceoGoal.trim() || hasUnsavedDraft) { setError('请先保存或放弃当前草稿，再打开此项目交办。'); return false; }
       if (!changeTab('desk')) return false;
-      setCeoOperatingDraft({ cardId: card.id, capability });
+      setCeoOperatingDraft({ cardId: card.id, capability, ...(sourceSnapshotId && { sourceSnapshotId }) });
       ceoRequestId.current = null;
       setCeoGoal(String(proposedGoal).slice(0, 500));
       setCeoGoalSaveFeedback(null);
@@ -2851,10 +2851,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       setMessage('已交给 CEO，正在判断业务归属并安排任务。');
       void beginSavedCeoGoal(saved.target);
     }
-  }, undefined, (error) => setCeoGoalSaveFeedback({
-    canCheck: true,
-    error: `暂未确认目标已保存。可核对本次保存，或按原内容重试。${error ? ` ${error}` : ''}`,
-  }));
+  }, undefined, (error) => setCeoGoalSaveFeedback(error === 'douyin-source-snapshot-unavailable'
+    ? { error: '所选抖音快照已不可用，原输入已保留。请先在原项目核对账号和快照。' }
+    : { canCheck: true, error: `暂未确认目标已保存。可核对本次保存，或按原内容重试。${error ? ` ${error}` : ''}` }));
 
   const checkCeoGoalSave = () => run(async () => {
     const attempt = ceoRequestId.current;
@@ -5333,7 +5332,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               </div>}
             {profile?.capabilities.some(item => item.capability === 'douyin') && workspace.douyinObservationCapability === true &&
               <div data-operating-source="douyin" tabIndex={-1}>
-                <ProjectDouyin key={card.id} adapter={adapter} card={card} onAction={(sourceCard, text) => openOperatingHandoff(sourceCard, text, 'douyin')}
+                <ProjectDouyin key={card.id} adapter={adapter} card={card} onAction={(sourceCard, text, snapshotId) => openOperatingHandoff(sourceCard, text, 'douyin', snapshotId)}
                   onStateChanged={refreshOperatingAttention} onCreateHandoffDraft={useDouyinProjectDraft} onViewLinkedHandoff={viewDouyinHandoff} />
               </div>}
           </>}

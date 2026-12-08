@@ -276,19 +276,20 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     });
   }
 
-  function saveProjectCeoTarget({ requestId, goal, cardId, capability } = {}) {
+  function saveProjectCeoTarget({ requestId, goal, cardId, capability, sourceSnapshotId } = {}) {
     requireOwner();
     return store.transaction(() => {
       const prior = store.db.prepare('SELECT id FROM workbench_unassigned_targets WHERE request_id=?').get(requestId ?? null);
       const target = store.saveUnassignedTarget({ requestId, goal });
       if (prior) {
         const operating = JSON.parse(find.get(target.id)?.scope_json ?? '{}').operating;
-        if (!operating || operating.cardId !== cardId || operating.capability !== capability || target.cardId !== cardId) {
+        if (!operating || operating.cardId !== cardId || operating.capability !== capability || target.cardId !== cardId
+          || operating.sourceSnapshotId !== sourceSnapshotId) {
           throw new Error('request-id-conflict');
         }
         return target;
       }
-      const operating = captureOperatingScope({ cardId, capability });
+      const operating = captureOperatingScope({ cardId, capability, sourceSnapshotId });
       const assigned = store.updateUnassignedTargetCard({ targetId: target.id, cardId, expectedCardId: null });
       prepare({ targetId: target.id }, true, null, operating);
       return assigned;

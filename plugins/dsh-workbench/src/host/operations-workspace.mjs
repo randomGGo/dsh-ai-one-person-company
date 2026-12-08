@@ -84,7 +84,23 @@ export function registerOperatingProjectForCard(store, cardId, preset = 'general
   });
 }
 
-export function captureOperatingTaskScope(store, { cardId, capability }) {
+function douyinProjectSourceEvidence(db, accountIdentity, snapshotId) {
+  if (!snapshotId) return null;
+  const row = db.prepare(`SELECT snapshot_id AS id,observed_at AS capturedAt,works_coverage AS coverage,
+    json_extract(source_json,'$.kind') AS sourceKind FROM workbench_preview_douyin_snapshots
+    WHERE account_identity=? AND snapshot_id=? AND json_array_length(works_json)>0`).get(accountIdentity, snapshotId);
+  if (!row) return null;
+  const { id, capturedAt, coverage, sourceKind } = row;
+  const kind = sourceKind === 'manual' && coverage === 'imported_rows_only' ? 'manual'
+    : !sourceKind && coverage === 'latest_three_published_visible' ? 'observed' : null;
+  return kind ? { id, capturedAt, kind } : null;
+}
+
+export function captureOperatingTaskScope(store, { cardId, capability, sourceSnapshotId }) {
+  if (sourceSnapshotId !== undefined && (capability !== 'douyin'
+    || typeof sourceSnapshotId !== 'string' || !sourceSnapshotId.trim() || sourceSnapshotId.length > 100)) {
+    throw new Error('douyin-source-snapshot-unavailable');
+  }
   if (!Object.hasOwn(PROJECT_CAPABILITIES, capability) || !validOperatingProjectScope(store, { cardId, projectId: cardId })) {
     throw new Error('operations-project-unavailable');
   }
@@ -102,12 +118,15 @@ export function captureOperatingTaskScope(store, { cardId, capability }) {
     }
   }
   if (capability === 'douyin' && db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_preview_douyin_accounts'").get()) {
-    const binding = db.prepare('SELECT account_identity,last_success_at FROM workbench_preview_douyin_accounts WHERE card_id=?').get(cardId);
+    const binding = db.prepare('SELECT account_identity,last_snapshot_id FROM workbench_preview_douyin_accounts WHERE card_id=?').get(cardId);
     if (binding?.account_identity) {
       scope.source = binding.account_identity;
-      scope.evidence = binding.last_success_at ? [{ capturedAt: binding.last_success_at }] : [];
+      const evidence = douyinProjectSourceEvidence(db, binding.account_identity, sourceSnapshotId ?? binding.last_snapshot_id);
+      scope.evidence = evidence ? [evidence] : [];
+      if (sourceSnapshotId !== undefined && evidence) scope.sourceSnapshotId = sourceSnapshotId;
     }
   }
+  if (sourceSnapshotId !== undefined && !scope.sourceSnapshotId) throw new Error('douyin-source-snapshot-unavailable');
   return scope;
 }
 
@@ -150,7 +169,10 @@ export function operatingSourceBlocker(store, { cardId, goal, operating } = {}) 
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_preview_douyin_accounts'").get()) return 'douyin-source-required';
     const binding = db.prepare(`SELECT a.account_identity,a.last_status,a.last_success_at,COALESCE(s.enabled,1) AS enabled
       FROM workbench_preview_douyin_accounts a LEFT JOIN workbench_project_douyin_settings s ON s.card_id=a.card_id WHERE a.card_id=?`).get(cardId);
-    if (!binding?.enabled || !binding.last_success_at || binding.last_status !== 'ok') return 'douyin-source-required';
+    if (!binding?.enabled) return 'douyin-source-required';
+    const selected = operating?.sourceSnapshotId && douyinProjectSourceEvidence(db, binding.account_identity, operating.sourceSnapshotId);
+    if (operating?.sourceSnapshotId && !selected) return 'douyin-source-required';
+    if (selected?.kind !== 'manual' && (!binding.last_success_at || binding.last_status !== 'ok')) return 'douyin-source-required';
   }
   return null;
 }

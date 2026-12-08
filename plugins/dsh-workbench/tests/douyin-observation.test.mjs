@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { createDouyinObservationService } from '../src/host/douyin-observation.mjs';
-import { createOperationsWorkspaceActions } from '../src/host/operations-workspace.mjs';
+import { captureOperatingTaskScope, createOperationsWorkspaceActions, operatingSourceBlocker } from '../src/host/operations-workspace.mjs';
 import { sortOwnerAttention } from '../src/shared/operations-workspace.mjs';
 import { buildVideoTeamHandoffMarkdown, downloadVideoTeamHandoffMarkdown } from '../src/client/DouyinObservationPanel.jsx';
 
@@ -280,6 +280,8 @@ describe('Douyin observation service', () => {
     const store = openStore();
     const operations = createOperationsWorkspaceActions({ store, requireOwner() {} });
     const { card } = await operations.createOperatingProject({ requestId: randomUUID(), name: '合成抖音生命周期项目', preset: 'general' });
+    const owner = await store.createAgent({ name: '合成抖音项目负责人' });
+    store.saveCard({ ...card, responsibleAgentId: owner.id });
     await operations.addOperatingProjectCapability({ cardId: card.id, capability: 'douyin' });
     const attention = operations.listOperatingSourceAttention;
     let clock = new Date('2026-12-09T04:00:00.000Z');
@@ -389,6 +391,27 @@ describe('Douyin observation service', () => {
     const confirmedWorks = await service.refreshProjectDouyin(card.id);
     expect(confirmedWorks.snapshot.works.map(({ workId, releaseTime }) => [workId, releaseTime]))
       .toEqual([['late', '16:20'], ['noon', '12:20'], ['morning', '10:15']]);
+
+    clock = new Date('2026-12-10T11:00:00.000Z');
+    const input = { cardId: card.id, accountIdentity, kind: 'manual', data: {
+      sourceLabel: '合成创作者后台', observedAt: '2026-12-10T18:30:00+08:00', audiencePeriod: '2026-12-03 至 2026-12-09',
+      audience: { netFollowerChange: 0 }, works: [{ workId: 'late', title: 'late', releaseDate: '2026-12-10',
+        metrics: { followersGained: 0, completionRate: 25 } }],
+    } };
+    const imported = service.importObservation(input);
+    expect(service.importObservation(input)).toEqual({ snapshot: imported.snapshot, duplicate: true });
+    const supplemented = service.getProjectDouyin(card.id);
+    expect(supplemented.observedSnapshot.id).toBe(confirmedWorks.snapshot.id);
+    expect(supplemented.observedSnapshot.works[0].metrics).toEqual({ playCount: '0' });
+    expect(supplemented.history[0]).toMatchObject({ id: imported.snapshot.id, audience: { netFollowerChange: '0' },
+      works: [{ workId: 'late', metrics: { followersGained: '0', completionRate: '25%' } }] });
+    const selected = captureOperatingTaskScope(store, { cardId: card.id, capability: 'douyin', sourceSnapshotId: imported.snapshot.id });
+    expect(selected).toMatchObject({ source: accountIdentity, sourceSnapshotId: imported.snapshot.id,
+      evidence: [{ id: imported.snapshot.id, kind: 'manual', capturedAt: imported.snapshot.observedAt }] });
+    expect(() => captureOperatingTaskScope(store, { cardId: card.id, capability: 'douyin', sourceSnapshotId: firstSnapshotId }))
+      .toThrow('douyin-source-snapshot-unavailable');
+    service.setProjectDouyinEnabled({ cardId: card.id, enabled: false });
+    expect(operatingSourceBlocker(store, { cardId: card.id, goal: '复盘抖音作品', operating: selected })).toBe('douyin-source-required');
   });
 
   it('migrates and reopens a legacy singleton once, preserving selection, history, snapshots, drafts, and attempts', async () => {

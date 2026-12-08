@@ -126,7 +126,7 @@ export function downloadVideoTeamHandoffMarkdown(draft, { documentRef = document
   return { filename, content };
 }
 
-export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, onCreateHandoffDraft, onViewLinkedHandoff, projectScope = false }) {
+export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, onCreateHandoffDraft, onViewLinkedHandoff, projectScope = false, onObservationChanged }) {
   const [state, setState] = useState(null);
   const availableCards = useMemo(() => cards.filter((card) => card.responsibleAgentId && !card.deletedAt), [cards]);
   const [selectedCardId, setSelectedCardId] = useState(() => availableCards[0]?.id ?? '');
@@ -249,7 +249,10 @@ export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, 
   });
   const importObservation = (kind, data) => perform(async ({ isCurrent }) => {
     const result = await adapter.importDouyinObservation({ cardId: selectedCardId, accountIdentity, kind, ...(data ? { data } : {}) });
-    if (isCurrent()) setViewedSnapshot(result.snapshot);
+    if (isCurrent()) {
+      setViewedSnapshot(result.snapshot);
+      void onObservationChanged?.().catch(() => {});
+    }
     return { ...result, status: result.duplicate ? 'already_imported' : 'import_saved' };
   });
 
