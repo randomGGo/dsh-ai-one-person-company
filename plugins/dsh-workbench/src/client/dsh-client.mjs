@@ -349,6 +349,7 @@ export async function apply(ctx) {
         saveCeoPlanningTarget: (input) => productAction('saveCeoPlanningTarget', input),
         getCeoGoalPlan: (input) => productAction('getCeoGoalPlan', input),
         beginCeoGoal: (input) => productAction('beginCeoGoal', input),
+        declineCeoGoalDecision: (input) => productAction('declineCeoGoalDecision', input),
         prepareCeoGoalPlan: (input) => productAction('prepareCeoGoalPlan', input),
         applyCeoGoalPlan: (input) => productAction('applyCeoGoalPlan', input),
         getCeoManualPatrol: () => productAction('getCeoManualPatrol'),

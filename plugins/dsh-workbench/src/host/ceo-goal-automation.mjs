@@ -78,7 +78,7 @@ export function createCeoGoalAutomation({
     const planTask = store.getHandoff(row.plan_handoff_id);
     const staffingProgress = progress(row.staff_handoff_id);
     let automationState = row.pause_reason
-      ? { status: 'blocked', reason: row.pause_reason }
+      ? { status: row.pause_reason === 'owner-declined' ? 'declined' : 'blocked', reason: row.pause_reason }
       : { status: staffingProgress && state.status === 'ready' ? 'staffing' : 'planning' };
     if (!row.pause_reason && ['failed', 'invalid', 'stale', 'unconfirmed'].includes(state.status)) {
       automationState = { status: 'blocked', reason: 'ceo-plan-' + state.status };
@@ -132,6 +132,28 @@ export function createCeoGoalAutomation({
     try { tokens = tokenUsage(row, state, workflow); } catch { /* Observational data must not block progress. */ }
     return { ...state, automation: automationState, progress: progress(row.plan_handoff_id), tokens,
       staffingProgress, routing: planTask?.snapshot.ceoPlanScope?.routing ?? null };
+  }
+
+  function decisionHeld(targetId, state) {
+    const row = find.get(targetId);
+    if (!row) return false;
+    if (['execution-boundary', 'owner-declined'].includes(row.pause_reason)) return true;
+    const current = state ?? readPlan(targetId);
+    return current.handoffId === row.plan_handoff_id && current.status === 'question' && Boolean(current.proposal.decision);
+  }
+
+  function declineDecision({ targetId, handoffId, proposalDigest }) {
+    return store.transaction(() => {
+      const state = readPlan(targetId);
+      const row = find.get(targetId);
+      if (!proposalDigest || !row || state.handoffId !== handoffId || row.plan_handoff_id !== handoffId
+        || state.proposalDigest !== proposalDigest || !['ready', 'question', 'clarification', 'stale'].includes(state.status)) {
+        throw new Error('ceo-plan-stale');
+      }
+      if (!decisionHeld(targetId, state)) throw new Error('ceo-plan-decision-unavailable');
+      if (row.pause_reason !== 'owner-declined') markPaused.run('owner-declined', targetId);
+      return read(targetId, state);
+    });
   }
 
   function matchesRoute(row, route) {
@@ -254,7 +276,8 @@ export function createCeoGoalAutomation({
     }
     if (state.handoffId !== row.plan_handoff_id) return;
     const goal = store.getUnassignedTarget(targetId).goal;
-    if (['ready', 'question', 'clarification'].includes(state.status) && ceoGoalRequiresDecision(goal)) {
+    if (['ready', 'question', 'clarification'].includes(state.status)
+      && (ceoGoalRequiresDecision(goal) || state.status === 'question' && state.proposal.decision)) {
       markPaused.run('execution-boundary', targetId);
       return;
     }
@@ -332,6 +355,7 @@ export function createCeoGoalAutomation({
     if (!row) throw new Error('ceo-plan-retry-unavailable');
     if (row.plan_handoff_id !== previousHandoffId) return read(targetId);
     const state = readPlan(targetId);
+    if (decisionHeld(targetId, state)) throw new Error('ceo-plan-execution-boundary');
     if (row.expires_at <= Date.now() || !canRetryCeoBusiness(state) || (state.scope?.businessCardIds?.length ?? 0) < 2) {
       throw new Error('ceo-plan-retry-unavailable');
     }
@@ -388,5 +412,5 @@ export function createCeoGoalAutomation({
     }
   }
 
-  return { begin, read, onTerminal, isCurrentStaffing, resumeStaffing };
+  return { begin, read, decisionHeld, declineDecision, onTerminal, isCurrentStaffing, resumeStaffing };
 }

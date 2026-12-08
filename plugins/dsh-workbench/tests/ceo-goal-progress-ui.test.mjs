@@ -314,6 +314,43 @@ it('opens the real CEO planning session while external delivery remains pending'
   });
 });
 
+it('declines a major decision in one click and keeps the original CEO session accessible', async () => {
+  await withPlanPage(`
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { CeoGoalPlan } from './CeoGoalPlan.jsx';
+    let plan = { status: 'question', handoffId: 'planning-task', proposalDigest: 'current-digest',
+      scope: { automated: true }, automation: { status: 'needs-approval', reason: 'execution-boundary' },
+      progress: { handoffId: 'planning-task', phase: 'completed', sessionId: 'planning-session' },
+      proposal: { reason: '需要决定是否外发', question: '是否外发？',
+        decision: { category: 'data_access', recommendation: '由用户决定', impact: '对外提供操作卡' } } };
+    window.ownerDeclines = [];
+    const adapter = { getCeoGoalPlan: async () => plan, declineCeoGoalDecision: async input => {
+      window.ownerDeclines.push(input);
+      plan = { ...plan, automation: { status: 'declined', reason: 'owner-declined' } };
+      return plan;
+    }, openHandoffSession: async id => { window.openedHandoff = id; } };
+    createRoot(document.getElementById('root')).render(<CeoGoalPlan adapter={adapter}
+      target={{ id: 'target-1', goal: '对外发送合成操作卡' }} agents={[]}
+      onDraftChange={() => {}} onApplied={() => {}}><button type="button">手动安排</button></CeoGoalPlan>);
+  `, async page => {
+    const decline = page.getByRole('button', { name: '不执行此交办', exact: true });
+    await decline.waitFor({ timeout: 1500 });
+    for (const name of ['手动安排', '记录答复并核对拟案范围']) {
+      if (await page.getByRole('button', { name }).count()) throw new Error('The paused proposal exposes another dispatch path');
+    }
+    await decline.click();
+    await page.getByText('你已决定不执行。原方案和会话仍可查看。', { exact: true }).waitFor({ timeout: 1500 });
+    await page.getByRole('region', { name: '原决策建议', exact: true }).waitFor({ timeout: 1500 });
+    await page.getByText('是否外发？', { exact: true }).waitFor({ timeout: 1500 });
+    await decline.waitFor({ state: 'hidden', timeout: 1500 });
+    await page.getByRole('region', { name: 'CEO 拟案会话', exact: true }).getByRole('button', { name: '打开 DSH 会话' }).click();
+    await page.waitForFunction(() => window.openedHandoff === 'planning-task' && JSON.stringify(window.ownerDeclines) === JSON.stringify([
+      { targetId: 'target-1', handoffId: 'planning-task', proposalDigest: 'current-digest' },
+    ]), null, { timeout: 1500 });
+  });
+});
+
 it('opens first workspace approval only for the still-open new submission and keeps the manual fallback', async () => {
   await withPlanPage(`
     import React from 'react';
