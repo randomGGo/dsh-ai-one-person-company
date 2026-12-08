@@ -39,6 +39,15 @@ it('opens the original task from a migrated archive only after the local Owner v
     dst = createArchiveRecoveryWorkspace({ store: target, archiveWorkspace: targetArchive, requireOwner() {}, autoUpdate: false });
     const card = source.saveCard({ title: '合成迁移项目', projectName: '合成迁移项目', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
     const old = source.createHandoff({ requestId: randomUUID(), cardId: card.id, agentId: DEFAULT_PROJECT_MANAGER_AGENT_ID, goal: '从合成资料第二段继续整理' });
+    source.db.prepare('INSERT INTO workbench_agent_model_selections(agent_id,provider_id,model_id,updated_at) VALUES(?,?,?,?)')
+      .run(DEFAULT_PROJECT_MANAGER_AGENT_ID, 'synthetic-provider-A', 'synthetic-model-A', new Date().toISOString());
+    const sourceRoute = { handoffId: old.id, provider: 'synthetic-provider-A', model: 'synthetic-model-A' };
+    const sourcePreview = source.previewNativeTextAuthorization(sourceRoute);
+    const sourceGrant = source.issueNativeTextAuthorization({ ...sourceRoute, authorizationId: randomUUID(), modelSelection: sourcePreview.modelSelection,
+      expectedPreviewDigest: sourcePreview.previewDigest({ allowArchiveExcerpts: false }), snapshotDigest: sourcePreview.snapshotDigest,
+      instructionsDigest: sourcePreview.instructionsDigest, expiresAt: Date.now() + 60000, maxModelRequests: 1, allowArchiveExcerpts: false });
+    expect(source.getNativeTextAuthorization(old.id)).toMatchObject({ authorizationId: sourceGrant.authorizationId,
+      provider: 'synthetic-provider-A', model: 'synthetic-model-A' });
     source.db.prepare(`UPDATE workbench_handoffs SET execution_status='interrupted',
       execution_session_id='source-session',execution_request_id='source-execution-request' WHERE id=?`).run(old.id);
     source.db.exec('CREATE TABLE IF NOT EXISTS workbench_context_governance(handoff_id TEXT PRIMARY KEY,version INTEGER,checkpoint_json TEXT,updated_at TEXT)');
@@ -47,11 +56,23 @@ it('opens the original task from a migrated archive only after the local Owner v
     source.db.exec('CREATE TABLE IF NOT EXISTS workbench_workflow_delivery_snapshots(id TEXT PRIMARY KEY,source_handoff_id TEXT NOT NULL,binding_json TEXT NOT NULL,files_json TEXT NOT NULL) STRICT');
     source.db.prepare('INSERT INTO workbench_workflow_delivery_snapshots VALUES(?,?,?,?)').run(randomUUID(), old.id, '{}',
       JSON.stringify([{ path: resultFile, status: 'verified', digest: createHash('sha256').update(resultText).digest('hex') }]));
-    const scopes = ['projects', 'tasks'];
+    const unknown = source.createHandoff({ requestId: randomUUID(), cardId: card.id,
+      agentId: DEFAULT_PROJECT_MANAGER_AGENT_ID, goal: '核实合成任务的未知结果' });
+    source.db.prepare("UPDATE workbench_handoffs SET execution_status='running',execution_session_id='source-session-unknown' WHERE id=?")
+      .run(unknown.id);
+    const scopes = ['projects', 'tasks', 'agents'];
     const backed = await src.actions.backupArchiveRecovery({ bindingId: a.bindingId, scopes });
     await dst.actions.restoreArchiveRecovery({ bindingId: b.bindingId, scopes, mode: 'incremental', confirmed: true,
       fingerprint: backed.manifest.fingerprint });
     expect(target.getHandoff(old.id)).toBeNull();
+    expect(target.getNativeTextAuthorization(old.id)).toBeNull();
+    const unknownEvidence = await dst.actions.readArchiveRecoveryEvidenceTask({ bindingId: b.bindingId, taskId: unknown.id });
+    expect(unknownEvidence).toMatchObject({ sourceStatus: 'running', continuationReady: false });
+    await expect(dst.actions.prepareArchiveRecoveryTaskContinuation({ bindingId: b.bindingId, taskId: unknown.id,
+      sourceBindingId: unknownEvidence.sourceBindingId, sourceManifestDigest: unknownEvidence.sourceManifestDigest,
+      expectedEvidenceDigest: unknownEvidence.evidenceDigest, sourceStoppedConfirmed: true })).rejects.toThrow('recovery-task-continuation-evidence-incomplete');
+    expect(target.getHandoff(unknown.id)).toBeNull();
+    expect(target.getNativeTextAuthorization(unknown.id)).toBeNull();
     const pending = await dst.actions.readArchiveRecoveryEvidenceTask({ bindingId: b.bindingId, taskId: old.id });
     const input = { bindingId: b.bindingId, taskId: old.id, sourceBindingId: pending.sourceBindingId,
       sourceManifestDigest: pending.sourceManifestDigest, expectedEvidenceDigest: pending.evidenceDigest };
@@ -79,6 +100,25 @@ it('opens the original task from a migrated archive only after the local Owner v
       sourceEvidence: { checkpoint: { stage: '已完成第一段', nextStep: '从第二段继续' } } });
     expect((await nextRecovery.actions.prepareArchiveRecoveryTaskContinuation(reimportInput)).id).toBe(old.id);
     expect(next.getNativeTextAuthorization(old.id)).toBeNull();
+
+    // A restored model preference conveys no runtime authorization. Start the recovered task with a fresh local selection and grant.
+    const recoveredAgentId = next.getCard(card.id).responsibleAgentId;
+    expect(next.db.prepare('SELECT provider_id,model_id FROM workbench_agent_model_selections WHERE agent_id=?').get(recoveredAgentId))
+      .toMatchObject({ provider_id: 'synthetic-provider-A', model_id: 'synthetic-model-A' });
+    next.db.prepare('UPDATE workbench_agent_model_selections SET provider_id=?,model_id=?,updated_at=? WHERE agent_id=?')
+      .run('synthetic-provider-B', 'synthetic-model-B', new Date().toISOString(), recoveredAgentId);
+    const nextRoute = { handoffId: old.id, provider: 'synthetic-provider-B', model: 'synthetic-model-B' };
+    const nextPreview = next.previewNativeTextAuthorization(nextRoute);
+    expect(nextPreview.modelSelection).toMatchObject({ selection: { provider: 'synthetic-provider-B', model: 'synthetic-model-B' } });
+    const freshGrant = { ...nextRoute, authorizationId: randomUUID(), modelSelection: nextPreview.modelSelection,
+      expectedPreviewDigest: nextPreview.previewDigest({ allowArchiveExcerpts: false }), snapshotDigest: nextPreview.snapshotDigest,
+      instructionsDigest: nextPreview.instructionsDigest, expiresAt: Date.now() + 60000, maxModelRequests: 1, allowArchiveExcerpts: false };
+    expect(next.issueNativeTextAuthorization(freshGrant)).toMatchObject({ provider: 'synthetic-provider-B', model: 'synthetic-model-B' });
+    next.queueHandoffExecution(old.id);
+    const started = next.claimNextQueuedExecution('fresh-request-B', 'fresh-session-B', old.id);
+    expect(started).toMatchObject({ id: old.id, execution: { requestId: 'fresh-request-B', sessionId: 'fresh-session-B' } });
+    expect(started.execution.sessionId).not.toBe('source-session');
+    expect(started.requestId).not.toBe(old.requestId);
   } finally {
     await src?.close(); await dst?.close(); await nextRecovery?.close();
     source.close(); target.close(); next.close();

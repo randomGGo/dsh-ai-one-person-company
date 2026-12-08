@@ -273,6 +273,81 @@ describe('Douyin observation service', () => {
     expect(reads.filter((item) => item.cardId === 'card-b')).toHaveLength(2);
   });
 
+  it('keeps project observations through disable, same-account recovery, and account replacement with separate five-field history', async () => {
+    const store = openStore();
+    const card = store.saveCard({ title: '合成抖音生命周期项目', projectName: '合成抖音生命周期项目' });
+    let clock = new Date('2026-12-09T04:00:00.000Z');
+    let accountIdentity = 'synthetic-account-a';
+    let failure = null;
+    const reads = [];
+    const reader = {
+      async read(input = {}) {
+        reads.push({ ...input });
+        if (failure) return { status: failure };
+        return {
+          status: 'ok', accountIdentity, observedAt: clock.toISOString(),
+          worksCoverage: input.latestThree ? 'latest_three_published_visible' : 'currently_rendered_cards_only',
+          works: [1, 2, 3, 4, 5].map(day => ({
+            workId: `work-${day}`, title: `合成作品 ${day}`, releaseDate: `2026-12-0${day}`, visibility: 'published',
+            metrics: { playCount: String(day * 10), followersGained: String(day), favoriteCount: String(day + 1), shareCount: String(day + 2), commentCount: String(day + 3), likeCount: '99' },
+          })),
+        };
+      },
+      resetIdentityGuard() {},
+    };
+    const service = createDouyinObservationService({ store, reader, now: () => new Date(clock) });
+    const firstProbe = await service.probeAccount({ cardId: card.id });
+    const firstBinding = service.bindAccount({ accountIdentity: firstProbe.accountIdentity, cardId: card.id, confirmed: true });
+    const firstRead = await service.refreshProjectDouyin(card.id);
+    expect(firstRead.snapshot.works.map(work => work.workId)).toEqual(['work-5', 'work-4', 'work-3']);
+    expect(firstRead.snapshot.works[0].metrics).toEqual({ playCount: '50', followersGained: '5', favoriteCount: '6', shareCount: '7', commentCount: '8' });
+    const firstSnapshotId = firstRead.snapshot.id;
+    const lastSuccessAt = service.getState(null, card.id).binding.lastSuccessAt;
+
+    service.setProjectDouyinEnabled({ cardId: card.id, enabled: false });
+    const readsAtDisable = reads.length;
+    expect((await service.refreshProjectDouyin(card.id)).status).toBe('tracking_disabled');
+    expect(reads).toHaveLength(readsAtDisable);
+    expect(service.getProjectDouyin(card.id)).toMatchObject({ disabled: true, binding: { accountIdentity, lastSuccessAt } });
+    expect(service.getProjectDouyin(card.id).history[0].id).toBe(firstSnapshotId);
+
+    service.setProjectDouyinEnabled({ cardId: card.id, enabled: true });
+    failure = 'login_required';
+    expect((await service.refreshProjectDouyin(card.id)).status).toBe('login_required');
+    expect(service.getProjectDouyin(card.id)).toMatchObject({ disabled: false,
+      binding: { accountIdentity, lastStatus: 'login_required', lastSuccessAt } });
+    expect(service.getProjectDouyin(card.id).history[0].id).toBe(firstSnapshotId);
+
+    failure = null;
+    clock = new Date('2026-12-10T04:00:00.000Z');
+    const reconnectedProbe = await service.probeAccount({ cardId: card.id });
+    const reconnected = service.bindAccount({ accountIdentity: reconnectedProbe.accountIdentity, cardId: card.id, confirmed: true });
+    expect(reconnected.accountIdentity).toBe(firstBinding.accountIdentity);
+    expect(service.listSnapshots(30, firstBinding.accountIdentity).map(item => item.id)).toEqual([firstSnapshotId]);
+    const recoveredRead = await service.refreshProjectDouyin(card.id);
+    expect(recoveredRead.status).toBe('ok');
+    expect(service.getProjectDouyin(card.id).history.filter(item => item.accountIdentity === firstBinding.accountIdentity)).toHaveLength(2);
+
+    accountIdentity = 'synthetic-account-b';
+    const changedProbe = await service.probeAccount({ cardId: card.id });
+    expect(changedProbe.accountIdentity).toBe('synthetic-account-b');
+    expect(() => service.bindAccount({ accountIdentity: changedProbe.accountIdentity, cardId: card.id, confirmed: true }))
+      .toThrow('douyin-card-already-has-account');
+    service.clearAccountBinding({ accountIdentity: firstBinding.accountIdentity, confirmed: true });
+    expect(service.getProjectDouyin(card.id)).toMatchObject({ binding: null });
+    expect(service.getProjectDouyin(card.id).history.filter(item => item.accountIdentity === firstBinding.accountIdentity)).toHaveLength(2);
+    const replacementProbe = await service.probeAccount({ cardId: card.id });
+    service.bindAccount({ accountIdentity: replacementProbe.accountIdentity, cardId: card.id, confirmed: true });
+    const replacementRead = await service.refreshProjectDouyin(card.id);
+    expect(replacementRead.snapshot.accountIdentity).toBe('synthetic-account-b');
+    const project = service.getProjectDouyin(card.id);
+    expect(project.binding.accountIdentity).toBe('synthetic-account-b');
+    expect(project.history.filter(item => item.accountIdentity === 'synthetic-account-a')).toHaveLength(2);
+    expect(project.history.filter(item => item.accountIdentity === 'synthetic-account-b')).toHaveLength(1);
+    expect(project.history.find(item => item.accountIdentity === 'synthetic-account-a').works[0].metrics)
+      .toEqual({ playCount: '50', followersGained: '5', favoriteCount: '6', shareCount: '7', commentCount: '8' });
+  });
+
   it('migrates and reopens a legacy singleton once, preserving selection, history, snapshots, drafts, and attempts', async () => {
     const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-douyin-legacy-migration-'));
     directories.push(stateDir);
