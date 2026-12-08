@@ -105,6 +105,8 @@ it('opens the latest CEO task without changing the priority filter or selecting 
           const [group, setGroup] = useState();
           return <AssignmentTasks handoffs={handoffs} attributionGoals={new Map()} goalNextSteps={new Map()}
             targets={[{ id: 'draft', goal: '还没有安排的目标' },
+              { id: 'planning', goal: '普通拟案中的目标', ceoActiveStage: 'planning' },
+              { id: 'staffing', goal: '普通查岗中的目标', ceoActiveStage: 'staffing' },
               { handoffId: unrelated.id }, { handoffId: latest.id, ceoPlanApplied: true },
               { handoffId: older.id, ceoPlanApplied: true }]}
             needsWorkflowDecision={new Set([older.id])} workflowActionChildren={new Set([child.id])}
@@ -133,6 +135,12 @@ it('opens the latest CEO task without changing the priority filter or selecting 
     await latest.press('Enter');
     expect(await page.evaluate(() => window.openedTask)).toBe('latest-root');
     expect(await page.getByRole('button', { name: /待我处理/u }).getAttribute('aria-pressed')).toBe('true');
+    await page.getByRole('button', { name: '待我处理 2', exact: true }).waitFor();
+    expect(await page.getByText('普通拟案中的目标', { exact: true }).count()).toBe(0);
+    expect(await page.getByText('普通查岗中的目标', { exact: true }).count()).toBe(0);
+    await page.getByRole('group', { name: '筛选任务状态' }).getByRole('button', { name: /进行中/u }).click();
+    await page.getByRole('button', { name: /普通拟案中的目标.*CEO 正在拟案/u }).waitFor();
+    await page.getByRole('button', { name: /普通查岗中的目标.*人事正在查岗/u }).waitFor();
     await page.getByRole('group', { name: '筛选任务状态' }).getByRole('button', { name: /已完成/u }).click();
     expect(await latest.count()).toBe(0);
     expect(await page.locator('[data-desk-handoff-id="latest-root"]').count()).toBe(1);

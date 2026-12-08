@@ -125,6 +125,8 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   expect((await read(target.id)).status).toBe('idle');
   const [first, duplicate] = await Promise.all([begin(target.id), begin(target.id)]);
   expect(first).toMatchObject({ status: 'working', progress: { phase: 'running', sessionId: expect.any(String) } });
+  expect(store.listUnassignedTargets({ includeHandoffIds: true }).find(row => row.id === target.id))
+    .toMatchObject({ ceoActiveStage: 'planning' });
   expect(duplicate.handoffId).toBe(first.handoffId);
   expect(starts).toEqual([first.handoffId]);
   await complete(first.handoffId, { kind: 'existing', reason: '沿用已有项目', cardRef: 'C1', steps: oneStep });
@@ -132,6 +134,7 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   expect(dispatched).toMatchObject({ status: 'applied', automation: { status: 'in-progress' },
     receipt: { firstTaskId: expect.any(String) }, executionProgress: { phase: 'running', sessionId: expect.any(String) } });
   expect(starts).toEqual([first.handoffId, dispatched.receipt.firstTaskId]);
+  expect(store.listUnassignedTargets({ includeHandoffIds: true }).find(row => row.id === target.id)).not.toHaveProperty('ceoActiveStage');
   expect(store.db.prepare('SELECT max_dispatches,max_model_requests FROM workbench_goal_workflow_continuations WHERE root_handoff_id=?')
     .get(dispatched.receipt.handoffId)).toMatchObject({ max_dispatches: 4, max_model_requests: 8 });
   const taskId = dispatched.receipt.firstTaskId;
@@ -692,6 +695,8 @@ it.each([false, true])('uses independent HR skill evidence and stops file work b
     missingRole: '软件开发', steps: oneStep });
   const staffing = await read(target.id);
   expect(staffing).toMatchObject({ automation: { status: 'staffing' }, staffingProgress: { phase: 'running' }, routing: { kind: 'software' } });
+  expect(store.listUnassignedTargets({ includeHandoffIds: true }).find(row => row.id === target.id))
+    .toMatchObject({ ceoActiveStage: 'staffing' });
   const hr = store.getHandoff(staffing.staffingProgress.handoffId);
   expect(hr.agentId).toBe(PREVIEW_HR_AGENT_ID);
   const prompt = buildExecutionPrompt(hr.snapshot);
@@ -709,6 +714,7 @@ it.each([false, true])('uses independent HR skill evidence and stops file work b
   await complete(hr.id, { agentRef: ref, reason: '已有专职开发者' });
   if (changed) {
     expect(await read(target.id)).toMatchObject({ automation: { status: 'needs-staffing', reason: 'staffing-scope-changed' } });
+    expect(store.listUnassignedTargets({ includeHandoffIds: true }).find(row => row.id === target.id)).not.toHaveProperty('ceoActiveStage');
     expect(store.getUnassignedTarget(target.id).cardId).toBeNull();
     expect(starts).toEqual([ceo.handoffId, hr.id]);
     return;

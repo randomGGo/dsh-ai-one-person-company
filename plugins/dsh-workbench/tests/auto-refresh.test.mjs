@@ -36,6 +36,9 @@ describe('auto refresh activation', () => {
     expect(getAutoRefreshInterval({ workspace: {
       overviewHandoffs: workspaceWith('pending').handoffs, handoffs: workspaceWith('running').handoffs,
     } })).toBe(3000);
+    expect(getAutoRefreshInterval({ workspace: { unassignedTargets: [{ ceoActiveStage: 'staffing' }] } })).toBe(3000);
+    expect(getAutoRefreshInterval({ workspace: { unassignedTargets: [{ ceoGoalProgress: { automation: { status: 'planning' },
+      progress: { phase: 'queued_paused' } } }] } })).toBeNull();
 
     controller.start();
     controller.start();

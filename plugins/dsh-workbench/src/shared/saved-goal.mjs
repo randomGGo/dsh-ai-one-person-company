@@ -2,7 +2,22 @@ export function canAssignCardAgent(agent, projectName) {
   return agent?.status === 'enabled' && (agent.projectName == null || agent.projectName === (projectName || null));
 }
 
+export function savedGoalAutomaticProgress(target) {
+  if (target.handoffId) return null;
+  const plan = target.ceoGoalProgress;
+  const active = ['queued', 'starting', 'running'];
+  if (target.ceoActiveStage === 'staffing' || plan?.automation?.status === 'staffing' && active.includes(plan.staffingProgress?.phase)) {
+    return '人事正在查岗';
+  }
+  if (target.ceoActiveStage === 'planning' || plan?.automation?.status === 'planning' && active.includes(plan.progress?.phase)) {
+    return 'CEO 正在拟案';
+  }
+  return null;
+}
+
 export function savedGoalNextStep(target, cardsById, agentsById) {
+  const automatic = savedGoalAutomaticProgress(target);
+  if (automatic) return automatic;
   if (!target.cardId) {
     if (target.attributionQuestion) return '待确认归属';
     return cardsById.size ? '待选业务卡片' : '待新建业务卡片';

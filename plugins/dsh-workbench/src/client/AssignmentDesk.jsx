@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { describeTodoActivity, taskGoalPreview, workflowStepNeedsAttention } from './workspace-navigation.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { hasReviewableTaskResult } from './task-review-evidence.mjs';
+import { savedGoalAutomaticProgress } from '../shared/saved-goal.mjs';
 import './assignment-desk.css';
 
 const taskGroups = {
@@ -161,9 +162,11 @@ export function AssignmentTasks({ handoffs, workflowActionChildren, targets, goa
     }
     return current;
   }, [reviewRequests]);
-  const rows = [...targets.filter(target => !target.handoffId).map(target => ({
-    key: 'target:' + target.id, goal: target.goal, group: 'attention', status: goalNextSteps.get(target.id), detail: '目标已保存', target,
-  })), ...handoffs.flatMap(handoff => {
+  const rows = [...targets.filter(target => !target.handoffId).map(target => {
+    const automatic = savedGoalAutomaticProgress(target);
+    return { key: 'target:' + target.id, goal: target.goal, group: automatic ? 'running' : 'attention',
+      status: automatic ?? goalNextSteps.get(target.id), detail: '目标已保存', target };
+  }), ...handoffs.flatMap(handoff => {
     if (attributionGoals.has(handoff.id)) return [];
     const review = handoff.execution?.status === 'completed' ? reviewByTask.get(handoff.id) : null;
     if (review === 'pending_user') return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '待你验收',
