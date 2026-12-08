@@ -2554,6 +2554,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     contextGovernance,
     scopedRunners,
     resolveExecutionModel: extensionProduct.resolveExecutionModel,
+    resolveExecutionRoute: extensionProduct.resolveExecutionRoute,
     resolveAdditionalAgentContext,
     getGoalWorkflowDecisionContext: (input) => goalWorkflowContinuation?.getDecisionContextForTask(input) ?? null,
     assertManualFileExecutionReady: (handoffId) => goalWorkflow.assertManualFileExecutionReady(handoffId, extensionProduct.readVerifiedWorkflowRunReports),

@@ -52,19 +52,19 @@ async function fixture() {
     store.queueHandoffExecution(task.id);
     return { id: task.id, grant };
   };
-  const call = (state, { build = previous, status = maintenance } = {}) => updateQueueCheckpoint({
-    store: resource.store, operationId, state, buildTime: build, maintenance: status,
+  const call = (state, { build = previous, status = maintenance, resolveExecutionRoute = async () => ({ provider: 'synthetic', model: 'synthetic' }) } = {}) => updateQueueCheckpoint({
+    store: resource.store, operationId, state, buildTime: build, maintenance: status, resolveExecutionRoute,
   });
-  const park = () => {
-    const plan = call('plan');
+  const park = async () => {
+    const plan = await call('plan');
     journal({ queueCheckpoint: plan });
-    expect(call('park')).toEqual(plan);
+    expect(await call('park')).toEqual(plan);
     return plan;
   };
   const settle = (plan, outcome = 'accepted') => {
     journal({ queueCheckpoint: plan, phase: 'verified', outcome });
     fs.unlinkSync(liveUpdateHoldPath(root));
-    return () => call('resume', { build: outcome === 'accepted' ? candidate : previous, status: { active: false } });
+    return (resolveExecutionRoute) => call('resume', { build: outcome === 'accepted' ? candidate : previous, status: { active: false }, resolveExecutionRoute });
   };
   return { resource, addTask, call, park, settle, operationId, journal,
     restart() { resource.store.close(); resource.store = new WorkbenchStore(root, { deferCeoStorage: true }); } };
@@ -74,45 +74,88 @@ it('parks proved pre-dispatch work across a Store restart and preserves its iden
   const f = await fixture();
   const task = f.addTask('合成升级任务');
   const prior = f.resource.store.getHandoff(task.id).execution.queue;
-  const plan = f.park();
+  const plan = await f.park();
   expect(f.resource.store.getHandoff(task.id).execution).toMatchObject({ sessionId: null, requestId: null, queue: { state: 'queued_paused', seq: prior.seq } });
   expect(f.resource.store.claimNextQueuedExecution('test-request', 'test-session')).toBe(null);
   f.restart();
   const resume = f.settle(plan);
-  expect(resume()).toEqual({ status: 'settled', resumed: 1, needsReview: 0 });
-  expect(resume()).toEqual({ status: 'settled', resumed: 0, needsReview: 0 });
+  expect(await resume()).toEqual({ status: 'settled', resumed: 1, needsReview: 0 });
+  expect(await resume()).toEqual({ status: 'settled', resumed: 0, needsReview: 0 });
   expect(f.resource.store.getHandoff(task.id).execution.queue).toMatchObject({ state: 'queued', seq: prior.seq, requestedAt: prior.requestedAt });
   expect(f.resource.store.claimNextQueuedExecution('test-request', 'test-session')?.id).toBe(task.id);
   expect(f.resource.store.claimNextQueuedExecution('second-request', 'second-session')).toBe(null);
-  expect(resume().resumed).toBe(0);
+  expect((await resume()).resumed).toBe(0);
 });
 
 it('leaves a revoked grant paused while putting back a still-authorized task after rollback', async () => {
   const f = await fixture();
   const first = f.addTask('授权已撤回');
   const second = f.addTask('仍获授权');
-  const plan = f.park();
+  const plan = await f.park();
   f.resource.store.revokeNativeTextAuthorization(first.id, first.grant.authorizationId);
   const resume = f.settle(plan, 'restored');
-  expect(resume()).toEqual({ status: 'settled', resumed: 1, needsReview: 1 });
+  expect(await resume()).toEqual({ status: 'settled', resumed: 1, needsReview: 1 });
   expect(f.resource.store.getHandoff(first.id).execution.queue.state).toBe('queued_paused');
   expect(f.resource.store.getHandoff(second.id).execution.queue.state).toBe('queued');
-  expect(resume().resumed).toBe(0);
+  expect((await resume()).resumed).toBe(0);
+});
+
+it('keeps changed or unavailable model routes on their original paused tasks without attempting dispatch', async () => {
+  const f = await fixture();
+  const changed = f.addTask('默认模型线路已变化');
+  const unavailable = f.addTask('默认模型线路不可用');
+  const valid = f.addTask('默认模型线路仍匹配');
+  const resume = f.settle(await f.park());
+  const routeChecks = [];
+  expect(await resume(async (agentId, selection) => {
+    expect(agentId).toBe(changed.grant.employeeId);
+    expect(selection).toEqual(changed.grant.modelSelection);
+    routeChecks.push(agentId);
+    if (routeChecks.length === 1) return { provider: 'changed', model: 'synthetic' };
+    if (routeChecks.length === 2) throw new Error('dsh-default-model-route-unavailable');
+    return { provider: 'synthetic', model: 'synthetic' };
+  })).toEqual({ status: 'settled', resumed: 1, needsReview: 2 });
+  expect(routeChecks).toHaveLength(3);
+  for (const task of [changed, unavailable]) {
+    expect(f.resource.store.getHandoff(task.id).execution).toMatchObject({
+      sessionId: null, requestId: null,
+      queue: { state: 'queued_paused', pauseReason: '升级后原模型线路不可用或已变化；请在原任务核对模型和授权' },
+    });
+  }
+  expect(f.resource.store.claimNextQueuedExecution('authorized-request', 'authorized-session')?.id).toBe(valid.id);
+  expect(f.resource.store.claimNextQueuedExecution('second-request', 'second-session')).toBeNull();
+  expect(await resume(async () => routeChecks.push('unexpected'))).toEqual({ status: 'settled', resumed: 0, needsReview: 0 });
+  expect(routeChecks).toHaveLength(3);
+});
+
+it('rechecks the grant after async model resolution before returning a task to the queue', async () => {
+  const f = await fixture();
+  const task = f.addTask('读模型目录期间撤回原授权');
+  const resume = f.settle(await f.park());
+  expect(await resume(async () => {
+    f.resource.store.revokeNativeTextAuthorization(task.id, task.grant.authorizationId);
+    return { provider: 'synthetic', model: 'synthetic' };
+  })).toEqual({ status: 'settled', resumed: 0, needsReview: 1 });
+  expect(f.resource.store.getHandoff(task.id).execution.queue).toMatchObject({
+    state: 'queued_paused', pauseReason: '升级后原授权需重新核对；在原任务继续',
+  });
 });
 
 it('keeps changed checkpoint identities paused with a readable review reason', async () => {
   const f = await fixture();
   const first = f.addTask('原队列绑定已变化');
   const second = f.addTask('同批任务须核对');
-  const plan = f.park();
+  const plan = await f.park();
   f.resource.store.db.prepare('UPDATE workbench_execution_queue SET scope_binding_sha256=? WHERE handoff_id=?').run('f'.repeat(64), first.id);
   const resume = f.settle(plan);
-  expect(resume()).toEqual({ status: 'settled', resumed: 0, needsReview: 2 });
+  const routeChecks = [];
+  expect(await resume(async () => routeChecks.push('unexpected'))).toEqual({ status: 'settled', resumed: 0, needsReview: 2 });
+  expect(routeChecks).toEqual([]);
   for (const task of [first, second]) {
     expect(f.resource.store.db.prepare('SELECT state,pause_reason FROM workbench_execution_queue WHERE handoff_id=?').get(task.id))
       .toMatchObject({ state: 'queued_paused', pause_reason: '升级后队列身份需重新核对；在原任务继续' });
   }
-  expect(resume()).toEqual({ status: 'settled', resumed: 0, needsReview: 0 });
+  expect(await resume()).toEqual({ status: 'settled', resumed: 0, needsReview: 0 });
 });
 
 it('requires the exact live operation for the Python backup gate and still blocks unrelated live grants', async () => {
@@ -129,7 +172,7 @@ it('requires the exact live operation for the Python backup gate and still block
     CREATE TABLE IF NOT EXISTS workbench_goal_workflow_continuations(status TEXT,expires_at INTEGER,dispatches INTEGER,max_dispatches INTEGER,model_requests INTEGER,max_model_requests INTEGER);
   `);
   f.addTask('合成原队列');
-  f.park();
+  await f.park();
   const helper = fileURLToPath(new URL('../scripts/safe-start-sqlite.py', import.meta.url));
   const inspect = (operation, flags = []) => JSON.parse(execFileSync('python',
     [helper, operation, store.databasePath, ...flags], { encoding: 'utf8', windowsHide: true }));
@@ -146,10 +189,10 @@ it('requires the exact live operation for the Python backup gate and still block
 it('leaves unsafe queues unchanged when work is still active or a prompt identity exists', async () => {
   const f = await fixture();
   const queued = f.addTask('不能自动续作的合成任务');
-  expect(() => f.call('plan', { status: { active: true, operationId: f.operationId, inFlightActions: 1 } }))
-    .toThrow('live-update-queue-checkpoint-not-quiet');
+  await expect(f.call('plan', { status: { active: true, operationId: f.operationId, inFlightActions: 1 } }))
+    .rejects.toThrow('live-update-queue-checkpoint-not-quiet');
   f.resource.store.db.prepare('UPDATE workbench_handoffs SET execution_prompt_intent_at=? WHERE id=?')
     .run(new Date().toISOString(), queued.id);
-  expect(() => f.call('plan')).toThrow('live-update-queue-checkpoint-unavailable');
+  await expect(f.call('plan')).rejects.toThrow('live-update-queue-checkpoint-unavailable');
   expect(f.resource.store.getHandoff(queued.id).execution.queue.state).toBe('queued');
 });

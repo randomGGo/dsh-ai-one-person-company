@@ -196,8 +196,9 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       this.assertPage(hostInstanceId);
       if (!input || Reflect.ownKeys(input).length !== 2 || !Object.hasOwn(input, 'operationId')
         || !Object.hasOwn(input, 'state')) throw new Error('live-update-queue-checkpoint-invalid');
-      const result = updateQueueCheckpoint({ store: this.store, operationId: input.operationId, state: input.state,
-        buildTime: (await this.getUpdateStateData()).runningBuildTime, maintenance: this.updateMaintenanceStatus() });
+      const result = await updateQueueCheckpoint({ store: this.store, operationId: input.operationId, state: input.state,
+        buildTime: (await this.getUpdateStateData()).runningBuildTime, maintenance: this.updateMaintenanceStatus(),
+        resolveExecutionRoute: this.product.resolveExecutionRoute });
       if (result.resumed > 0) await this.executor.resumeAfterUpdateMaintenance();
       return result;
     }
