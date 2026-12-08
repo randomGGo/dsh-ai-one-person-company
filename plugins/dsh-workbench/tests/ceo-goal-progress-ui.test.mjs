@@ -423,14 +423,15 @@ it('declines a major decision in one click and keeps the original CEO session ac
       proposal: { reason: '需要决定是否外发', question: '是否外发？',
         decision: { category: 'data_access', recommendation: '由用户决定', impact: '对外提供操作卡' } } };
     window.ownerDeclines = [];
+    window.declineUpdates = 0;
     const adapter = { getCeoGoalPlan: async () => plan, declineCeoGoalDecision: async input => {
       window.ownerDeclines.push(input);
       plan = { ...plan, automation: { status: 'declined', reason: 'owner-declined' } };
-      return plan;
+      throw new Error('Reply lost after the owner decision was saved');
     }, openHandoffSession: async id => { window.openedHandoff = id; } };
     createRoot(document.getElementById('root')).render(<CeoGoalPlan adapter={adapter}
       target={{ id: 'target-1', goal: '对外发送合成操作卡' }} agents={[]}
-      onDraftChange={() => {}} onApplied={() => {}}><button type="button">手动安排</button></CeoGoalPlan>);
+      onDecisionDeclined={() => window.declineUpdates++} onDraftChange={() => {}} onApplied={() => {}}><button type="button">手动安排</button></CeoGoalPlan>);
   `, async page => {
     const decline = page.getByRole('button', { name: '不执行此交办', exact: true });
     await decline.waitFor({ timeout: 1500 });
@@ -443,7 +444,8 @@ it('declines a major decision in one click and keeps the original CEO session ac
     await page.getByText('是否外发？', { exact: true }).waitFor({ timeout: 1500 });
     await decline.waitFor({ state: 'hidden', timeout: 1500 });
     await page.getByRole('region', { name: 'CEO 拟案会话', exact: true }).getByRole('button', { name: '打开 DSH 会话' }).click();
-    await page.waitForFunction(() => window.openedHandoff === 'planning-task' && JSON.stringify(window.ownerDeclines) === JSON.stringify([
+    await page.waitForFunction(() => window.declineUpdates === 1 && window.openedHandoff === 'planning-task'
+      && JSON.stringify(window.ownerDeclines) === JSON.stringify([
       { targetId: 'target-1', handoffId: 'planning-task', proposalDigest: 'current-digest' },
     ]), null, { timeout: 1500 });
   });
