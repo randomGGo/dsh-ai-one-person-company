@@ -351,6 +351,41 @@ it('declines a major decision in one click and keeps the original CEO session ac
   });
 });
 
+it('approves a verified staffing recommendation in place and leaves file permission pending', async () => {
+  await withPlanPage(`
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { CeoGoalPlan } from './CeoGoalPlan.jsx';
+    const manager = { id: 'dsh-workbench-default-org-v1-project-manager', name: '项目管理 Agent', status: 'enabled' };
+    let plan = { status: 'ready', handoffId: 'planning-task', proposalDigest: 'staffing-digest',
+      scope: { automated: true, cards: [] }, automation: { status: 'needs-staffing', approvalRole: '软件开发' },
+      proposal: { kind: 'new', projectName: '合成代码项目', title: '合成代码项目', reason: '缺少软件开发岗',
+        steps: [{ title: '编写去重脚本', acceptance: '用公开样例核对结果', executionKind: 'file_write', requiredFiles: ['dedup.py'] }] } };
+    window.approvedStaffing = [];
+    const adapter = { getCeoGoalPlan: async () => plan, createAgent: async payload => {
+      window.approvedStaffing.push(payload);
+      plan = { status: 'applied', receipt: { targetId: 'target-1', cardId: 'code', handoffId: 'original-task', firstTaskId: null },
+        automation: { status: 'needs-workspace', reason: 'needs-file-workspace' } };
+      return { id: 'hired-agent' };
+    } };
+    createRoot(document.getElementById('root')).render(<CeoGoalPlan adapter={adapter}
+      target={{ id: 'target-1', goal: '编写去重脚本' }} agents={[manager]}
+      onStaffing={() => { throw new Error('This flow should stay on the original task'); }}
+      onDraftChange={() => {}} onApplied={() => {}} />);
+  `, async page => {
+    const approval = page.getByRole('region', { name: '补岗决定', exact: true });
+    await approval.getByText(/合成代码项目.*软件开发/u).waitFor({ timeout: 1500 });
+    if (await page.evaluate(() => window.approvedStaffing.length)) throw new Error('Created an agent without explicit approval');
+    await approval.getByRole('button', { name: '批准新增 Agent 并继续', exact: true }).click({ timeout: 1500 });
+    await page.getByText('该任务需要指定文件工作区后才能继续。', { exact: true }).waitFor({ timeout: 1500 });
+    await page.waitForFunction(() => JSON.stringify(window.approvedStaffing) === JSON.stringify([{
+      requestId: 'ceo-staffing-direct-staffing-digest', name: '软件开发', projectName: '合成代码项目',
+      managerId: 'dsh-workbench-default-org-v1-project-manager', description: '编写去重脚本', deliverables: '用公开样例核对结果',
+      ceoStaffing: { targetId: 'target-1', handoffId: 'planning-task', proposalDigest: 'staffing-digest', projectName: '合成代码项目', approvalRole: '软件开发' },
+    }]), null, { timeout: 1500 });
+  });
+});
+
 it('opens first workspace approval only for the still-open new submission and keeps the manual fallback', async () => {
   await withPlanPage(`
     import React from 'react';
