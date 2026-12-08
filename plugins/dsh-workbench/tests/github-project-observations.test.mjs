@@ -147,6 +147,71 @@ test('keeps current public data and the last complete traffic snapshot when a tr
   assert.ok(requests.filter(item => !item.url.includes('/traffic/')).every(item => !item.headers.authorization));
 });
 
+test('only a new traffic snapshot can resolve the original traffic reminder', async t => {
+  const { store } = setup(t);
+  const card = store.saveCard({ title: '合成流量提醒', projectName: '合成流量提醒' });
+  const operations = createOperationsWorkspaceActions({ store, requireOwner() {} });
+  await operations.addOperatingProjectCapability({ cardId: card.id, capability: 'github' });
+  let instant = '2026-12-08T10:00:00.000Z';
+  let allowed = true;
+  const actions = createGitHubProjectObservations({ db: store.db, isOwnerAction: () => true, validateScope: () => true,
+    now: () => new Date(instant), credentialProvider: { getGitHubToken: async () => 'synthetic-traffic-credential' },
+    resolveVersion: ({ cardId }) => effectiveOperatingCapabilityVersion(store, cardId, 'github'),
+    fetchImpl: async url => url.includes('/traffic/') ? (allowed ? response({ count: 1, uniques: 1 }) : response({}, 403))
+      : response(url.includes('/releases?') || url.includes('/issues?') ? [] : repoFixture('synthetic', 'repository')),
+  });
+  const { binding_id: bindingId } = actions.bindGitHubProject({ projectId: card.id, cardId: card.id, owner: 'synthetic', repository: 'repository' });
+  const permit = enabled => actions.setGitHubTrafficPermission({ bindingId, enabled });
+  const refresh = includeTraffic => actions.refreshGitHubProject({ bindingId, includeTraffic });
+  const list = operations.listOperatingSourceAttention;
+
+  permit(true);
+  await refresh(true);
+  instant = '2026-12-08T11:00:00.000Z';
+  allowed = false;
+  await assert.rejects(refresh(true), /traffic-access-denied/);
+  const [original] = list();
+  assert.equal(original.severity, 'red');
+
+  instant = '2026-12-08T12:00:00.000Z';
+  await refresh(false);
+  assert.deepEqual(list().map(({ id, severity }) => ({ id, severity })), [{ id: original.id, severity: 'red' }]);
+
+  permit(false);
+  instant = '2026-12-08T13:00:00.000Z';
+  await refresh(false);
+  assert.deepEqual(list(), []);
+  permit(true);
+  assert.equal(list()[0].id, original.id);
+  operations.setOperatingCapabilityVersion({ cardId: card.id, capability: 'github', expectedVersion: 2, version: 1 });
+  assert.deepEqual(list(), []);
+  operations.setOperatingCapabilityVersion({ cardId: card.id, capability: 'github', expectedVersion: 1, version: 2 });
+  assert.equal(list()[0].id, original.id);
+
+  allowed = true;
+  instant = '2026-12-08T14:00:00.000Z';
+  await refresh(true);
+  const [repaired] = list();
+  assert.equal(repaired.id, original.id);
+  assert.equal(repaired.severity, 'green');
+  assert.equal(repaired.startedAt, original.startedAt);
+  assert.equal(repaired.resolvedAt, instant);
+  assert.equal(repaired.evidence.kind, 'github-traffic');
+  assert.equal(repaired.evidence.capturedAt, instant);
+  assert.equal(store.db.prepare('SELECT metric FROM workbench_github_project_observations WHERE observation_id=?')
+    .get(repaired.evidence.id).metric, 'traffic');
+  operations.setOperationsAttentionVisibility({ issueId: repaired.id, action: 'collapse' });
+  assert.equal(list()[0].visibility, 'collapse');
+  assert.deepEqual(list()[0].evidence, repaired.evidence);
+
+  allowed = false;
+  instant = '2026-12-08T15:00:00.000Z';
+  await assert.rejects(refresh(true), /traffic-access-denied/);
+  const { id, severity } = list().find(item => item.id !== repaired.id);
+  assert.equal(severity, 'red');
+  assert.deepEqual(list().map(item => item.id), [repaired.id, id]);
+});
+
 test('checks the module version and observed metrics without losing history on rollback', async t => {
   const { store, requests } = setup(t);
   const card = store.saveCard({ title: '合成模块版本', projectName: '合成模块版本' });

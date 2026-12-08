@@ -59,9 +59,19 @@ const reasons = {
   login_window_open: '请完成登录并关闭登录窗口。',
 };
 
+const repairEvidenceLabels = {
+  'github-releases': '重新读取发行数据',
+  'github-traffic': '重新读取流量数据',
+  'douyin-works': '重新读取作品快照',
+};
+
 export function sourceAttentionSummary(issue) {
-  return { ...issue, reasonCode: issue.reason, title: `${sources[issue.source]} ${issue.severity === 'green' ? '连接已恢复' : '连接待核对'}`,
-    reason: issue.severity === 'green' ? '已重新取回数据。' : reasons[issue.reason] ?? '尚未取回最新数据；可从原模块重试。' };
+  const reason = reasons[issue.reason] ?? '尚未取回最新数据；可从原模块重试。';
+  const checked = issue.severity === 'green';
+  const repair = repairEvidenceLabels[issue.evidence?.kind];
+  return { ...issue, reasonCode: issue.reason, originalReason: reason, repair,
+    title: `${sources[issue.source]} ${checked ? (repair ? '连接已恢复' : '历史修复待核对') : '连接待核对'}`,
+    reason: checked ? (repair ? `已${repair}。` : '未找到本次修复对应的取数记录。') : reason };
 }
 
 function sourceAttentionNextStep(issue) {
@@ -87,8 +97,8 @@ export function ProjectSourceAttention({ adapter, items, onChanged, onOpen }) {
   const [error, setError] = useState(false);
   if (!items.length) return null;
   return <div className="project-source-attention">
-    {visible.map(item => <section data-attention={item.severity} data-issue-id={item.id} key={item.id} aria-label={item.title}>
-      <strong>{item.severity === 'red' ? '需要你处理' : item.severity === 'yellow' ? '等待重试' : '已修复'} · {item.title}</strong>
+    {visible.map(item => <section data-attention={item.severity === 'green' && !item.repair ? 'history' : item.severity} data-issue-id={item.id} key={item.id} aria-label={item.title}>
+      <strong>{item.severity === 'red' ? '需要你处理' : item.severity === 'yellow' ? '等待重试' : item.repair ? '已修复' : '历史记录'} · {item.title}</strong>
       <p>{item.reason}</p>
       {item.severity !== 'green' && <>
         <details>
@@ -108,7 +118,10 @@ export function ProjectSourceAttention({ adapter, items, onChanged, onOpen }) {
       }}>收起</button>}
     </section>)}
     {history.length > 0 && <details><summary>查看连接修复记录</summary><ul>{history.map(item =>
-      <li key={item.id}>{item.title} · {new Date(item.resolvedAt).toLocaleString('zh-CN')}</li>)}</ul></details>}
+      <li key={item.id}><strong>{item.title}</strong> · <time dateTime={item.resolvedAt}>{new Date(item.resolvedAt).toLocaleString('zh-CN')}</time>
+        <p>{item.originalReason}</p><p>{item.reason}</p>
+        {item.evidence && <p>取数记录 <code>{item.evidence.id}</code></p>}
+      </li>)}</ul></details>}
     {error && <p role="alert">暂时无法保存状态，可重试。</p>}
   </div>;
 }

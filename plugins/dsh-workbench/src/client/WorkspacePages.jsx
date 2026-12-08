@@ -242,11 +242,13 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
   const searchInput = useRef(null);
   const projectRoot = useRef(null);
   const projectResultsId = useId();
+  const operating = useOperatingProjects(adapter);
   useEffect(() => {
     if (!operatingFocus || !projectRoot.current) return;
     const section = [...projectRoot.current.querySelectorAll('[data-operating-card]')].find(node => node.dataset.operatingCard === operatingFocus.cardId);
     if (section) {
       const source = [...section.querySelectorAll('[data-operating-source]')].find(node => node.dataset.operatingSource === operatingFocus.source);
+      if (operatingFocus.openSource && !source && operating.loading) return;
       const issue = [...section.querySelectorAll('[data-issue-id]')].find(node => node.dataset.issueId === operatingFocus.issueId);
       const target = (operatingFocus.openSource ? source : issue?.querySelector('summary')) ?? source ?? section.querySelector('h3');
       if (target?.parentElement?.tagName === 'DETAILS') target.parentElement.open = true;
@@ -254,7 +256,7 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
       target?.focus({ preventScroll: true });
       onOperatingFocusHandled?.();
     }
-  }, [operatingFocus, onOperatingFocusHandled]);
+  }, [operatingFocus, operating.loading, onOperatingFocusHandled]);
   const projectEditorFirst = useRef(null);
   const projectEditorOrigin = useRef(null);
   const projectDiscardContinue = useRef(null);
@@ -277,7 +279,6 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
   const today = useLocalToday();
   const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs, statusForTask), [handoffs, statusForTask]);
   const cardContexts = useMemo(() => cardSelectionContexts(cards), [cards]);
-  const operating = useOperatingProjects(adapter);
   const anchors = useMemo(() => new Set(operating.profiles.filter(item => item.registered).map(item => item.cardId)), [operating.profiles]);
   const projects = useMemo(() => groupCardsByProject(cards, agents, handoffs, statusForTask, anchors), [cards, agents, handoffs, statusForTask, anchors]);
   const userReviewIds = useMemo(() => new Set(reviewRequests.filter(review => review.status === 'pending_user' && review.resultBinding !== 'stale')
