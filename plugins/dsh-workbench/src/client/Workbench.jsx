@@ -26,7 +26,7 @@ import { CardRunHistory } from './CardRunHistory.jsx';
 import { canAssignWorkflowAgent, GoalWorkflowPanel } from './GoalWorkflowPanel.jsx';
 import { agentEditMatchesConfiguration, agentManagementDraftDirty, agentManagementDraftFromProfile, rebaseAgentManagementDraft } from './agent-management.mjs';
 import { activeWorkflowStepLabel, attributionHistoryIds, canAssignCardAgent, canInspectTaskContinuation, cardSelectionContexts, cardsForSearch, ceoAuthorizationPending, describeCardAssignee, describeTodoActivity, DEV_ACCEPTANCE_TAB, isIdleWorkflowRoot, pendingWorkflowDecisions, readOverviewView, savedGoalAttributionIds, saveOverviewView, taskDisplayStatus, taskGoalPreview, taskGoalText, todoActionMatchesTask, todoBadgeCount, workflowActionChildIds, workflowDecisionAppliesToTask, workflowParentLink, workspaceTabChangeBlocked } from './workspace-navigation.mjs';
-import { savedGoalNextStep } from '../shared/saved-goal.mjs';
+import { savedGoalAutomaticProgress, savedGoalNextStep } from '../shared/saved-goal.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { TaskContinuationPanel } from './TaskContinuationPanel.jsx';
 import { NativeUndispatchedRetryPanel } from './NativeUndispatchedRetryPanel.jsx';
@@ -4150,7 +4150,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const savedGoalAttribution = useMemo(() => savedGoalAttributionIds(todoHandoffs, workspace.unassignedTargets, attributionTasksWithActions),
     [todoHandoffs, workspace.unassignedTargets, attributionTasksWithActions]);
   const pendingTargetRows = workspace.unassignedTargets.filter(item => !item.handoffId);
-  const goalsToArrange = pendingTargetRows.length;
+  const goalsToArrange = pendingTargetRows.filter(item => !savedGoalAutomaticProgress(item)).length;
   const workflowActionChildren = useMemo(() => workflowActionChildIds(visibleTodoHandoffs, workspace.workflowTaskRelations, activeWorkflowByTask),
     [visibleTodoHandoffs, workspace.workflowTaskRelations, activeWorkflowByTask]);
   const pendingCount = useMemo(() => goalsToArrange + todoBadgeCount(
@@ -4449,7 +4449,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     <button className="unassigned-target-goal saved-goal-row" type="button" disabled={todoBusy || editingCard}
       onClick={() => openGoalFromTaskList(item.id)}>
       <strong>{item.goal}</strong>
-      <span>{item.handoffId ? '查看安排' : '继续安排'}</span>
+      <span>{item.handoffId ? '查看安排' : savedGoalAutomaticProgress(item) ?? '继续安排'}</span>
     </button>
   </li>;
   const viewCompletedDeskTasks = () => {
@@ -5431,13 +5431,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </details>}
           </li>;
         })()}</ul></section> : workspace.unassignedTargets.length > 0 && <section className="unassigned-targets todo-unassigned-targets" aria-label="目标归属记录">
-          {goalsToArrange > 0 && <details open={savedTargetsOpen && !todoDetailActive} onToggle={event => {
+          {pendingTargetRows.length > 0 && <details open={savedTargetsOpen && !todoDetailActive} onToggle={event => {
             if (event.target === event.currentTarget && !todoDetailActive) setSavedTargetsOpen(event.currentTarget.open);
           }}>
-            <summary><b>待安排</b> <small>{goalsToArrange} 项</small></summary>
+            <summary><b>{pendingTargetRows.length === goalsToArrange ? '待安排' : '尚未派发'}</b> <small>{pendingTargetRows.length} 项</small></summary>
             <ul className="saved-goal-list">{pendingTargetRows.map(renderTaskGoalRow)}</ul>
           </details>}
-          {workspace.unassignedTargets.length > goalsToArrange && <details>
+          {workspace.unassignedTargets.length > pendingTargetRows.length && <details>
             <summary>已安排的目标</summary>
             <ul className="saved-goal-list">{workspace.unassignedTargets.filter(item => item.handoffId).map(renderTaskGoalRow)}</ul>
           </details>}

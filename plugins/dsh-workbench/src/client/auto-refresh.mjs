@@ -8,6 +8,8 @@
  * - 定时器与清理函数均可注入，测试不需要真实计时器或浏览器。
  */
 
+import { savedGoalAutomaticProgress } from '../shared/saved-goal.mjs';
+
 /** 视为"需要自动刷新"的状态。interrupted 只查询，不恢复。 */
 const ACTIVE_EXECUTION_STATUSES = ['starting', 'running', 'interrupted', 'queued'];
 
@@ -19,6 +21,7 @@ const MAX_ERROR_TEXT = 140;
 
 export function getAutoRefreshInterval({ workspace, preview = false } = {}) {
   if (preview || !workspace) return null;
+  if (workspace.unassignedTargets?.some(savedGoalAutomaticProgress)) return DEFAULT_POLL_INTERVAL_MS;
   // A native start updates the loaded task before the overview projection is refreshed.
   const handoffs = [workspace.overviewHandoffs, workspace.handoffs].filter(Array.isArray).flat();
   const expiry = workspace.workspaceAuthorizationExpiresAt;

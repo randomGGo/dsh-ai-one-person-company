@@ -2796,6 +2796,16 @@ export class WorkbenchStore {
     ) AS attribution_handoff_ids, EXISTS(
       SELECT 1 FROM workbench_ceo_goal_plans plan WHERE plan.target_id=target.id AND plan.receipt_json IS NOT NULL
     ) AS ceo_plan_applied, (
+      SELECT CASE
+        WHEN staffing.execution_status IN ('queued','starting','running') THEN 'staffing'
+        WHEN planner.execution_status IN ('queued','starting','running') THEN 'planning'
+      END FROM workbench_ceo_goal_automation automation
+      JOIN workbench_ceo_goal_plans plan ON plan.target_id=automation.target_id AND plan.handoff_id=automation.plan_handoff_id
+      JOIN workbench_handoffs planner ON planner.id=plan.handoff_id
+      LEFT JOIN workbench_handoffs staffing ON staffing.id=automation.staff_handoff_id
+      WHERE automation.target_id=target.id AND plan.target_revision=target.revision
+        AND plan.receipt_json IS NULL AND automation.pause_reason IS NULL AND link.handoff_id IS NULL
+    ) AS ceo_active_stage, (
       SELECT automation.pause_reason FROM workbench_ceo_goal_automation automation
       JOIN workbench_ceo_goal_plans plan ON plan.target_id=automation.target_id AND plan.handoff_id=automation.plan_handoff_id
       WHERE plan.target_id=target.id AND plan.receipt_json IS NOT NULL
@@ -2812,6 +2822,7 @@ export class WorkbenchStore {
         const attributionHandoffIds = JSON.parse(row.attribution_handoff_ids);
         return { ...target, handoffId: row.handoff_id, attributionHandoffId: attributionHandoffIds[0] ?? null, attributionHandoffIds,
           ...(row.ceo_plan_applied && { ceoPlanApplied: true }),
+          ...(row.ceo_active_stage && { ceoActiveStage: row.ceo_active_stage }),
           ...(row.ceo_pause_reason === 'needs-file-workspace' && { ceoWorkspaceRequired: true }),
           ...(row.ceo_pause_reason === 'execution-budget' && { ceoBudgetRequired: true }),
           ...(row.ceo_pause_reason && row.ceo_continuation_issued && { ceoContinuationIssued: true }) };
