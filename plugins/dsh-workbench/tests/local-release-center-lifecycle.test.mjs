@@ -645,6 +645,28 @@ describe('LocalReleaseCenter update lifecycle', () => {
     } finally { await context.close(); }
   });
 
+  it('shows the interrupted task and opens it for review from the update center', async () => {
+    const task = { handoffId: 'synthetic-interrupted-aa53bbcd', cardId: 'synthetic-card', queueState: 'claimed', executionStatus: 'interrupted' };
+    const initial = { channel: 'stable', operationStatus: 'idle', maintenance: { active: false } };
+    const states = new Map([['interrupted-receipt', initial]]);
+    const { context, page } = await createHarness(states);
+    try {
+      await page.exposeFunction('readInterruptedUpdateStatus', () => {
+        states.set('interrupted-receipt', { ...initial, maintenance: { ...initial.maintenance, queuedHandoffs: [task] } });
+        return { status: 'cancelled', reason: 'live-update-workspace-not-ready' };
+      });
+      await page.evaluate(() => {
+        const adapter = window.makeReleaseAdapter('interrupted-receipt');
+        adapter.liveUpdate = { getStatus: window.readInterruptedUpdateStatus };
+        window.mountReleaseCenter(adapter, true, (value) => { window.openedOriginalTask = value; });
+      });
+      await expectText(page.locator('.release-update-stage [role="status"]'), '请打开下方中断的原任务核对执行结果');
+      await page.getByText('执行中断，请核对原会话结果', { exact: true }).waitFor();
+      await page.getByRole('button', { name: '打开原任务 · aa53bbcd' }).click();
+      expect(await page.evaluate(() => window.openedOriginalTask)).toEqual(task);
+    } finally { await context.close(); }
+  });
+
   it('distinguishes the running Host, retained stage, and rejected package requirements', async () => {
     const receipt = { manifestSha256: 'a'.repeat(64), zipSha256: 'b'.repeat(64) };
     const staged = { version: '1.1.0', channel: 'stable', receivedAt: '2026-11-16T03:00:00.000Z', archiveDigest: `sha256:${receipt.zipSha256}`,

@@ -112,6 +112,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const visibleUpdateState = updateStateAdapter === adapter ? updateState : null;
   const maintenance = visibleUpdateState?.maintenance;
   const queuedTasks = maintenance?.queuedHandoffs ?? maintenance?.execution?.queuedHandoffs ?? [];
+  const needsTaskReview = queuedTasks.some(task => task.queueState === 'claimed' && task.executionStatus === 'interrupted');
   const retryTime = Date.parse(visibleUpdateState?.releaseRetryAt);
   const waitingToRetry = retryTime > Date.now();
   useEffect(() => {
@@ -654,11 +655,13 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         </div>}
         {active && adapter.liveUpdate && <LiveUpdateControls connection={adapter.liveUpdate} candidate={liveCandidate}
           clientBuildTime={builtAt} disabled={updateControlsDisabled} compactBeforeInstall
-          operationRequest={liveUpdateRequest} onOpenRecoveryGuide={openRecoveryGuide} />}
-        {onOpenUpdateQueueTask && queuedTasks.length > 0 && <details className="release-options">
+          operationRequest={liveUpdateRequest} onOpenRecoveryGuide={openRecoveryGuide}
+          onReviewTasks={refreshUpdateState} needsTaskReview={needsTaskReview} />}
+        {onOpenUpdateQueueTask && queuedTasks.length > 0 && <details className="release-options" open={needsTaskReview || undefined}>
           <summary>排队和暂停的原任务</summary>
           <ul>{queuedTasks.map(task => <li key={task.handoffId}>
-            <span>{task.queueState === 'queued' ? '排队中' : '已暂停'}</span>{' '}
+            <span>{task.queueState === 'claimed' ? '执行中断，请核对原会话结果'
+              : task.queueState === 'queued' ? '排队中' : '已暂停'}</span>{' '}
             <button type="button" className="button" disabled={maintenance?.active || updateBusy}
               onClick={event => onOpenUpdateQueueTask(task, event.currentTarget)}>打开原任务 · {task.handoffId.slice(-8)}</button>
           </li>)}</ul>

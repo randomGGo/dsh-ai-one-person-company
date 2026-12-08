@@ -26,7 +26,8 @@ export function readUpdateMaintenanceQueueHandoffs(db) {
       h.execution_prompt_intent_at,h.execution_prompt_intent_session_id,h.execution_prompt_intent_request_id,
       h.execution_prompt_intent_authorization_id
     FROM workbench_execution_queue q JOIN workbench_handoffs h ON h.id=q.handoff_id
-    WHERE q.state IN ('queued','queued_paused') ORDER BY q.state='queued' DESC,q.seq LIMIT 50`).all().map((row) => ({
+    WHERE q.state IN ('queued','queued_paused') OR (q.state='claimed' AND h.execution_status='interrupted')
+    ORDER BY CASE q.state WHEN 'claimed' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,q.seq LIMIT 50`).all().map((row) => ({
       handoffId: row.handoffId,
       cardId: row.cardId,
       queueSeq: row.queueSeq,

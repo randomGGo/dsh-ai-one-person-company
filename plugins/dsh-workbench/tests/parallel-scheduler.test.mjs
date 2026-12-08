@@ -203,6 +203,23 @@ describe('managed task concurrency', () => {
     await executor.dispose();
   });
 
+  it('lists an interrupted claimed task for review without treating a running task as paused', async () => {
+    const { store } = openStore({ syntheticExecutionIsolation: () => true });
+    store.setExecutionConcurrency(2);
+    const running = await createHandoff(store, 'maintenance-running');
+    const interrupted = await createHandoff(store, 'maintenance-interrupted');
+    store.queueHandoffExecution(running.id);
+    store.queueHandoffExecution(interrupted.id);
+    expect(store.claimNextQueuedExecution(randomUUID(), randomUUID(), running.id)?.id).toBe(running.id);
+    store.markHandoffRunning(running.id);
+    expect(store.claimNextQueuedExecution(randomUUID(), randomUUID(), interrupted.id)?.id).toBe(interrupted.id);
+    store.failHandoffExecution(interrupted.id, 'synthetic-interruption', 'interrupted');
+
+    expect(readUpdateMaintenanceQueueHandoffs(store.db)).toEqual([expect.objectContaining({
+      handoffId: interrupted.id, cardId: interrupted.cardId, queueState: 'claimed', executionStatus: 'interrupted',
+    })]);
+  });
+
   it('reports why the scheduler stopped on the bound queue head and clears obsolete evidence', async () => {
     const { store } = openStore({ syntheticExecutionIsolation: () => true });
     const running = await createHandoff(store, 'running-at-capacity');
