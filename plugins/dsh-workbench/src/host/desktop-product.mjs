@@ -1,6 +1,7 @@
 import { createStaffingTemplateProposals } from './staffing-template-proposals.mjs';
 import { createRecoveredReviewReworkState, createRecoveredReviewRework, createRecoveredReviewReworkApproval, createRecoveredReviewReworkReservation, createRecoveredReviewReworkActivationPreview, createRecoveredReviewReworkActivation, createRecoveredReviewReworkRevocation } from './recovered-review-rework.mjs';
 import { createAgentTemplateService } from './agent-template-service.mjs';
+import { createGitHubUpgradeActions } from './github-upgrade.mjs';
 import { createGoalWorkflowService } from './goal-workflow.mjs';
 import { createWorkflowFileDeliveryInspector } from './workflow-file-delivery.mjs';
 import { createGoalWorkflowContinuation } from './goal-workflow-continuation.mjs';
@@ -754,6 +755,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   let executionProjectDirectoryPicker = null;
   let executionProjectPickerActive = false;
   const archiveIdentity = new AsyncLocalStorage();
+  const githubUpgradeActions = createGitHubUpgradeActions({ store,
+    isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL });
   const archiveStatePath = path.join(stateDir, 'archive-governance.sqlite3');
   const attachedArchive = store.db.prepare('PRAGMA database_list').all().find(({ name }) => name === 'archive_governance');
   if (attachedArchive && path.resolve(attachedArchive.file) !== archiveStatePath) throw new Error('archive-governance-database-conflict');
@@ -2238,7 +2241,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     await extensionProduct.close?.();
     throw new Error('duplicate-desktop-product-action');
   }
-  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions, ...ceoGoalPlanning, ...projectWorkspace.actions,
+  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions, ...ceoGoalPlanning, ...projectWorkspace.actions, ...githubUpgradeActions,
     listTaskModelRequestReceipts(...args) {
       const identity = archiveIdentity.getStore();
       if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('task-model-receipts-owner-required');
@@ -2548,7 +2551,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       for (const method of ['checkArchiveStructure', 'previewArchiveConnection', 'syncArchiveCards']) ownerMethods.add(method);
       for (const method of Object.keys(archiveHealthActions)) ownerMethods.add(method);
       for (const method of Object.keys(archiveBatchActions)) ownerMethods.add(method);
-      for (const method of [...Object.keys(ceoGoalPlanning), ...Object.keys(projectWorkspace.actions)]) ownerMethods.add(method);
+      for (const method of [...Object.keys(ceoGoalPlanning), ...Object.keys(projectWorkspace.actions), ...Object.keys(githubUpgradeActions)]) ownerMethods.add(method);
       for (const method of ['listArchivedCards', 'setCardArchived', 'listArchivedTasks', 'readArchivedTask', 'changeTaskArchive']) ownerMethods.add(method);
       for (const method of ['listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback']) ownerMethods.add(method);
       if (!Array.isArray(args)) throw new Error('owner-product-action-invalid');

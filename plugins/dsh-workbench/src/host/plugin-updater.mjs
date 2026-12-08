@@ -400,13 +400,17 @@ async function readMatchingStageArchive(inspected, digest, size) {
   return `sha256:${sha256(bytes)}` === digest ? bytes : null;
 }
 
-async function readTaggedRelease(fetchImpl, tag, channel, signal, responses, assetName) {
+export async function readGitHubReleaseByTag(tag, { fetchImpl, signal, responses }) {
   const response = await requestRelease(fetchImpl, releaseApi(`/tags/${encodeURIComponent(tag)}`), {
     signal, redirect: 'error', headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
   });
   responses?.add(response);
   if (response.url && new URL(response.url).hostname !== 'api.github.com') throw new Error('update-release-origin-mismatch');
-  const release = validateReleaseMetadata(safeJson(await readResponseBytes(response, 1024 * 1024, signal)), channel, assetName);
+  return safeJson(await readResponseBytes(response, 1024 * 1024, signal));
+}
+
+async function readTaggedRelease(fetchImpl, tag, channel, signal, responses, assetName) {
+  const release = validateReleaseMetadata(await readGitHubReleaseByTag(tag, { fetchImpl, signal, responses }), channel, assetName);
   if (release.tag !== tag) throw new Error('update-release-metadata-mismatch');
   return release;
 }

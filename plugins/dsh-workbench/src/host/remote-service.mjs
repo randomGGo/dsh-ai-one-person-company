@@ -11,6 +11,7 @@ const OVERVIEW_SUMMARY_PREVIEW_LENGTH = 400;
 const WORKSPACE_READ_ACTIONS = new Set([
   'getWorkspaceOverview', 'getWorkspaceDetail', 'getWorkspaceTaskHistory', 'getTaskHistoryEntry', 'getExecutionPermissionRequest',
   'getOrganizationCatalog', 'getModelTrialState', 'getOverviewResultSummaries', 'getPersonalArchiveCreateReceipt', 'listArchivedTasks', 'readArchivedTask',
+  'listGitHubUpgradeReleases', 'getGitHubUpgradeChecklist',
 ]);
 const validWorkspaceRevision = (revision) => typeof revision === 'string'
   && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision);
@@ -49,6 +50,7 @@ function overviewHandoff(handoff) {
     diagnostic, result, modelSelection, telemetry } = execution;
   return {
     id, cardId, agentId, goal, createdAt,
+    ...(handoff.githubUpgradeStatus ? { githubUpgradeStatus: handoff.githubUpgradeStatus } : {}),
     ...(snapshot?.ceoPlanScope || snapshot?.ceoStaffingScope ? { ceoGoalPlanning: true } : {}),
     snapshot: {
       ...(snapshot?.purpose === 'query' ? {

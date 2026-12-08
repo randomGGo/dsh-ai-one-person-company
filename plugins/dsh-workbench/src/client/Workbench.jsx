@@ -4,6 +4,8 @@ import { formatLocalDateTime as formatDate } from '../shared/local-dates.mjs';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import pluginPackage from '../../package.json';
 
+import { GitHubUpgradeChecklist } from './GitHubUpgrade.jsx';
+import { GITHUB_UPGRADE_STATUS } from '../shared/github-upgrade.mjs';
 import { TaskFailureSummary } from './TaskFailureSummary.jsx';
 import { TaskNumberControl } from './TaskNumberControl.jsx';
 import { CardDeleteControl } from './CardDeleteControl.jsx';
@@ -788,6 +790,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, [activeTab, readingAgentCardHistory, graphAgentJourney]);
   const [overviewProjectSearch, setOverviewProjectSearch] = useState('');
   const [projectCycleViews, setProjectCycleViews] = useState({});
+  const [githubUpgradeRevision, setGitHubUpgradeRevision] = useState(0);
+  const updateGitHubUpgradeStatus = (handoffId, status) => {
+    const update = (list) => list.map(task => task.id === handoffId ? { ...task, githubUpgradeStatus: status } : task);
+    setWorkspace(old => ({ ...old, handoffs: update(old.handoffs),
+      ...(old.overviewHandoffs ? { overviewHandoffs: update(old.overviewHandoffs) } : {}) }));
+    setGitHubUpgradeRevision(revision => revision + 1);
+  };
   const [overviewTaskReturn, setOverviewTaskReturn] = useState(null);
   const isProjectPilotHandoff = (handoff) => workspace.projectPilotCapability
     && handoff?.cardId === workspace.projectPilotCapability.cardId
@@ -807,12 +816,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       return pendingActions ? '待文本授权 / 其他动作待审批' : '待文本授权';
     })() : formatExecutionStatus(status, handoff));
   const overviewExecutionStatus = (status, handoff) => {
+    if (handoff?.githubUpgradeStatus) return GITHUB_UPGRADE_STATUS[handoff.githubUpgradeStatus];
     const displayStatus = statusForTask(handoff);
     if (displayStatus === 'awaiting_acceptance') return '待用户终验';
     if (displayStatus === 'completed' && handoff.execution?.status === 'pending') return '工作流已完成';
     return executionStatus(status, handoff);
   };
-  const cardExecutionStatus = (status, handoff) => statusForCardTask(handoff) === 'workflow_followup'
+  const cardExecutionStatus = (status, handoff) => !handoff?.githubUpgradeStatus && statusForCardTask(handoff) === 'workflow_followup'
     ? activeWorkflowStepLabel(activeWorkflowByTask.get(handoff.id)) ?? overviewExecutionStatus(status, handoff)
     : overviewExecutionStatus(status, handoff);
 
@@ -2928,7 +2938,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     options = { returnOrigin: captureDetailOrigin(options?.trigger), overviewTaskView: fromOverviewRow ? overviewView : undefined, ...options };
     const open = (handoff, cards, detailWorkspace) => {
       let navigation = options;
-      if (fromOverviewRow || fromDesk) {
+      if ((fromOverviewRow || fromDesk) && !handoff.githubUpgradeStatus) {
         const deliveryList = detailWorkspace?.pendingDeliveryAcceptances;
         const workflowIds = detailWorkspace?.completedWorkflowHandoffIds;
         const activeSteps = detailWorkspace?.activeWorkflowSteps;
@@ -4750,7 +4760,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const currentTaskHistory = todoTaskHeading
     ? [...visibleHistory].sort((left, right) => Number(right.id === selectedHandoffId) - Number(left.id === selectedHandoffId))
     : visibleHistory;
-  const showEvidenceShortcut = Boolean(todoTaskHeading && selectedTask && !selectedQuestion);
+  const showEvidenceShortcut = Boolean(todoTaskHeading && selectedTask && !selectedQuestion && !selectedTask.githubUpgradeStatus);
   const otherHistoryCount = todoTaskHeading ? selectedHandoffs.filter(({ id }) => id !== selectedHandoffId).length : 0;
   const historyLabel = selectedCard ? '同卡交办记录' : '普通问答记录';
   const CardContext = todoTaskHeading ? 'details' : 'div';
@@ -4922,7 +4932,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const acceptanceQueue = activeTab === 'todo' && !guidedTarget && !composerOpen && taskAcceptanceOpen;
   const onOverview = activeTab === 'overview';
   return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
-    {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
+    {preview && adapter.persistentPreview && <p className="preview-banner">{adapter.githubTrial
+      ? 'GitHub 流程试用 · GitHub 发行来自公开仓库，任务保存在独立试用库。'
+      : '模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。'}</p>}
     <header className="workbench-head workbench-command-header wb-ui-surface">
       <div className="workbench-brand">
         <svg className="command-brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -5153,7 +5165,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           returnedTask={overviewTaskReturn?.view === 'list' ? overviewTaskReturn : null} onDismissReturnedTask={() => setOverviewTaskReturn(null)}
         /></div>}
         {projectOverviewVisited && <div ref={overviewProjectPane} className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
-          cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={openCardDetails} onViewHandoff={viewOverviewHandoff}
+          adapter={adapter} githubUpgradeRevision={githubUpgradeRevision} cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={openCardDetails} onViewHandoff={viewOverviewHandoff}
           displayGoals={attributionGoals}
           projectProgress={workspace.projectProgress} onSaveProjectProgress={saveProjectProgress} onProjectProgressDraftDirtyChange={setProjectProgressDraftDirty}
           cycleViews={projectCycleViews} onCycleViewChange={(key, changes) => setProjectCycleViews(old => ({
@@ -5571,11 +5583,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               busy={todoBusy || hasUnsavedDraft} onChange={changeTaskLifecycle} />}
           <button className="button" disabled={busy} onClick={closeDetails} type="button">
             {canReturnToCardHistory ? (cardHistoryReturnCard ? '返回卡片运行历史' : cardHistoryFallbackLabel)
+              : selectedTask?.githubUpgradeStatus && overviewTaskOrigin?.section === 'project' ? '返回项目总览'
               : overviewTaskOrigin ? overviewTaskReturnLabel : acceptanceQueue ? '返回验收' : todoTaskHeading ? '返回待办' : '关闭详情'}
           </button>
         </div>}</div>
         {taskReadFromDetail && taskReadNotice}
-        {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
+        {todoTaskHeading && selectedTask?.githubUpgradeStatus && typeof adapter.getGitHubUpgradeChecklist === 'function' &&
+          <GitHubUpgradeChecklist key={`github-upgrade-${selectedTask.id}`} adapter={adapter} handoff={selectedTask} formatDate={formatDate} onDecision={updateGitHubUpgradeStatus} />}
+        {todoTaskHeading && selectedTask && !selectedTask.githubUpgradeStatus && <section className="task-first-actions" aria-label="当前任务进展">
           {selectedTaskStartUnconfirmed ? nativeStartCheck(selectedTask) : <>
             <p role="status"><b>{selectedLaunchStage?.label ?? (checkAuthorization && !selectedQuestion && !activeWorkflowShortcut && !arrangeSelectedAssignment
               ? '待执行授权' : selectedTaskActivity?.label ?? selectedTaskStatus)}</b>
@@ -5630,7 +5645,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {renderTaskSession(selectedTask)}
           {activeSessionTasks.map(({ task, label, agentRole }) => renderTaskSession(task, label, agentRole))}
         </section>}
-        {todoTaskHeading && selectedTask && (selectedCeoTarget && typeof adapter.getCeoGoalPlan === 'function'
+        {todoTaskHeading && selectedTask && !selectedTask.githubUpgradeStatus && (selectedCeoTarget && typeof adapter.getCeoGoalPlan === 'function'
           ? <CeoTaskTokenUsage key={selectedTask.id} adapter={adapter} targetId={selectedCeoTarget.id} handoffId={selectedTask.id} />
           : <TaskTokenUsage handoff={selectedTask} onOpen={event => focusTaskShortcut('telemetry', event.currentTarget)} />)}
         {selectedQueryConversation}
@@ -5874,7 +5889,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 {preview ? '预览不连接 DSH，不能刷新执行状态' : sessionReadback?.action ?? '只读追读既有 Session'}
               </button>
             </div>}
-            {historyOpen && (detailMissing
+            {historyOpen && item.githubUpgradeStatus && !hasFirstActions && <button className="button" type="button" onClick={event =>
+              viewOverviewHandoff(item, { trigger: event.currentTarget, expectedCardId: item.cardId })}>查看升级验收单</button>}
+            {historyOpen && !item.githubUpgradeStatus && (detailMissing
               ? !(sessionReadback && canFollowSession) && <div className="history-read-feedback">
                 {historyRead?.status === 'loading' && <p className="empty" role="status">正在读取任务详情…</p>}
                 {historyRead?.status === 'failed' && <p className="notice notice-error" role="alert">{historyRead.error}</p>}

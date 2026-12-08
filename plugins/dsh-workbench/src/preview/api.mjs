@@ -16,6 +16,7 @@ import { ensurePreviewCompanyRoles } from '../host/preview-company-roles.mjs';
 import { createLocalTextExecution } from './local-text-execution.mjs';
 import { createArchiveMaintenanceService } from '../host/archive-maintenance.mjs';
 import { createDouyinObservationService } from '../host/douyin-observation.mjs';
+import { createGitHubUpgradeActions } from '../host/github-upgrade.mjs';
 import { createReferenceSuggestions } from '../host/reference-suggestions.mjs';
 import { createUnassignedTargetHandoffService } from '../host/unassigned-target-handoff.mjs';
 import { createWorkflowExecutionAuthorizer } from '../host/workflow-execution-authorization.mjs';
@@ -85,7 +86,7 @@ function seedPreviewStore(store, fixture) {
   });
 }
 
-export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archiveWorkspaceFactory, stateDir = path.join(root, '.work', 'dsh-web-preview-data'), modelAdapter = null, modelConfigError = null, archiveSummaryRunnerFactory, localTextExecutionEnv = process.env, localTextRequestJson, archiveWriterFactory = null, douyinObservationReader = null, projectPilot = false }) {
+export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archiveWorkspaceFactory, stateDir = path.join(root, '.work', 'dsh-web-preview-data'), modelAdapter = null, modelConfigError = null, archiveSummaryRunnerFactory, localTextExecutionEnv = process.env, localTextRequestJson, archiveWriterFactory = null, douyinObservationReader = null, projectPilot = false, githubUpgradeFetch = globalThis.fetch }) {
   if (!path.isAbsolute(stateDir)) throw new Error('preview-state-dir-must-be-absolute');
   fs.mkdirSync(stateDir, { recursive: true });
   let isolationHandoffId = null;
@@ -96,6 +97,7 @@ export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archive
   let goalWorkflow = null;
   const authorizeWorkflowExecution = createWorkflowExecutionAuthorizer({ store, getGoalWorkflow: () => goalWorkflow });
   const archiveWorkspace = projectPilot ? null : archiveWorkspaceFactory?.({ store, stateDir }) ?? null;
+  const githubUpgradeActions = projectPilot ? {} : createGitHubUpgradeActions({ store, isOwnerAction: () => true, fetchImpl: githubUpgradeFetch });
   const referenceSuggestions = projectPilot ? null : createReferenceSuggestions({ store, archiveWorkspace, isOwnerAction: () => true });
   const referenceActions = new Map([
     ['listReferenceSuggestions', referenceSuggestions?.list],
@@ -217,6 +219,16 @@ export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archive
 
   async function call(method, args, invocation = null) {
     if (!Array.isArray(args)) throw new Error('preview-api-arguments-invalid');
+    if (Object.hasOwn(githubUpgradeActions, method)) {
+      const needsInput = !['listGitHubUpgradeReleases', 'refreshGitHubUpgradeRelease'].includes(method);
+      if (invocation !== sameOriginPreviewInvocation || args.length !== Number(needsInput)
+        || (needsInput && (!args[0] || typeof args[0] !== 'object' || Array.isArray(args[0])))) throw new Error('same-origin-preview-required');
+      return githubUpgradeActions[method](...args);
+    }
+    if (method === 'getHandoff') {
+      if (invocation !== sameOriginPreviewInvocation || args.length !== 1 || typeof args[0] !== 'string') throw new Error('same-origin-preview-required');
+      return store.getHandoff(args[0]);
+    }
     if (referenceActions.has(method)) {
       if (invocation !== sameOriginPreviewInvocation || !referenceSuggestions || args.length !== 1) throw new Error('same-origin-preview-required');
       return referenceActions.get(method)(args[0]);

@@ -1,4 +1,4 @@
-export function createPersistentPreviewAdapter(fixtureAdapter) {
+export function createPersistentPreviewAdapter(fixtureAdapter, { githubTrial = false } = {}) {
   const persistent = new Set([
     'getWorkspace', 'getCard', 'listCardLinks', 'listMetricHistory', 'saveCard', 'saveMetric', 'deleteCard',
     'createAgent', 'updateAgent', 'deleteAgent', 'saveProjectProgress', 'createHandoff', 'getHandoffCreateReceipt', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'addCardLink', 'removeCardLink',
@@ -20,12 +20,15 @@ export function createPersistentPreviewAdapter(fixtureAdapter) {
     'openDouyinLogin', 'probeDouyinAccount', 'bindDouyinAccount', 'clearDouyinAccountBinding', 'enableDouyinTracking',
     'disableDouyinTracking', 'setDouyinSelectedWork', 'syncDouyinObservation', 'syncDouyinObservationIfDue',
     'importDouyinObservation',
+    'getHandoff', 'listGitHubUpgradeReleases', 'refreshGitHubUpgradeRelease', 'createGitHubUpgradeHandoff',
+    'getGitHubUpgradeChecklist', 'saveGitHubUpgradeCheck', 'decideGitHubUpgradeChecklist',
     'listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback',
     'createDouyinVideoHandoffDraft', 'createDouyinVideoTrialRecord', 'updateDouyinVideoHandoffDraft', 'createDouyinDraftHandoff',
   ]);
   return new Proxy(fixtureAdapter, {
     get(target, property) {
       if (property === 'persistentPreview') return true;
+      if (property === 'githubTrial') return githubTrial === true;
       if (typeof property !== 'string' || !persistent.has(property)) return Reflect.get(target, property);
       return async (...args) => {
         const response = await fetch(`/__preview-api/${property}`, {

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { GitHubProjectRelease } from './GitHubUpgrade.jsx';
 import { AgentManagement } from './AgentManagement.jsx';
 import { AgentLocalTextModel } from './AgentLocalTextModel.jsx';
 import { AgentDshModel } from './AgentDshModel.jsx';
@@ -18,7 +19,7 @@ import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './dai
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
 import { emptyProjectProgress, PROJECT_BUSINESS_STATUS_LABELS, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
 import { digestReviewResultInBrowser } from '../shared/review-result-binding.mjs';
-import { displayCardDescription } from '../shared/default-organization.mjs';
+import { ACTIVE_PROJECT_NAME, displayCardDescription } from '../shared/default-organization.mjs';
 import { EXECUTION_PERMISSION_SIDE_EFFECTS, EXECUTION_PERMISSION_TOOLS, isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { explainExecutionPermissionDecision } from '../shared/execution-permission-explanation.mjs';
 import { MODEL_TRIAL_PROMPT, MODEL_TRIAL_PROMPT_ID } from '../shared/model-trial.mjs';
@@ -232,7 +233,7 @@ function OverviewTaskReturnNotice({ task, cards, handoffs, displayGoals, busy, e
   </section>;
 }
 
-export function ProjectOverview({ cards, starterCardIds, agents, handoffs, displayGoals, projectProgress = [], activeWorkflowByTask, completedDeliveryByTask,
+export function ProjectOverview({ adapter, githubUpgradeRevision, cards, starterCardIds, agents, handoffs, displayGoals, projectProgress = [], activeWorkflowByTask, completedDeliveryByTask,
   pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {},
   cycleViews = {}, onCycleViewChange, executionStatus, statusForTask = taskDisplayStatus, formatDate, query, onQueryChange, readFeedback, returnedTask, onDismissReturnedTask }) {
   const [editingProjectName, setEditingProjectName] = useState(null);
@@ -409,6 +410,8 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, displ
           ? `匹配 ${visibleCards.length} / 共 ${project.cards.length} 张卡片` : `${project.cards.length} 张卡片`}</small></div>
       </header>
       {project.name !== null && <ProjectProgressSummary projectName={project.name} today={today} progress={progressByName.get(project.name)} editing={editingProjectName === project.name} editBlocked={Boolean(editingProjectName && projectDraftDirty && editingProjectName !== project.name)} busy={busy} onEdit={() => startProjectEdit(project.name)} />}
+      {project.name === ACTIVE_PROJECT_NAME && typeof adapter?.listGitHubUpgradeReleases === 'function' &&
+        <GitHubProjectRelease adapter={adapter} revision={githubUpgradeRevision} formatDate={formatDate} busy={busy} onViewHandoff={onViewHandoff} />}
       <div className="overview-project-counts" role="group" aria-label="项目任务状态">
         <small>{visibleCards.length < project.cards.length ? '任务状态 · 全部卡片' : '任务状态'}</small>
         {PROJECT_ACTION_COUNTS.map(([key, label, style]) => {
