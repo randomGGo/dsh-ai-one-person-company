@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { UpdateProgress } from './UpdateProgress.jsx';
 
 const POLL_DELAY = 1000;
-const POLL_LIMIT = 45;
+const POLL_LIMIT = 7 * 60;
 const CONSECUTIVE_READ_FAILURE_LIMIT = 3;
 const STATUS_TEXT = {
   running: '正在升级，工作台将短暂不可用。',
@@ -12,6 +12,7 @@ const STATUS_TEXT = {
   'candidate-digest-mismatch': '更新包有变化。请刷新升级状态并确认版本。',
   'candidate-previously-restored': '此版本升级失败，已恢复旧版。请等待下一次更新。',
   'candidate-review-required': '此更新包暂不适用于当前安装。请查看发行说明或联系发布者。',
+  'live-update-cold-install-required': '此版本新增数据库结构，请先备份工作库，并按发行说明从独立环境验证冷升级。',
   'initial-host-unavailable': '暂时无法确认当前版本。请刷新工作台后再试。',
   'launcher-already-running': '另一个更新或恢复操作正在运行。',
   'live-update-recovery-blocked': '升级未完成。请查看恢复指引。',
@@ -27,6 +28,9 @@ const REASON_TEXT = {
   'live-update-work-in-progress': '工作台仍有正在执行、排队或收尾的任务。待任务处理完毕后再升级。',
   'live-update-work-or-host-not-ready': '暂时无法确认工作台或任务状态。请刷新升级状态后再试。',
   'live-update-queued-handoffs': '还有任务在排队，升级已停止。排队任务仍会继续，请等它们处理完毕后再升级。',
+  'live-update-queue-checkpoint-unavailable': '还有任务无法安全暂停。请从下方打开原任务核对，再继续升级。',
+  'live-update-queue-checkpoint-changed': '等待任务的状态已变化。请刷新升级状态并核对原任务。',
+  'live-update-queue-checkpoint-resume-unverified': '工作台已切换，尚待确认原任务续作。请查看恢复指引。',
   'live-update-settling-tasks': '还有任务正在处理，升级已停止。请等任务完成后再升级。',
   'workbench-update-automation-active': '工作台的自动任务仍在运行。请停用相关计划后再升级。',
   'live-update-backup-not-accepted': '备份检查未通过，升级已停止。请保留现有工作记录并联系维护者。',
@@ -41,7 +45,7 @@ const REASON_TEXT = {
   'update-network-unavailable': '暂时无法重新核验 GitHub 发行来源。请检查网络后再试。',
 };
 const ACTIVITY_REASONS = new Set([
-  'live-update-work-in-progress', 'live-update-queued-handoffs', 'live-update-settling-tasks',
+  'live-update-work-in-progress', 'live-update-queued-handoffs', 'live-update-settling-tasks', 'live-update-queue-checkpoint-unavailable',
   'workbench-update-automation-active',
 ]);
 
@@ -155,7 +159,7 @@ export function LiveUpdateControls({ connection, candidate, clientBuildTime, dis
         onClick={() => { void run(connection.recoverUpdate); }}>恢复工作台</button>}
       {allowRefresh && !appliedBuildLoaded && ['accepted', 'restored'].includes(state?.status) && <button className="button" type="button"
         onClick={() => window.location.reload()}>刷新 DSH 页面</button>}
-      {(inProgress || readProblem || state?.status === 'unavailable' || ['live-update-work-or-host-not-ready', 'live-update-queued-handoffs', 'live-update-settling-tasks'].includes(state?.reason)) && <button className="button" type="button" disabled={submitting}
+      {(inProgress || readProblem || state?.status === 'unavailable' || (state?.reason === 'live-update-work-or-host-not-ready' || ACTIVITY_REASONS.has(state?.reason))) && <button className="button" type="button" disabled={submitting}
         onClick={() => setCheck((value) => value + 1)}>刷新升级状态</button>}
     </div>
   </div>;

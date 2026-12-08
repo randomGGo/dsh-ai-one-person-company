@@ -364,6 +364,7 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
   };
 
   const douyinRead = {
+    getProjectDouyin: (args) => { if (args.length !== 1) invalid('douyin-project-state'); return douyinObservation.getProjectDouyin(args[0]); },
     getDouyinObservationState: (args) => { if (args.length > 1) invalid('douyin-state'); return douyinObservation.getState(null, args[0] ?? null); },
     listDouyinObservationSnapshots: (args) => {
       if (args.length > 1 || (args.length && typeof args[0] !== 'string')) invalid('douyin-snapshots');
@@ -373,6 +374,8 @@ export async function createDesktopProductExtensions({ store, stateDir, goalWork
     listDouyinTrialRecords: (args) => { if (args.length > 1 || (args.length && typeof args[0] !== 'string')) invalid('douyin-trial-records'); return douyinObservation.listVideoTrialRecords(args[0] ?? null); },
   };
   const douyinWrite = {
+    setProjectDouyinEnabled: (args) => { if (args.length !== 1 || !exactKeys(args[0], ['cardId', 'enabled'])) invalid('douyin-project-setting'); return douyinObservation.setProjectDouyinEnabled(args[0]); },
+    refreshProjectDouyin: (args) => { if (args.length !== 1) invalid('douyin-project-refresh'); return douyinObservation.refreshProjectDouyin(args[0]); },
     openDouyinLogin: (args) => { if (args.length > 1 || (args.length === 1 && typeof args[0] !== 'string')) invalid('douyin-open-login'); return douyinObservation.openLogin(args[0] ?? 'legacy'); },
     probeDouyinAccount: (args) => {
       if (args.length !== 1 || !exactKeys(args[0], ['cardId'])) invalid('douyin-probe');

@@ -26,7 +26,7 @@ const fallbackTemplates = BUILTIN_AGENT_PRESETS.map(({ key, version, preset }) =
   description: preset.profile.description, source: { kind: 'builtin' }, preset,
 }));
 
-export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPreview }) {
+export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPreview, application = false }) {
   const [items, setItems] = useState(() => typeof api?.listAgentTemplates === 'function' && typeof api?.previewAgentTemplate === 'function' ? [] : fallbackTemplates);
   const [nextAfterId, setNextAfterId] = useState(null);
   const [history, setHistory] = useState(null);
@@ -169,9 +169,9 @@ export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPrevi
       openedOnce.current = true; void load();
     }
   }}>
-    <summary>从模板创建 Agent</summary>
-    <p className="agent-template-intro">选一个模板，预览后可修改，再保存为 AI 成员。</p>
-    <p className="agent-template-boundary">查看模板不会新增成员、授予权限或启动任务。</p>
+    <summary>{application ? '选择此 Agent 的模板版本' : '从模板创建 Agent'}</summary>
+    {!application && <><p className="agent-template-intro">选一个模板，预览后可修改，再保存为 AI 成员。</p>
+    <p className="agent-template-boundary">查看模板不会新增成员、授予权限或启动任务。</p></>}
     {available ? <button className="button" type="button" disabled={busy || pending} onClick={() => { void load(); }}>刷新模板列表</button>
       : <p>这里只显示内置模板。你可以导入 v1 配置包查看，但不能保存自定义模板。</p>}
     {available && <form className="agent-organization-catalog-editor agent-template-search" aria-label="查找 Agent 模板" onSubmit={(event) => { event.preventDefault(); void load(); }}>
@@ -227,6 +227,6 @@ export function AgentTemplateCatalog({ api, profile, busy, onBusyChange, onPrevi
       {feedbackFor('save')}
     </fieldset>
     </details>}
-    {typeof api?.registerAgentTemplate === 'function' && <p>想添加自己的模板？导入 Agent 配置包并预览，再点“保存为我的模板”。</p>}
+    {!application && typeof api?.registerAgentTemplate === 'function' && <p>想添加自己的模板？导入 Agent 配置包并预览，再点“保存为我的模板”。</p>}
   </details>;
 }

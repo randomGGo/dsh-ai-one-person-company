@@ -29,8 +29,8 @@ describe('versioned Agent template registry', () => {
         expect(page.items.length).toBeLessThanOrEqual(2);
         all.push(...page.items); afterId = page.nextAfterId;
       } while (afterId);
-      expect(all).toHaveLength(5);
-      expect(new Set(all.map((item) => item.templateId)).size).toBe(5);
+      expect(all.map(item => item.templateId).sort())
+        .toEqual([...new Set(BUILTIN_AGENT_PRESETS.map(item => 'builtin:' + item.key)), saved.templateId].sort());
       expect(all.every((item) => !Object.hasOwn(item, 'preset') && !Object.hasOwn(item, 'instructions'))).toBe(true);
       for (const item of all) {
         const value = service.getAgentTemplate({ templateId: item.templateId, version: item.version });

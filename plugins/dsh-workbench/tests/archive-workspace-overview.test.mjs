@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 
@@ -60,6 +61,21 @@ async function fixture({ directoryPicker = null } = {}) {
 }
 
 describe('archive workspace overview and safe preview', () => {
+  it('verifies binary recovery evidence by the current archive binding and rejects indirect or restricted paths', async () => {
+    const { adapter, archiveRoot } = await fixture();
+    await adapter.bindArchiveLocation(archiveRoot);
+    const { bindingId } = await adapter.getArchiveLocation();
+    const relative = '02-项目档案/项目甲/payload.bin';
+    const digest = createHash('sha256').update(Buffer.from([0, 1, 2, 3])).digest('hex');
+    await expect(adapter.verifyArchiveRecoveryFileDigest(relative, bindingId)).resolves.toBe(digest);
+    await expect(adapter.verifyArchiveRecoveryFileDigest(relative, 'different-binding')).rejects.toThrow('archive-recovery-binding-changed');
+    await expect(adapter.verifyArchiveRecoveryFileDigest('04-推广/只登记.md', bindingId)).rejects.toThrow('仅登记');
+    await expect(adapter.verifyArchiveRecoveryFileDigest('../payload.bin', bindingId)).rejects.toThrow();
+    const linked = '02-项目档案/项目甲/linked.bin';
+    await fs.link(path.join(archiveRoot, relative), path.join(archiveRoot, linked));
+    await expect(adapter.verifyArchiveRecoveryFileDigest(linked, bindingId)).rejects.toThrow('archive-hardlink-blocked');
+  });
+
   it('previews archive connection, cancels without syncing, and refreshes a stale plan', async () => {
     const { outputFiles } = await build({
       stdin: { resolveDir: fileURLToPath(new URL('../src/client/', import.meta.url)), loader: 'jsx', contents: `

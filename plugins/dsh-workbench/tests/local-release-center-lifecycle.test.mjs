@@ -10,6 +10,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
 const clientDir = path.join(repoRoot, 'plugins/dsh-workbench/src/client');
 const EDGE_PATH = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const clientPackage = JSON.parse(await fs.readFile(path.join(clientDir, '../../package.json'), 'utf8'));
+const currentReleaseNotes = JSON.parse(await fs.readFile(path.join(clientDir, '../release/current.json'), 'utf8'));
 const CLIENT_BUILD_TIME = '2026-11-20T00:00:00.000Z';
 const UPDATE_POLL_INTERVAL = 750;
 const UPDATE_POLL_LIMIT = 40;
@@ -37,9 +38,10 @@ async function bundleHarness() {
         import { LocalReleaseCenter } from './LocalReleaseCenter.jsx';
         import { WorkbenchBuildGate } from './WorkbenchBuildGate.jsx';
         let root;
-        window.mountReleaseCenter = (adapter, active = true) => {
+        window.mountReleaseCenter = (adapter, active = true, onOpenUpdateQueueTask) => {
           root ??= createRoot(document.getElementById('root'));
-          flushSync(() => root.render(React.createElement(LocalReleaseCenter, { adapter, active, preview: false, archiveWorkspaceCapability: false })));
+          flushSync(() => root.render(React.createElement(LocalReleaseCenter, { adapter, active, preview: false,
+            archiveWorkspaceCapability: false, onOpenUpdateQueueTask })));
         };
         window.unmountReleaseCenter = () => { flushSync(() => root?.unmount()); root = null; };
         window.mountBuildGate = (adapter) => {
@@ -629,6 +631,20 @@ describe('LocalReleaseCenter update lifecycle', () => {
     }
   });
 
+  it('opens the original task from a queue receipt after maintenance ends', async () => {
+    const queued = { handoffId: 'synthetic-origin-task-7e7851f4', cardId: 'synthetic-card', queueState: 'queued_paused' };
+    const { context, page } = await createHarness(new Map([['queue-receipt', {
+      channel: 'stable', operationStatus: 'idle', maintenance: { active: false, queuedHandoffs: [queued] },
+    }]]));
+    try {
+      await page.evaluate(() => window.mountReleaseCenter(window.makeReleaseAdapter('queue-receipt'), true,
+        (task) => { window.openedOriginalTask = task; }));
+      await page.getByText('排队和暂停的原任务', { exact: true }).click();
+      await page.getByRole('button', { name: '打开原任务 · 7e7851f4' }).click();
+      expect(await page.evaluate(() => window.openedOriginalTask)).toEqual(queued);
+    } finally { await context.close(); }
+  });
+
   it('distinguishes the running Host, retained stage, and rejected package requirements', async () => {
     const receipt = { manifestSha256: 'a'.repeat(64), zipSha256: 'b'.repeat(64) };
     const staged = { version: '1.1.0', channel: 'stable', receivedAt: '2026-11-16T03:00:00.000Z', archiveDigest: `sha256:${receipt.zipSha256}`,
@@ -668,9 +684,7 @@ describe('LocalReleaseCenter update lifecycle', () => {
       await notice.getByRole('button', { name: '查看完整更新说明' }).click();
       await notice.getByText('安装指引', { exact: true }).click();
       const openInstructions = notice.locator('details[open] li');
-      await expectText(openInstructions.filter({ hasText: '适用 DSH 0.2.2-rc.5' }), '适用 DSH 0.2.2-rc.5');
-      await expectText(openInstructions.filter({ hasText: '检查更新' }), '下载更新');
-      await expectText(openInstructions.filter({ hasText: '更新已应用' }), '按页面提示刷新');
+      expect(await openInstructions.allTextContents()).toEqual(currentReleaseNotes.installSteps);
       await notice.getByText('回退指引', { exact: true }).click();
       await expectText(openInstructions.filter({ hasText: '工作台会暂停自动恢复' }), '保留现有记录和备份');
       const diagnostics = page.getByRole('region', { name: '本机诊断信息' });

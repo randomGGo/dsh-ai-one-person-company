@@ -9,6 +9,7 @@ export const HANDOFF_SELECT = `SELECT h.id,h.request_id,h.goal,h.card_id,h.agent
   h.execution_diagnostic_json,h.execution_model_selection_json,h.execution_result_json,h.execution_telemetry_json,
   h.execution_started_at,h.execution_completed_at,h.execution_prompt_intent_at,h.execution_prompt_intent_authorization_id,
   h.execution_prompt_intent_session_id,h.execution_prompt_intent_request_id,
+  CASE WHEN gu.handoff_id IS NOT NULL THEN COALESCE(gu.decision,'pending') END AS github_upgrade_status,
   q.state AS queue_state, q.seq AS queue_seq,
   q.requested_at AS queue_requested_at, q.pause_reason AS queue_pause_reason,
   p.session_id AS slot_park_session_id, p.request_id AS slot_park_request_id,
@@ -17,7 +18,8 @@ export const HANDOFF_SELECT = `SELECT h.id,h.request_id,h.goal,h.card_id,h.agent
   p.created_at AS slot_park_created_at, p.updated_at AS slot_park_updated_at
   ,CASE WHEN h.execution_prompt_intent_at IS NOT NULL THEN ${CURRENT_NATIVE_AUTHORIZATION_SQL} END AS current_native_text_authorization_id
   FROM workbench_handoffs h LEFT JOIN workbench_execution_queue q ON q.handoff_id = h.id
-  LEFT JOIN workbench_execution_slot_parks p ON p.handoff_id = h.id`;
+  LEFT JOIN workbench_execution_slot_parks p ON p.handoff_id = h.id
+  LEFT JOIN workbench_github_upgrade_tasks gu ON gu.handoff_id = h.id`;
 
 export function normalizeExecutionDiagnostic(value) {
   if (value == null) return null;
@@ -101,7 +103,8 @@ export function toHandoff(row, compactResult) {
     state: row.queue_state,
     seq: Number(row.queue_seq),
     requestedAt: row.queue_requested_at,
-    pauseReason: row.queue_pause_reason ?? null,
+    pauseReason: row.queue_pause_reason?.startsWith('workbench-live-update:')
+      ? '工作台升级期间保留该任务；在原任务核对进度' : row.queue_pause_reason ?? null,
     slotParkStatus: slotPark?.status === 'parked' ? 'parked-awaiting-governance' : null,
   } : null;
   const savedTelemetry = row.execution_telemetry_json ? JSON.parse(row.execution_telemetry_json) : null;
@@ -114,6 +117,7 @@ export function toHandoff(row, compactResult) {
     cardId: row.card_id,
     agentId: row.agent_id,
     snapshot: JSON.parse(row.snapshot_json),
+    ...(row.github_upgrade_status ? { githubUpgradeStatus: row.github_upgrade_status } : {}),
     status: row.status,
     createdAt: row.created_at,
     execution: {

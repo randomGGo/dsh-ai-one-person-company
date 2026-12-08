@@ -120,29 +120,36 @@ function archiveFileLinks(file, files) {
 }
 
 export function AssignmentGoal({ goal, goalInput, busy, feedback, saveButton, checkButton,
-  onChange, onSave, onCheck, onManualHandoff, clarificationAvailable, automaticAvailable = false }) {
+  onChange, onSave, onCheck, onManualHandoff, onConfigureModel, receiptButton, onOpenSaved,
+  savedStatus, clarificationAvailable, automaticAvailable = false, projectLabel, onClearProject }) {
   const scopeId = useId();
   return <section className="assignment-intake" aria-label="交办目标">
-    <h2>今天想推进什么？</h2>
-    <p>{automaticAvailable ? '写下你想要的结果，CEO 会判断归属并安排执行。' : '写下你想要的结果。下一步可以选项目、安排分工。'}</p>
+    <h2>交办任务</h2>
+    {projectLabel ? <div className="button-row"><p>原项目 {projectLabel}</p>
+      <button type="button" className="text-link" disabled={busy} onClick={onClearProject}>取消原项目关联</button></div>
+      : <p>{automaticAvailable ? '写下你想要的结果，CEO 会判断归属并安排执行。' : '写下你想要的结果。下一步可以选项目、安排分工。'}</p>}
     {clarificationAvailable && <p className="note">遇到不熟悉的任务，可以在目标里加上「先帮我弄清楚再做」。</p>}
     <form onSubmit={(event) => { event.preventDefault(); onSave(); }} className="assignment-composer">
       <label>交办目标
         <textarea ref={goalInput} rows={3} value={goal} maxLength={500} disabled={busy}
           placeholder="例如：整理一份安装指南，列出安装步骤和检查方法。" onChange={(event) => onChange(event.target.value)} />
       </label>
-      {automaticAvailable && <p id={scopeId} className="note">提交即允许 CEO、人事、执行及复核使用当前 CEO 模型，合计最多 10 次请求，可能按 DSH 账户计费。使用任务和相关业务卡、岗位配置。文件仅在已有授权的工作区内处理。</p>}
+      {automaticAvailable && <p id={scopeId} className="note">提交即允许 CEO、人事、执行及复核使用当前 CEO 模型，合计最多 10 次请求，可能按 DSH 账户计费。使用任务和相关业务卡、岗位配置及原项目的观察依据。文件仅在已有授权的工作区内处理。</p>}
       <div className="button-row assignment-composer-actions">
         <button className="button button-primary" type="submit" ref={saveButton} aria-describedby={automaticAvailable ? scopeId : undefined}
           disabled={busy || !goal.trim()}>{automaticAvailable ? '交给 CEO' : '保存并安排'}</button>
         {onManualHandoff && <button className="button" type="button" disabled={busy} onClick={onManualHandoff}>手动交办</button>}
         {feedback?.canCheck && <button ref={checkButton} className="button" type="button" disabled={busy} onClick={onCheck}>核对本次保存</button>}
+        {feedback?.configureModel && <button className="button" type="button" disabled={busy} onClick={onConfigureModel}>配置 CEO 模型</button>}
       </div>
       {(feedback?.saving || feedback?.checking) && <p className="task-save-feedback" role="status">
         {feedback.saving ? '正在保存目标…' : '正在核对本次保存…'}
       </p>}
       {feedback?.error && <p className="notice notice-error task-save-feedback" role="alert">{feedback.error}</p>}
     </form>
+    {savedStatus && <div className="button-row"><b role="status">{savedStatus}</b>
+      <button ref={receiptButton} className="button" type="button" disabled={busy} onClick={onOpenSaved}>打开原交办</button>
+    </div>}
   </section>;
 }
 

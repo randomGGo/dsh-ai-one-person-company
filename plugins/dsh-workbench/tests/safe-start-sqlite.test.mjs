@@ -48,6 +48,17 @@ it('creates a consistent distinct SQLite snapshot and rejects startup when the q
     expect(run('inspect', snapshot)).toEqual(before);
     expect(run('inspect', database)).toEqual(before);
     expect(before.ceoStorageTables).toBe(0);
+    expect(before.operationsStorageTables).toBe(0);
+    db.exec(`CREATE TABLE workbench_operating_projects(id TEXT);
+      CREATE INDEX idx_operations_example ON workbench_operating_projects(id);
+      INSERT INTO workbench_operating_projects VALUES ('new project');`);
+    const operations = run('inspect', database);
+    expect(operations.schemaHash).not.toBe(before.schemaHash);
+    expect(operations).toMatchObject({ operationsStorageTables: 1, operationsStorageBaselineSchemaHash: before.schemaHash,
+      operationsStorageBaselineDataHash: before.dataHash, operationsStorageBaselineLiveDataHash: before.liveUpdateDataHash });
+    db.exec('CREATE INDEX idx_forbidden_old_table_mutation ON fixture_data(payload)');
+    expect(run('inspect', database).operationsStorageBaselineSchemaHash).not.toBe(before.schemaHash);
+    db.exec('DROP INDEX idx_forbidden_old_table_mutation; DROP TABLE workbench_operating_projects');
     db.exec(`CREATE TABLE workbench_ceo_goal_automation(id TEXT);
       CREATE TABLE workbench_ceo_project_workspaces(id TEXT);
       CREATE TABLE workbench_workflow_delivery_snapshots(id TEXT);

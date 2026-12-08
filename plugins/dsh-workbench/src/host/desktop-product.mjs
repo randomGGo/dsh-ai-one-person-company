@@ -1,6 +1,12 @@
 import { createStaffingTemplateProposals } from './staffing-template-proposals.mjs';
 import { createRecoveredReviewReworkState, createRecoveredReviewRework, createRecoveredReviewReworkApproval, createRecoveredReviewReworkReservation, createRecoveredReviewReworkActivationPreview, createRecoveredReviewReworkActivation, createRecoveredReviewReworkRevocation } from './recovered-review-rework.mjs';
 import { createAgentTemplateService } from './agent-template-service.mjs';
+import { createVideoTaskWorkspace } from './video-task-workspace.mjs';
+import { createArchiveRecoveryWorkspace } from './archive-recovery-workspace.mjs';
+import { createGitHubProjectObservations } from './github-project-observations.mjs';
+import { createGitHubCliTrafficCredential } from './github-cli-traffic-credential.mjs';
+import { captureOperatingTaskScope, createOperationsWorkspaceActions, effectiveOperatingCapabilityVersion, operatingSourceBlocker, operatingTaskMemberAllowed, registerOperatingProjectForCard, rollBackUnverifiedGitHubVersion, validOperatingProjectScope } from './operations-workspace.mjs';
+import { createGitHubUpgradeActions } from './github-upgrade.mjs';
 import { createGoalWorkflowService } from './goal-workflow.mjs';
 import { createWorkflowFileDeliveryInspector } from './workflow-file-delivery.mjs';
 import { createGoalWorkflowContinuation } from './goal-workflow-continuation.mjs';
@@ -11,6 +17,7 @@ import { changeTaskArchive, listArchivedTasks, readArchivedTask, taskArchiveAvai
 import { createUnassignedTargetHandoffService } from './unassigned-target-handoff.mjs';
 import { createCeoGoalPlanning } from './ceo-goal-planning.mjs';
 import { createCeoProjectWorkspace } from './ceo-project-workspace.mjs';
+import { createTaskAttentionClosureService } from './task-attention-closures.mjs';
 import { createTargetAttributionIntake } from './target-attribution-intake.mjs';
 import { ensureCompanyRoles } from './preview-company-roles.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
@@ -753,7 +760,42 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   const executionProjectRootSelections = new Map();
   let executionProjectDirectoryPicker = null;
   let executionProjectPickerActive = false;
+  async function pickExecutionDirectory() {
+    if (!executionProjectDirectoryPicker || executionProjectPickerActive) throw new Error('execution-project-directory-picker-unavailable');
+    executionProjectPickerActive = true;
+    const controller = new AbortController();
+    try {
+      const selected = await executionProjectDirectoryPicker.pick(controller.signal);
+      return selected ? await checkedExecutionProjectRoot(selected) : null;
+    } finally { executionProjectPickerActive = false; }
+  }
   const archiveIdentity = new AsyncLocalStorage();
+  const operationsWorkspaceActions = createOperationsWorkspaceActions({ store, requireOwner: () => {
+    if (archiveIdentity.getStore()?.kind !== 'owner' || archiveIdentity.getStore()?.actorId !== LOCAL_OWNER_PRINCIPAL) {
+      throw new Error('operations-owner-required');
+    }
+  } });
+  const videoTaskWorkspace = createVideoTaskWorkspace({ store, stateDir,
+    isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL,
+    canRender: () => !updateMaintenance?.isActive(),
+    canSelectOutputDirectory: () => Boolean(executionProjectDirectoryPicker), pickOutputDirectory: pickExecutionDirectory,
+    readTeam: cardId => validOperatingProjectScope(store, { cardId, projectId: cardId })
+      ? operationsWorkspaceActions.inspectOperatingTaskCapability({ cardId, capability: 'video' }) : { ready: false, videoTeam: [] },
+    fillTeam: cardId => operationsWorkspaceActions.addOperatingProjectCapability({ cardId, capability: 'video' }) });
+  const archiveRecovery = createArchiveRecoveryWorkspace({ store, archiveWorkspace,
+    canWriteAutomatically: () => !updateMaintenance?.isActive(), requireOwner: () => {
+    if (archiveIdentity.getStore()?.kind !== 'owner' || archiveIdentity.getStore()?.actorId !== LOCAL_OWNER_PRINCIPAL) {
+      throw new Error('archive-recovery-owner-required');
+    }
+  } });
+  const githubProjectActions = createGitHubProjectObservations({ db: store.db,
+    isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL,
+    validateScope: target => validOperatingProjectScope(store, target),
+    resolveVersion: ({ cardId }) => effectiveOperatingCapabilityVersion(store, cardId, 'github'),
+    rollBackVersion: input => rollBackUnverifiedGitHubVersion(store, input),
+    credentialProvider: createGitHubCliTrafficCredential() });
+  const githubUpgradeActions = createGitHubUpgradeActions({ store,
+    isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL });
   const archiveStatePath = path.join(stateDir, 'archive-governance.sqlite3');
   const attachedArchive = store.db.prepare('PRAGMA database_list').all().find(({ name }) => name === 'archive_governance');
   if (attachedArchive && path.resolve(attachedArchive.file) !== archiveStatePath) throw new Error('archive-governance-database-conflict');
@@ -1099,6 +1141,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   goalWorkflow = createGoalWorkflowService(store, { resolveAgentContext: resolveWorkflowAgentContext, nativeSessionSettings,
     inspectFileDelivery: createWorkflowFileDeliveryInspector({ store, nativeSessionSettings, captureFileSnapshot: workflowDeliverySnapshots.capture }),
     captureReworkFiles: (...args) => extensionProduct.captureReworkFiles(...args) });
+  const taskAttentionClosures = createTaskAttentionClosureService({ store, getWorkflow: handoffId => goalWorkflow.get(handoffId) });
   const cooperativeArchiveWriter = createCooperativeArchiveMaintenanceWriter({ store, archiveWorkspace });
   let taskMemoryService = null;
   const archiveMaintenance = createArchiveMaintenanceService({
@@ -1303,7 +1346,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       if (allowDshFileTools && !dshFileToolsAvailable) throw new Error('native-dsh-file-tools-unavailable');
       const routeDigest = modelRouteDigest(route.provider, route.model);
       const { previewDigest: _previewDigest, ...previewDto } = preview;
-      const archiveExcerptsAvailable = Boolean(archiveBindingId && handoff.cardId
+      const archiveExcerptsAvailable = Boolean(archiveBindingId && handoff.cardId && !handoff.snapshot?.archiveRecovery
         && !workflowRecovery?.binding?.fileTools && (!preview.preserveDshFileTools || preview.fileContinuationArchiveAvailable));
       const archiveDocumentPreview = archiveExcerptsAvailable && taskMemoryService && !workflowRecovery?.binding?.controlledWait
         ? await taskMemoryService.previewAllowedDocuments({ handoffId, archiveBindingId, forContinuation })
@@ -2159,20 +2202,14 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     },
     async chooseExecutionProjectRoot(...args) {
       if (args.length !== 1 || !hasExactKeys(args[0], ['handoffId', 'permissionRequestId'])) throw new Error('invalid-execution-project-root-selection');
-      if (!executionProjectDirectoryPicker || executionProjectPickerActive) throw new Error('execution-project-directory-picker-unavailable');
       const handoffId = requireString(args[0].handoffId, 'invalid-handoff-id');
       const permissionRequestId = requireString(args[0].permissionRequestId, 'invalid-permission-request-id');
-      executionProjectPickerActive = true;
-      const controller = new AbortController();
-      try {
-        const selected = await executionProjectDirectoryPicker.pick(controller.signal);
-        if (!selected) return null;
-        const projectRoot = await checkedExecutionProjectRoot(selected);
-        const selectionId = randomUUID();
-        const expiresAt = Date.now() + 5 * 60 * 1000;
-        executionProjectRootSelections.set(selectionId, { handoffId, permissionRequestId, projectRoot, expiresAt });
-        return { selectionId, projectRoot, expiresAt };
-      } finally { executionProjectPickerActive = false; }
+      const projectRoot = await pickExecutionDirectory();
+      if (!projectRoot) return null;
+      const selectionId = randomUUID();
+      const expiresAt = Date.now() + 5 * 60 * 1000;
+      executionProjectRootSelections.set(selectionId, { handoffId, permissionRequestId, projectRoot, expiresAt });
+      return { selectionId, projectRoot, expiresAt };
     },
     previewExecutionPermissionApproval(...args) {
       if (args.length !== 1 || !hasExactKeys(args[0], ['handoffId', 'permissionRequestId', 'selectionId'])) throw new Error('invalid-execution-permission-approval-preview');
@@ -2217,8 +2254,15 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL });
   const ceoGoalPlanning = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff,
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL,
+    registerOperatingProject: input => registerOperatingProjectForCard(store, input.cardId, input.preset),
+    captureOperatingScope: input => captureOperatingTaskScope(store, input),
+    operatingMemberAllowed: (cardId, agent) => operatingTaskMemberAllowed(store, cardId, agent),
     automationDependencies: {
       attach: service => { ceoAutomation = service; },
+      canPrepareVideoTask: () => videoTaskWorkspace.configuration().available === true,
+      getSourceBlocker: input => operatingSourceBlocker(store, input),
+      inspectOperatingCapability: operationsWorkspaceActions.inspectOperatingTaskCapability,
+      provisionOperatingCapability: operationsWorkspaceActions.addOperatingProjectCapability,
       resolveRoute: agentId => extensionProduct.resolveExecutionRoute(agentId),
       nativeAuthorization: nativeTextAuthorization,
       isReady: () => attachedExecutor?.isNativeExecutionReady() === true,
@@ -2238,7 +2282,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     await extensionProduct.close?.();
     throw new Error('duplicate-desktop-product-action');
   }
-  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions, ...ceoGoalPlanning, ...projectWorkspace.actions,
+  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions, ...ceoGoalPlanning, ...projectWorkspace.actions, ...githubUpgradeActions, ...githubProjectActions, ...operationsWorkspaceActions, ...archiveRecovery.actions, ...videoTaskWorkspace.actions, ...taskAttentionClosures,
     listTaskModelRequestReceipts(...args) {
       const identity = archiveIdentity.getStore();
       if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('task-model-receipts-owner-required');
@@ -2426,7 +2470,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     executionPlatformPreflight,
     ceoManualOperations,
     ceoControlledPatrol,
-    hasPendingAutomation: () => ceoLifecyclePatrol.isChecking() || extensionProduct.hasPendingScheduledObservation(),
+    hasPendingAutomation: () => videoTaskWorkspace.isRunning() || archiveRecovery.isWriting() || ceoLifecyclePatrol.isChecking() || extensionProduct.hasPendingScheduledObservation(),
     startCeoLifecyclePatrol: () => ceoLifecyclePatrol.start(),
     startArchiveHealth: () => archiveHealth.start(),
     stopCeoLifecyclePatrol: () => ceoLifecyclePatrol.stop(),
@@ -2548,7 +2592,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       for (const method of ['checkArchiveStructure', 'previewArchiveConnection', 'syncArchiveCards']) ownerMethods.add(method);
       for (const method of Object.keys(archiveHealthActions)) ownerMethods.add(method);
       for (const method of Object.keys(archiveBatchActions)) ownerMethods.add(method);
-      for (const method of [...Object.keys(ceoGoalPlanning), ...Object.keys(projectWorkspace.actions)]) ownerMethods.add(method);
+      for (const method of Object.keys(taskAttentionClosures)) ownerMethods.add(method);
+      for (const method of [...Object.keys(ceoGoalPlanning), ...Object.keys(projectWorkspace.actions), ...Object.keys(githubUpgradeActions), ...Object.keys(githubProjectActions), ...Object.keys(operationsWorkspaceActions), ...Object.keys(archiveRecovery.actions), ...Object.keys(videoTaskWorkspace.actions)]) ownerMethods.add(method);
       for (const method of ['listArchivedCards', 'setCardArchived', 'listArchivedTasks', 'readArchivedTask', 'changeTaskArchive']) ownerMethods.add(method);
       for (const method of ['listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback']) ownerMethods.add(method);
       if (!Array.isArray(args)) throw new Error('owner-product-action-invalid');
@@ -2577,6 +2622,8 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       archiveWorkspace.setDirectoryPicker(null);
       await closePart(() => archiveHealth.close());
       await closePart(() => archiveBatch.close());
+      await closePart(() => archiveRecovery.close());
+      await closePart(() => videoTaskWorkspace.close());
       await closePart(() => ceoLifecyclePatrol.dispose());
       await closePart(() => ceoScheduleIntake.dispose());
       await closePart(() => extensionProduct.close?.());

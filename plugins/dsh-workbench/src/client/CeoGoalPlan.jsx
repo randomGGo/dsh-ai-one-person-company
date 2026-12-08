@@ -4,11 +4,12 @@ import { businessWorkflowTemplateForGoal } from '../shared/business-workflow-tem
 import { canAssignCardAgent } from '../shared/saved-goal.mjs';
 import { DEFAULT_CEO_AGENT_ID, DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../shared/default-organization.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS } from '../shared/goal-workflow-acceptance.mjs';
+import { PROJECT_CAPABILITIES } from '../shared/operations-workspace.mjs';
 import { formatTokenUsage } from '../shared/task-telemetry.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
 import { nativeTextAuthorizationStatus } from './actions.mjs';
 
-export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onStaffingApproved, onApplied, onDecisionDeclined, openWorkspaceOnNeeded = false, children }) {
+export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onStaffingApproved, onApplied, onDecisionDeclined, onOpenProjectSource, openWorkspaceOnNeeded = false, children }) {
   const { id: targetId } = target;
   const automaticScopeId = useId();
   const [planState, setPlanState] = useState(target.ceoGoalProgress ?? null);
@@ -201,6 +202,9 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   const executionBoundary = planState?.automation?.reason === 'execution-boundary';
   const declined = phase === 'declined';
   const videoUnavailable = planState?.automation?.reason === 'video-output-unavailable';
+  const capabilityApproval = planState?.automation?.reason === 'operating-capability-required' ? planState.automation.capability : null;
+  const operating = planState?.operating ?? planState?.scope?.operating;
+  const projectPrepared = planState?.status === 'prepared' && operating && !planState.automation;
   const draft = proposed && !executionBoundary && !declined && savedDraft?.digest === planState.proposalDigest ? savedDraft.plan : proposed;
   const chosen = draft?.kind === 'existing' ? planState.scope.cards.find(card => card.id === draft.cardId) : null;
   const projectName = chosen?.projectName ?? (draft?.kind === 'new' ? draft.projectName?.trim() : null);
@@ -278,6 +282,26 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
   return <><section className="ceo-goal-plan" aria-label="CEO 交办方案">
     <h3 data-ceo-plan-heading tabIndex={-1} ref={planHeading}>CEO 交办方案</h3>
     {error && <p className="notice notice-error" role="alert">{error}</p>}
+    {capabilityApproval && <section aria-label="原项目能力补齐">
+      <h4>补齐原任务所需能力</h4>
+      <p>{capabilityApproval.kind === 'team' ? '视频剪辑团队' : PROJECT_CAPABILITIES[capabilityApproval.capability]} · {capabilityApproval.ready ? '已补齐，待核对' : '等待你确认'}</p>
+      {planState.automation.advice && <p>{planState.automation.advice}</p>}
+      <button className="button button-primary" type="button" disabled={blocked || typeof adapter.approveCeoOperatingCapability !== 'function'}
+        onClick={() => operate(async () => publishPlan(await adapter.approveCeoOperatingCapability({ targetId, handoffId: planState.handoffId,
+          proposalDigest: planState.proposalDigest, cardId: capabilityApproval.cardId, capability: capabilityApproval.capability })))}>
+        {capabilityApproval.ready ? '核对并继续原任务' : capabilityApproval.kind === 'team' ? '补齐视频团队并继续' : '添加所需能力并继续'}
+      </button>
+    </section>}
+    {planState?.automation?.reason === 'operating-source-changed' && operating && <div className="button-row">
+      <button className="button" type="button" disabled={blocked} onClick={() => onOpenProjectSource?.(operating.cardId)}>核对原项目来源</button>
+    </div>}
+    {['github-source-required', 'douyin-source-required'].includes(planState?.automation?.reason) && planState.receipt?.cardId && <div className="button-row">
+      <button className="button" type="button" disabled={blocked} onClick={() => onOpenProjectSource?.(planState.receipt.cardId)}>打开项目连接</button>
+      <button className="button" type="button" disabled={blocked} onClick={() => operate(async () => {
+        const updated = await adapter.beginCeoGoal({ targetId });
+        publishPlan(updated);
+      })}>核对连接并继续原任务</button>
+    </div>}
     {progressReadFailed && <p role="status">暂时无法读取方案进度，已保留上次结果。{shouldPoll && '稍后自动重试。'}</p>}
     {checkingProgress && <p role="status">正在核对方案进度…</p>}
     {progressCheck && <p role="status">已核对方案状态 · {progressStatusText(progressCheck.status)} · {progressCheck.at.toLocaleTimeString()}</p>}
@@ -300,13 +324,13 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     </section>}
     {!planState && !error && <p role="status">正在读取方案…</p>}
     {!planState && error && button('重新读取方案', () => operate(check))}
-    {planState?.status === 'idle' && typeof adapter.beginCeoGoal === 'function' && <>
+    {(planState?.status === 'idle' || projectPrepared) && typeof adapter.beginCeoGoal === 'function' && <>
       <p id={automaticScopeId}>目标已保存。请 CEO 自动安排即允许 CEO、人事、执行及复核使用当前 CEO 模型，合计最多 10 次请求，可能按 DSH 账户计费。文件仅在已有授权的工作区内处理。</p>
       <button type="button" className="button button-primary" aria-describedby={automaticScopeId} disabled={blocked}
         onClick={() => operate(beginAutomaticArrangement)}>请 CEO 自动安排</button>
-      <button type="button" className="button" disabled={blocked} onClick={() => operate(() => prepare())}>先核对拟案范围</button>
+      {!projectPrepared && <button type="button" className="button" disabled={blocked} onClick={() => operate(() => prepare())}>先核对拟案范围</button>}
     </>}
-    {(planState?.status === 'idle' && typeof adapter.beginCeoGoal !== 'function' || planState?.status === 'prepared' && !scopePreview
+    {(planState?.status === 'idle' && typeof adapter.beginCeoGoal !== 'function' || planState?.status === 'prepared' && !scopePreview && !projectPrepared
       && !['planning', 'staffing'].includes(planState.automation?.status)) && <>
       <p>先核对拟案范围。CEO 会建议归属、负责人和验收步骤。</p>
       {button('请 CEO 拟方案', () => operate(() => prepare()))}
@@ -393,7 +417,7 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
       <p>拟归业务 · {staffingProject}</p>
       <ol>{draft.steps.map((step, index) => <li key={index}>{step.title} · {step.acceptance}</li>)}</ol>
     </section>}
-    {draft && !canApproveStaffing && !decisionHeld && !videoUnavailable && <>
+    {draft && !capabilityApproval && !canApproveStaffing && !decisionHeld && !videoUnavailable && <>
       <p>{draft.reason}</p>
       {template && <details>
         <summary>{template.title}流程模板</summary>
@@ -581,6 +605,11 @@ function CeoAutomationProgress({ automation, staffing, adapter }) {
     'owner-declined': '你已决定不执行。原方案和会话仍可查看。',
     'ceo-plan-business-changed': '原业务卡片已变化。请核对归属后从原交办继续。',
     'video-output-unavailable': '当前 DSH 未连接可用的视频剪辑或渲染工具。原目标和方案已保留，成片任务尚未启动。',
+    'video-materials-required': '从原任务授权素材和输出目录后可开始剪辑。',
+    'operating-capability-required': '人事已核对原项目，补齐所需能力后继续同一任务。',
+    'operating-source-changed': '项目来源已变化。请核对原交办的仓库或账号后再决定。',
+    'github-source-required': '请在原项目检查 GitHub 模块版本、连接与权限，再刷新本任务所需的数据。',
+    'douyin-source-required': '请在原项目连接抖音账号并取回本任务需要的数据。',
     'independent-review-did-not-accept': '独立复核尚未通过，请查看原复核会话。',
     'independent-review-result-unknown': '独立复核结果待核实，请查看原复核会话。',
     'stage-failed': '当前步骤未完成，可在原任务中核对已有成果和会话。',

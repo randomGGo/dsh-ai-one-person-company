@@ -1,0 +1,103 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test, expect } from 'vitest';
+import { WorkbenchStore } from '../src/host/store.mjs';
+import { createArchiveWorkspace } from '../src/host/archive-workspace.mjs';
+import { createArchiveRecoveryWorkspace } from '../src/host/archive-recovery-workspace.mjs';
+import { createGitHubProjectObservations } from '../src/host/github-project-observations.mjs';
+import { createDouyinObservationService } from '../src/host/douyin-observation.mjs';
+import { createAgentTemplateService } from '../src/host/agent-template-service.mjs';
+import { WorkbenchRecoveryAdapter } from '../src/host/recovery/workbench-recovery-adapter.mjs';
+
+test('custom template versions travel only with the explicit Agent instructions scope', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-template-recovery-'));
+  const source = new WorkbenchStore(path.join(root, 'source'));
+  const target = new WorkbenchStore(path.join(root, 'target'));
+  try {
+    const makeRegistry = store => createAgentTemplateService({ db: store.db, isOwnerAction: () => true });
+    const sourceRegistry = makeRegistry(source);
+    const targetRegistry = makeRegistry(target);
+    const register = (version, instructions) => sourceRegistry.registerAgentTemplate({
+      templateId: 'local:portable-sample', version,
+      preset: { type: 'agent-preset', schemaVersion: 1, profile: { name: '合成模板', description: '合成',
+        instructions, deliverables: '', skills: [] } },
+    });
+    const v1 = register(1, '合成版本一');
+    const v2 = register(2, '合成版本二');
+    const exporter = new WorkbenchRecoveryAdapter(source);
+    expect(await exporter.listRecords(['agents'])).toEqual([]);
+    const scopes = ['agent-instructions'];
+    const records = await exporter.listRecords(scopes);
+    expect(records.map(item => item.type)).toEqual(['agent:template-version', 'agent:template-version']);
+    const importer = new WorkbenchRecoveryAdapter(target);
+    expect(await importer.applyRecords({ mode: 'incremental', scopes, records, confirmed: true })).toMatchObject({ imported: 2, conflicts: [] });
+    expect(targetRegistry.listAgentTemplateVersions({ templateId: v1.templateId }).items.map(({ digest }) => digest)).toEqual([v2.digest, v1.digest]);
+    expect(target.listAgents()).toEqual([]);
+    await importer.applyRecords({ mode: 'incremental', scopes, records, expectedLocal: records, confirmed: true });
+    expect(await importer.listRecords(scopes)).toEqual(records);
+  } finally {
+    source.close(); target.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a single archive recovers module observation history and source controls with stable identity', async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-module-manifest-'));
+  const archive = path.join(temp, 'archive');
+  fs.mkdirSync(path.join(archive, '00-入口'), { recursive: true });
+  const profiles = [];
+  const at = '2026-12-08T09:00:00.000Z';
+  const unexpectedRead = () => { throw Error('restoring must not fetch a source'); };
+  async function initialize(name) {
+    const stateDir = path.join(temp, name);
+    const store = new WorkbenchStore(stateDir);
+    store.db.prepare("INSERT INTO agents(id,name,description,status,created_at,updated_at) VALUES('synthetic-owner','合成负责人','','enabled',?,?)")
+      .run(at, at);
+    const workspace = createArchiveWorkspace({ store, stateDir });
+    const recovery = createArchiveRecoveryWorkspace({ store, archiveWorkspace: workspace, requireOwner() {}, autoUpdate: false });
+    profiles.push({ store, recovery });
+    const github = createGitHubProjectObservations({ db: store.db, isOwnerAction: () => true,
+      validateScope: ({ cardId, projectId }) => projectId === cardId && Boolean(store.getCard(cardId)), fetchImpl: unexpectedRead,
+      now: () => new Date(at) });
+    const douyin = createDouyinObservationService({ store, reader: unexpectedRead });
+    const { bindingId } = await workspace.bindArchiveLocation(archive);
+    return { store, github, douyin, recovery, bindingId };
+  }
+  try {
+    const first = await initialize('source');
+    const second = await initialize('target');
+    const card = first.store.saveCard({ title: '合成模块项目', projectName: '合成模块项目', responsibleAgentId: 'synthetic-owner' });
+    const github = first.github.bindGitHubProject({ projectId: card.id, cardId: card.id, owner: 'synthetic', repository: 'old-repo' });
+    const addStars = (id, repo, count) => first.store.db.prepare(`INSERT INTO workbench_github_project_observations
+      VALUES(?,?,?,?,'synthetic',?,'stars',?,?)`).run(id, github.binding_id, card.id, card.id, repo, at,
+        JSON.stringify({ count, url: 'https://github.com/synthetic/' + repo }));
+    addStars('old-source-stars', 'old-repo', 11);
+    first.github.bindGitHubProject({ projectId: card.id, cardId: card.id, owner: 'synthetic', repository: 'new-repo' });
+    first.github.setGitHubTrafficPermission({ bindingId: github.binding_id, enabled: true });
+    first.github.setGitHubProjectStatus({ bindingId: github.binding_id, status: 'disabled' });
+    addStars('current-source-stars', 'new-repo', 23);
+    first.douyin.importObservation({ cardId: card.id, accountIdentity: null, kind: 'manual', data: {
+      sourceLabel: '合成观察', observedAt: '2026-12-08T17:00:00+08:00', audiencePeriod: '2026-12-01 至 2026-12-07',
+      audience: { totalFollowers: 3 },
+      works: [{ workId: 'trial-work', title: '合成作品', releaseDate: '2026-12-07', metrics: { playCount: 0 } }],
+    } });
+    first.douyin.setProjectDouyinEnabled({ cardId: card.id, enabled: false });
+    const scopes = ['projects'];
+    const saved = await first.recovery.actions.backupArchiveRecovery({ bindingId: first.bindingId, scopes });
+    const input = { bindingId: second.bindingId, mode: 'incremental', scopes, confirmed: true, fingerprint: saved.manifest.fingerprint };
+    const result = await second.recovery.actions.restoreArchiveRecovery(input);
+    expect(result.conflicts).toEqual([]);
+    const read = second.github.getGitHubProjectObservations({ bindingId: github.binding_id });
+    expect(read).toMatchObject({ metrics: { stars: { capturedAt: at, data: { count: 23 } } }, status: 'disabled', trafficPermission: false });
+    expect(second.github.listGitHubProjectHistory({ projectId: card.id, cardId: card.id, owner: 'synthetic', repository: 'old-repo' }))
+      .toMatchObject([{ id: 'old-source-stars', data: { count: 11 } }]);
+    expect(second.douyin.getProjectDouyin(card.id)).toMatchObject({ disabled: true,
+      binding: { trackingEnabled: false }, history: [{ works: [{ workId: 'trial-work', metrics: { playCount: '0' } }] }] });
+    expect(await second.recovery.actions.restoreArchiveRecovery(input)).toMatchObject({ imported: 0, conflicts: [] });
+    expect(second.store.db.prepare('SELECT count(*) AS n FROM workbench_github_project_observations').get().n).toBe(2);
+  } finally {
+    for (const { store, recovery } of profiles) { await recovery.close(); store.close(); }
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});

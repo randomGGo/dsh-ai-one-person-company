@@ -1,5 +1,13 @@
 const OPERATIONS = new Set(['read', 'create', 'update', 'delete']);
 
+export function validAgentTemplateSource(value) {
+  return value && Object.keys(value).length === 3
+    && typeof value.templateId === 'string' && value.templateId.length <= 80
+    && /^(builtin|local):[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value.templateId)
+    && Number.isSafeInteger(value.version) && value.version >= 1 && value.version <= 1000000
+    && typeof value.digest === 'string' && /^[a-f0-9]{64}$/.test(value.digest);
+}
+
 export function normalizeAgentProfile(input = {}, existing = {}) {
   const merged = { ...existing, ...input };
   const name = typeof merged.name === 'string' ? merged.name.trim() : '';

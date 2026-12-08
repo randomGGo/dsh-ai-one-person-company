@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { sameObservedWork } from '../shared/douyin-observation.mjs';
+import { latestThreeDouyinWorks, sameObservedWork } from '../shared/douyin-observation.mjs';
 
 export const DOUYIN_CREATOR_MANAGE_URL = 'https://creator.douyin.com/creator-micro/content/manage';
 export const DOUYIN_CREATOR_DATA_URL = 'https://creator.douyin.com/creator-micro/data-center/operation';
@@ -41,7 +41,7 @@ export function parseDouyinMetricText(text, fields) {
   return metrics;
 }
 
-export function parseDouyinWorks(cards, { now = new Date(), selectedWork = null, empty = false } = {}) {
+export function parseDouyinWorks(cards, { now = new Date(), selectedWork = null, empty = false, latestThree = false } = {}) {
   if (!cards.length && !empty) return { status: 'layout_changed', works: [] };
   const parsed = [];
   for (const card of cards) {
@@ -59,6 +59,7 @@ export function parseDouyinWorks(cards, { now = new Date(), selectedWork = null,
       metrics: parseDouyinMetricText(card.metricsText, WORK_FIELDS),
     });
   }
+  if (latestThree) return { status: 'ok', works: latestThreeDouyinWorks(parsed) };
   let selected = null;
   if (selectedWork) {
     const matches = parsed.filter((work) => matchesSelectedWork(work, selectedWork));
@@ -146,7 +147,7 @@ export function createDouyinBrowserReader({ stateDir, chromium = null } = {}) {
     return { status: 'login_open', url: page.url() };
   });
 
-  const read = ({ selectedWork = null, expectedAccountIdentity = null } = {}) => exclusive(async () => {
+  const read = ({ selectedWork = null, expectedAccountIdentity = null, latestThree = false } = {}) => exclusive(async () => {
     if (context && contextMode === 'visible') {
       let pages = [];
       try { pages = context.pages(); } catch { /* A closed login window disconnects its context. */ }
@@ -166,8 +167,9 @@ export function createDouyinBrowserReader({ stateDir, chromium = null } = {}) {
       lastIdentity ??= accountIdentity;
 
       const cardData = await extractWorkCards(page);
-      const workResult = parseDouyinWorks(cardData.cards, { now: new Date(), selectedWork, empty: cardData.empty });
+      const workResult = parseDouyinWorks(cardData.cards, { now: new Date(), selectedWork, empty: cardData.empty, latestThree });
       if (workResult.status !== 'ok') return { status: workResult.status, accountIdentity };
+      if (latestThree) return { status: 'ok', accountIdentity, works: workResult.works, worksCoverage: 'latest_three_published_visible', observedAt: new Date().toISOString() };
 
       await navigate(page, DOUYIN_CREATOR_DATA_URL);
       state = classifyDouyinPage({ url: page.url(), title: await page.title().catch(() => ''), text: await visibleText(page), expectedPath: DATA_PATH });

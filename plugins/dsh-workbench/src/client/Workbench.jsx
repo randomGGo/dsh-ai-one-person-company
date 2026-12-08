@@ -4,6 +4,15 @@ import { formatLocalDateTime as formatDate } from '../shared/local-dates.mjs';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import pluginPackage from '../../package.json';
 
+import { GitHubProjectObservations } from './GitHubProjectObservations.jsx';
+import { VideoEditingTaskPanel } from './VideoEditingTaskPanel.jsx';
+import { OperatingDirectionEntry } from './ProjectCatalog.jsx';
+import { VideoEditingPage } from './VideoEditingPage.jsx';
+import { ProjectDouyin } from './ProjectDouyin.jsx';
+import { HomeArchiveEntry, OwnerAttention, ProjectSourceAttention, TaskAttentionHistory, collectOperationsAttention, mergeTaskAttentionRecords, sourceAttentionSummary } from './OperationsHome.jsx';
+import { GitHubUpgradeChecklist } from './GitHubUpgrade.jsx';
+import { RELEASE_REPOSITORY } from '../shared/release-source.mjs';
+import { GITHUB_UPGRADE_STATUS } from '../shared/github-upgrade.mjs';
 import { TaskFailureSummary } from './TaskFailureSummary.jsx';
 import { TaskNumberControl } from './TaskNumberControl.jsx';
 import { CardDeleteControl } from './CardDeleteControl.jsx';
@@ -58,6 +67,11 @@ import { ArchivePersonalIntake } from './ArchivePersonalIntake.jsx';
 
 const emptyCard = () => ({ title: '', projectName: '', groupName: '', responsibleAgentId: null, description: '', metrics: [] });
 const HANDOFF_HISTORY_BATCH_SIZE = 50;
+const WORK_DIRECTION_TABS = [
+  { id: 'dailyOffice', label: '日常办公', capability: 'office' },
+  { id: 'videoEditing', label: '视频剪辑', capability: 'video' },
+  { id: 'codeWriting', label: '代码编写', capability: 'code' },
+];
 const WORKSPACE_READ_SLOW_MS = 5000;
 const MANUAL_WORKSPACE_REFRESH_TIMEOUT_MS = 15_000;
 const CARD_DETAIL_READ_TIMEOUT_MS = 15_000;
@@ -374,7 +388,7 @@ function readCardDetail(read, apply) {
 }
 
 export function Workbench({ adapter, preview = false, developmentAcceptancePage: DevelopmentAcceptancePage, releaseDiscovery = null, automaticDiscovery = false }) {
-  const assignmentDeskEnabled = typeof adapter.getGenericArchiveState === 'function';
+  const assignmentDeskEnabled = adapter.operationsTrial === true || typeof adapter.getGenericArchiveState === 'function';
   const [workspace, setWorkspace] = useState(() => workspaceWithDefaults({ cards: [], agents: [], handoffs: [] }));
   const [ceoPlanningDrafts, setCeoPlanningDrafts] = useState({});
   const cardContexts = useMemo(() => cardSelectionContexts(workspace.cards, { showProject: true }), [workspace.cards]);
@@ -606,6 +620,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const requestId = useRef(null);
   const [queryFollowupSaves, setQueryFollowupSaves] = useState(() => new Map());
   const ceoRequestId = useRef(null);
+  const [ceoOperatingDraft, setCeoOperatingDraft] = useState(null);
   const detailRef = useRef(null);
   const cardDetailHeadingRef = useRef(null);
   const reviewShortcutRef = useRef(null);
@@ -718,7 +733,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     ? detailCardId === undefined : !selectedId && !editingCard && !archivedHandoff && !composerOpen);
   const useSettingsOverview = canUseTodoOverview && (activeTab === 'aiWork' || activeTab === 'taskArchive'
     || (activeTab === 'agentSettings' && !selectedId && !editingCard));
-  const needsTaskScope = hasPartialWorkspace && activeTab !== 'desk' && activeTab !== 'overview' && !useTodoOverview && !useSettingsOverview
+  const directionTabs = WORK_DIRECTION_TABS.map(tab => tab.id);
+  const needsTaskScope = hasPartialWorkspace && activeTab !== 'desk' && activeTab !== 'overview' && !directionTabs.includes(activeTab) && !useTodoOverview && !useSettingsOverview
     && (detailCardId === undefined || workspace.detailCardId !== detailCardId);
   const needsAgentCatalog = adapter.scopedOrganizationCatalog === true && canUseTodoOverview
     && (activeTab === 'agentSettings' || activeTab === 'taskArchive') && workspace.organizationCatalog === null;
@@ -727,7 +743,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const scopeOrigin = scopedRetryOrigin.current;
   const sameScopedRead = scopeOrigin?.adapter === adapter && scopeOrigin.tab === activeTab && scopeOrigin.cardId === detailCardId;
   const scopedRetryPending = sameScopedRead && !workspaceReadError;
-  const useOverviewForTab = useTodoOverview || useSettingsOverview || (['desk', 'overview'].includes(activeTab) && useOverviewRead);
+  const useOverviewForTab = useTodoOverview || useSettingsOverview || ([...directionTabs, 'desk', 'overview'].includes(activeTab) && useOverviewRead);
   const todoBusy = busy || needsFullWorkspace;
   const modelTrialBusy = todoBusy || (useScopedModelTrial && (modelTrialRead.loading || Boolean(modelTrialRead.error)));
   const useOverviewForTabRef = useRef(useOverviewForTab);
@@ -752,11 +768,32 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const [overviewView, setOverviewView] = useState(readOverviewView);
   const [cardArchiveRevision, setCardArchiveRevision] = useState(0);
   const [projectOverviewVisited, setProjectOverviewVisited] = useState(overviewView === 'projects');
+  const changedOperatingPreferences = useRef(new Set());
+  const saveOperatingPreference = (setting, value) => {
+    changedOperatingPreferences.current.add(setting);
+    if (typeof adapter.saveOperatingPreference === 'function') void adapter.saveOperatingPreference({ setting, value }).catch(() => {});
+  };
+  useEffect(() => {
+    if (typeof adapter.getOperatingPreferences !== 'function') return;
+    let current = true;
+    adapter.getOperatingPreferences().then(preferences => {
+      if (!current) return;
+      const view = preferences['overview-view'];
+      if (['graph', 'list', 'projects'].includes(view) && !changedOperatingPreferences.current.has('overview-view')) {
+        setOverviewView(view);
+        if (view === 'projects') setProjectOverviewVisited(true);
+      }
+      const filter = preferences['desk-task-filter'];
+      if (['attention', 'running', 'done'].includes(filter) && !changedOperatingPreferences.current.has('desk-task-filter')) setDeskFilter(filter);
+    }, () => {});
+    return () => { current = false; };
+  }, [adapter]);
   const chooseOverviewView = (next) => {
     if (next === overviewView) return true;
     if (projectProgressDraftDirty && overviewView === 'projects') return false;
     setOverviewView(next);
     saveOverviewView(next);
+    saveOperatingPreference('overview-view', next);
     return true;
   };
   const [overviewCardSearch, setOverviewCardSearch] = useState('');
@@ -788,6 +825,39 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   }, [activeTab, readingAgentCardHistory, graphAgentJourney]);
   const [overviewProjectSearch, setOverviewProjectSearch] = useState('');
   const [projectCycleViews, setProjectCycleViews] = useState({});
+  const [githubUpgradeRevision, setGitHubUpgradeRevision] = useState(0);
+  const [operatingAttention, setOperatingAttention] = useState([]);
+  const [taskAttentionRecords, setTaskAttentionRecords] = useState([]);
+  const taskAttentionCandidates = useMemo(() => collectOperationsAttention(workspace, visibleTodoHandoffs)
+    .map(({ id, kind, handoffId, sourceRef, startedAt }) => ({ issueId: id, kind, handoffId, sourceRef, openedAt: startedAt })),
+  [workspace, visibleTodoHandoffs]);
+  const taskAttentionCandidatesKey = JSON.stringify(taskAttentionCandidates);
+  const taskAttentionItems = useMemo(() => {
+    const known = new Map();
+    for (const task of [...(workspace.handoffs ?? []), ...(workspace.overviewHandoffs ?? []), ...visibleTodoHandoffs]) known.set(task.id, task);
+    return mergeTaskAttentionRecords(collectOperationsAttention(workspace, visibleTodoHandoffs), taskAttentionRecords, [...known.values()]);
+  }, [workspace, visibleTodoHandoffs, taskAttentionRecords]);
+  useEffect(() => {
+    if (typeof adapter.syncTaskAttentionRecords !== 'function') return undefined;
+    let current = true;
+    adapter.syncTaskAttentionRecords({ issues: JSON.parse(taskAttentionCandidatesKey) }).then(records => {
+      if (current) setTaskAttentionRecords(records);
+    }, () => {});
+    return () => { current = false; };
+  }, [adapter, taskAttentionCandidatesKey]);
+  const [operatingFocus, setOperatingFocus] = useState(null);
+  const refreshOperatingAttention = useCallback(() => {
+    if (typeof adapter.listOperatingSourceAttention !== 'function') return;
+    void adapter.listOperatingSourceAttention().then(items => setOperatingAttention(items.map(sourceAttentionSummary)), () => {});
+  }, [adapter]);
+  useEffect(() => { if (activeTab === 'desk' || activeTab === 'overview') refreshOperatingAttention(); },
+    [activeTab, refreshOperatingAttention]);
+  const updateGitHubUpgradeStatus = (handoffId, status) => {
+    const update = (list) => list.map(task => task.id === handoffId ? { ...task, githubUpgradeStatus: status } : task);
+    setWorkspace(old => ({ ...old, handoffs: update(old.handoffs),
+      ...(old.overviewHandoffs ? { overviewHandoffs: update(old.overviewHandoffs) } : {}) }));
+    setGitHubUpgradeRevision(revision => revision + 1);
+  };
   const [overviewTaskReturn, setOverviewTaskReturn] = useState(null);
   const isProjectPilotHandoff = (handoff) => workspace.projectPilotCapability
     && handoff?.cardId === workspace.projectPilotCapability.cardId
@@ -807,12 +877,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       return pendingActions ? '待文本授权 / 其他动作待审批' : '待文本授权';
     })() : formatExecutionStatus(status, handoff));
   const overviewExecutionStatus = (status, handoff) => {
+    if (handoff?.githubUpgradeStatus) return GITHUB_UPGRADE_STATUS[handoff.githubUpgradeStatus];
     const displayStatus = statusForTask(handoff);
     if (displayStatus === 'awaiting_acceptance') return '待用户终验';
     if (displayStatus === 'completed' && handoff.execution?.status === 'pending') return '工作流已完成';
     return executionStatus(status, handoff);
   };
-  const cardExecutionStatus = (status, handoff) => statusForCardTask(handoff) === 'workflow_followup'
+  const cardExecutionStatus = (status, handoff) => !handoff?.githubUpgradeStatus && statusForCardTask(handoff) === 'workflow_followup'
     ? activeWorkflowStepLabel(activeWorkflowByTask.get(handoff.id)) ?? overviewExecutionStatus(status, handoff)
     : overviewExecutionStatus(status, handoff);
 
@@ -1817,6 +1888,34 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setComposerFixedCard(true);
     setComposerOpen(true);
     setActiveTab('todo');
+    return true;
+  };
+
+  const openOperatingHandoff = (card, proposedGoal, capability = null) => {
+    if (capability && typeof adapter.saveProjectCeoTarget === 'function' && typeof adapter.beginCeoGoal === 'function') {
+      if (ceoGoal.trim() || hasUnsavedDraft) { setError('请先保存或放弃当前草稿，再打开此项目交办。'); return false; }
+      if (!changeTab('desk')) return false;
+      setCeoOperatingDraft({ cardId: card.id, capability });
+      ceoRequestId.current = null;
+      setCeoGoal(String(proposedGoal).slice(0, 500));
+      setCeoGoalSaveFeedback(null);
+      setCeoSavedTargetId(null);
+      requestAnimationFrame(() => deskGoalInput.current?.focus());
+      return true;
+    }
+    if (busyRef.current || hasUnsavedDraft) { setError('请先处理当前草稿，再打开此项目交办。'); return; }
+    if (!startCardHandoff(card)) return false;
+    setGoal(String(proposedGoal).slice(0, 500));
+    return true;
+  };
+
+  const useDouyinProjectDraft = (draft) => {
+    if (hasUnsavedDraft) throw new Error('请先保存或放弃其他草稿，再从抖音观察草稿创建交办');
+    pendingDouyinDraftRef.current = { id: draft.id, accountIdentity: draft.accountIdentity, cardId: draft.cardId, editVersion: draft.editVersion };
+    setActiveTab('todo');
+    setGoal(draft.goal);
+    setComposerCardId(draft.cardId);
+    setComposerOpen(true);
   };
 
   const discardEdits = () => {
@@ -2036,7 +2135,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const agent=reconcileAgentSave(result);
     if (result.origin === 'management') {
       if (agentManagementDraft?.id === null) {
-        agentEditBaseline.current = { adapter, draft: agentManagementDraftFromProfile(agent), revision: agent.editRevision };
+        agentEditBaseline.current = { adapter, draft: agentManagementDraftFromProfile(agent, { includeTemplateSource: true }), revision: agent.editRevision };
         setAgentManagementDraft(old=>old?.id===null?{...old,id:agent.id}:old);
       }
     } else if (result.origin === 'assignment') {
@@ -2111,11 +2210,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const switchingDirtyAgent = managedAgentDirty && (agentManagementDraft?.id !== (agent?.id ?? null) || (companyHierarchyEnabled && agent?.id == null));
     if (otherDraft || switchingDirtyAgent) { setError('当前有未保存草稿；保存或放弃后再切换 Agent 编辑'); return false; }
     const baseline = agent ? agentManagementDraftFromProfile(agent) : null;
-    agentEditBaseline.current = baseline ? { adapter, draft: baseline, revision: agent.editRevision } : null;
+    agentEditBaseline.current = baseline ? { adapter, draft: agentManagementDraftFromProfile(agent, { includeTemplateSource: true }), revision: agent.editRevision } : null;
     setAgentManagementDraft(baseline
       ? { ...baseline, skillIds: Array.isArray(initial.skillIds) ? initial.skillIds : baseline.skillIds }
       : { id: null, name: initial.name ?? '', description: initial.description ?? '', managerId: initial.managerId ?? null, projectName: initial.projectName ?? null, positionId: initial.positionId ?? null, skillIds: initial.skillIds ?? [], deliverables: initial.deliverables ?? '', color: initial.color ?? null, cardIds: initial.cardIds ?? [], archiveGrants: initial.archiveGrants ?? [], instructions: initial.instructions ?? '',
-        ...(initial.ceoStaffing && { ceoStaffing: initial.ceoStaffing }) });
+        ...(initial.ceoStaffing && { ceoStaffing: initial.ceoStaffing }), ...(initial.templateSource && { templateSource: initial.templateSource }) });
     setError(''); setMessage('');
     return true;
   };
@@ -2184,7 +2283,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   };
 
   const applyCurrentAgentEdit = (agent, current, draft) => {
-    agentEditBaseline.current = { adapter, draft: agentManagementDraftFromProfile(agent), revision: agent.editRevision };
+    agentEditBaseline.current = { adapter, draft: agentManagementDraftFromProfile(agent, { includeTemplateSource: true }), revision: agent.editRevision };
     setWorkspace(old => ({ ...old, agents: current.agents, ...(Array.isArray(current.cards) ? { cards: current.cards } : {}) }));
     setAgentManagementDraft(draft);
     setAgentEditSave(null);
@@ -2197,7 +2296,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const baseline = agentEditBaseline.current?.draft;
     if (attempt.status === 'resolve-conflict') {
       const { agent, current } = attempt.latest;
-      const { draft } = rebaseAgentManagementDraft(baseline, agentManagementDraft, agentManagementDraftFromProfile(agent), choice === 'mine');
+      const { draft } = rebaseAgentManagementDraft(baseline, agentManagementDraft, agentManagementDraftFromProfile(agent, { includeTemplateSource: true }), choice === 'mine');
       applyCurrentAgentEdit(agent, current, draft);
       return;
     }
@@ -2209,7 +2308,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       if (!agent) throw new Error('agent-edit-current-unavailable');
       if (conflict) {
         if (!baseline || agent.status !== 'enabled' || !agent.editRevision) throw new Error('agent-edit-current-unavailable');
-        const { draft, conflicts } = rebaseAgentManagementDraft(baseline, agentManagementDraft, agentManagementDraftFromProfile(agent));
+        const { draft, conflicts } = rebaseAgentManagementDraft(baseline, agentManagementDraft, agentManagementDraftFromProfile(agent, { includeTemplateSource: true }));
         if (conflicts.length) setAgentEditSave({ ...attempt, status: 'resolve-conflict', conflicts, latest: { agent, current } });
         else applyCurrentAgentEdit(agent, current, draft);
         return;
@@ -2243,7 +2342,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         } catch (error) {
           if (error?.name === 'TimeoutError') setAgentEditSave({ ...attempt, status: 'unconfirmed' });
           else if (messageOf(error) === 'agent-edit-conflict' && expectedEditRevision) setAgentEditSave({ ...attempt, status: 'conflict' });
-          else { setAgentEditSave(null); throw error; }
+          else {
+            setAgentEditSave(null);
+            if (messageOf(error) === 'agent-template-active-tasks') throw Error('这位 Agent 仍有在办任务。保留当前草稿，等原任务完成后再保存模板版本。');
+            throw error;
+          }
         }
         return;
       }
@@ -2551,20 +2654,24 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     completeHandoffSave(handoff, card, false);
   }, undefined, reportError);
 
-  const unassignedTargetInput = (text, targetRequestId, intent = null) => {
-    const signature = JSON.stringify(intent ? ['unassigned-target', text, { intent }] : ['unassigned-target', text]);
+  const unassignedTargetSignature = (text, intent, project) => JSON.stringify(['unassigned-target', text,
+    ...(intent ? [{ intent }] : []), ...(project ? [project] : [])]);
+  const unassignedTargetInput = (text, targetRequestId, intent = null, project = null) => {
+    const signature = unassignedTargetSignature(text, intent, project);
     if (!targetRequestId.current || targetRequestId.current.signature !== signature) targetRequestId.current = { id: globalThis.crypto.randomUUID(), signature };
-    return { requestId: targetRequestId.current.id, goal: text, ...(intent ? { intent } : {}) };
+    return { requestId: targetRequestId.current.id, goal: text, ...(intent ? { intent } : {}), ...(project ?? {}) };
   };
   const findUnassignedTarget = async (source, input) => {
     const latest = await readWithDeadline(() => typeof source.getWorkspaceOverview === 'function'
       ? source.getWorkspaceOverview(undefined, false, workspaceRef.current) : source.getWorkspace());
-    return latest.unassignedTargets?.find(item => item.id && item.requestId === input.requestId && item.goal === input.goal);
+    return latest.unassignedTargets?.find(item => item.id && item.requestId === input.requestId && item.goal === input.goal
+      && (!input.cardId || input.cardId === item.cardId));
   };
   const persistUnassignedTarget = async (source, input) => {
-    const target = await readWithDeadline(() => workspace.ceoGoalPlanningCapability === true && typeof source.saveCeoPlanningTarget === 'function'
-      ? source.saveCeoPlanningTarget(input) : source.saveUnassignedTarget(input));
-    if (!target?.id || target.requestId !== input.requestId || target.goal !== input.goal) {
+    const target = await readWithDeadline(() => input.cardId ? source.saveProjectCeoTarget(input)
+      : workspace.ceoGoalPlanningCapability === true && typeof source.saveCeoPlanningTarget === 'function'
+        ? source.saveCeoPlanningTarget(input) : source.saveUnassignedTarget(input));
+    if (!target?.id || target.requestId !== input.requestId || target.goal !== input.goal || input.cardId && input.cardId !== target.cardId) {
       throw new Error('回执与本次目标不一致。');
     }
     if (source !== currentSaveAdapter.current) return null;
@@ -2686,15 +2793,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
 
   const finishCeoGoal = (target, control) => {
     setCeoGoal('');
+    setCeoOperatingDraft(null);
     ceoRequestId.current = null;
     if (activeTab === 'desk') {
-      if (deskFilter !== 'attention') setDeskTaskLimit(undefined);
-      setDeskFilter('attention');
-      showDeskTarget(target.id, null, false, true);
-    } else {
-      focusCeoGoalReceipt.current = document.activeElement === control.current;
-      setCeoSavedTargetId(target.id);
+      if (deskFilter !== 'running') setDeskTaskLimit(undefined);
+      setDeskFilter(typeof adapter.beginCeoGoal === 'function' ? 'running' : 'attention');
     }
+    focusCeoGoalReceipt.current = document.activeElement === control.current;
+    setCeoSavedTargetId(target.id);
     setCeoGoalSaveFeedback(null);
     setDeskArchiveGoalRevision(value => value + 1);
   };
@@ -2723,9 +2829,23 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       setCeoGoalSaveFeedback({ error: '请填写不超过 500 字的目标，且先保存或放弃其他草稿。' });
       return;
     }
+    if (typeof adapter.getCeoGoalReadiness === 'function') {
+      let readiness;
+      try { readiness = await readWithDeadline(() => adapter.getCeoGoalReadiness()); }
+      catch {
+        setCeoGoalSaveFeedback({ error: '暂时无法核对 CEO 的运行条件，已保留输入。' });
+        return;
+      }
+      if (!readiness?.ready) {
+        setCeoGoalSaveFeedback(readiness?.modelConfigured
+          ? { error: 'CEO 的执行环境暂未就绪，已保留输入。' }
+          : { error: '请先配置 CEO 模型，目标已保留。', configureModel: true });
+        return;
+      }
+    }
     setCeoGoalSaveFeedback({ saving: true });
     setCeoSavedTargetId(null);
-    const saved = await persistUnassignedTarget(adapter, unassignedTargetInput(text, ceoRequestId));
+    const saved = await persistUnassignedTarget(adapter, unassignedTargetInput(text, ceoRequestId, null, ceoOperatingDraft));
     if (saved) {
       finishCeoGoal(saved.target, ceoGoalSaveButton);
       setMessage('已交给 CEO，正在判断业务归属并安排任务。');
@@ -2739,9 +2859,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const checkCeoGoalSave = () => run(async () => {
     const attempt = ceoRequestId.current;
     const text = ceoGoal.trim();
-    if (!attempt || attempt.signature !== JSON.stringify(['unassigned-target', text])) return;
+    if (!attempt || attempt.signature !== unassignedTargetSignature(text, null, ceoOperatingDraft)) return;
     setCeoGoalSaveFeedback({ checking: true, canCheck: true });
-    const target = await findUnassignedTarget(adapter, { requestId: attempt.id, goal: text });
+    const target = await findUnassignedTarget(adapter, { requestId: attempt.id, goal: text, ...ceoOperatingDraft });
     if (adapter !== currentSaveAdapter.current) return;
     if (!target) {
       setCeoGoalSaveFeedback({ canCheck: true, error: '暂未查到本次目标。可再次核对，或按原内容重试。' });
@@ -2928,7 +3048,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     options = { returnOrigin: captureDetailOrigin(options?.trigger), overviewTaskView: fromOverviewRow ? overviewView : undefined, ...options };
     const open = (handoff, cards, detailWorkspace) => {
       let navigation = options;
-      if (fromOverviewRow || fromDesk) {
+      if ((fromOverviewRow || fromDesk) && !handoff.githubUpgradeStatus) {
         const deliveryList = detailWorkspace?.pendingDeliveryAcceptances;
         const workflowIds = detailWorkspace?.completedWorkflowHandoffIds;
         const activeSteps = detailWorkspace?.activeWorkflowSteps;
@@ -3001,7 +3121,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       return null;
     };
     const readCurrentArchiveTask = Boolean(options.deskArchiveFile && canUseTaskScope);
-    if (!readCurrentArchiveTask && !hasPartialWorkspace && !expectedAgentId && expectedCardId === undefined && !bindingError(summary)) return open(summary);
+    if (!readCurrentArchiveTask && !options.requireTaskRead && !hasPartialWorkspace && !expectedAgentId && expectedCardId === undefined && !bindingError(summary)) return open(summary);
     if (!readCurrentArchiveTask && (!hasPartialWorkspace || (detailCardId !== undefined && workspace.detailCardId === detailCardId))) {
       const saved = workspace.handoffs.find((task) => task.id === summary.id
         && (!hasPartialWorkspace || task.cardId === workspace.detailCardId));
@@ -4165,7 +4285,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   [goalsToArrange, visibleTodoHandoffs, attributionHistory, savedGoalAttribution, workspace.reviewRequests, workspace.workflowDecisions, workspace.pendingDeliveryAcceptances, completedWorkflowIds, activeWorkflowByTask, workflowActionChildren]);
   const deskWorkflowDecisions = useMemo(() => new Set(pendingWorkflowDecisions(workspace.workflowDecisions).map(item => item.rootHandoffId)),
     [workspace.workflowDecisions]);
-  const showCardDetail = !['aiWork', 'devAcceptance'].includes(activeTab)
+  const showCardDetail = !['aiWork', 'devAcceptance', ...directionTabs].includes(activeTab)
     && !(activeTab === 'agentSettings' && graphAgentJourney && !graphAgentJourney.showCard);
   const returnFromGraphAgent = () => {
     if (!graphAgentJourney || activeTab !== 'agentSettings' || busyRef.current || archivePathDirty || hasUnsavedDraft) return false;
@@ -4217,6 +4337,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
     if (!changeTab('overview') || !chooseOverviewView(view)) return;
     if (view === 'projects') setProjectOverviewVisited(true);
+    return true;
   };
 
   const openTodoComposer = () => {
@@ -4422,7 +4543,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
   const submitDeskGoal = () => {
-    if (PERSONAL_ARCHIVE_GOAL.test(ceoGoal.trim())) {
+    if (!ceoOperatingDraft && PERSONAL_ARCHIVE_GOAL.test(ceoGoal.trim())) {
       const opened = openDeskArchive();
       if (opened) setCeoGoal('');
       return;
@@ -4603,7 +4724,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   [deliveryPlanningAvailable, savedAssignmentIds, statusForCardTask, workspace.cards, unconfirmedNativeStarts, queueCancellation,
     workspace.nativeTextAuthorizations, workspace.executionPermissionRequests, workspace.osActionProposals]);
   const selectedWorkflowChild = workflowChildren?.adapter === adapter ? workflowChildren.tasks.get(selectedTask?.id) : null;
-  const selectedTaskWorkflowAvailable = Boolean(selectedTask && !selectedWorkflowChild && selectedTask.snapshot?.purpose !== 'query' && deliveryPlanningAvailable);
+  const selectedTaskWorkflowAvailable = Boolean(selectedTask && !selectedWorkflowChild && selectedTask.snapshot?.purpose !== 'query'
+    && !selectedTask.snapshot?.archiveRecovery && deliveryPlanningAvailable);
   const selectedTaskReviews = (workspace.reviewRequests ?? []).filter((request) => request.handoffId === selectedTask?.id);
   const selectedTaskReview = selectedTaskReviews.find((request) => request.resultBinding !== 'stale');
   const selectedTaskDecision = selectedTask && pendingWorkflowDecisions(workspace.workflowDecisions ?? [])
@@ -4750,7 +4872,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const currentTaskHistory = todoTaskHeading
     ? [...visibleHistory].sort((left, right) => Number(right.id === selectedHandoffId) - Number(left.id === selectedHandoffId))
     : visibleHistory;
-  const showEvidenceShortcut = Boolean(todoTaskHeading && selectedTask && !selectedQuestion);
+  const showEvidenceShortcut = Boolean(todoTaskHeading && selectedTask && !selectedQuestion && !selectedTask.githubUpgradeStatus);
   const otherHistoryCount = todoTaskHeading ? selectedHandoffs.filter(({ id }) => id !== selectedHandoffId).length : 0;
   const historyLabel = selectedCard ? '同卡交办记录' : '普通问答记录';
   const CardContext = todoTaskHeading ? 'details' : 'div';
@@ -4922,7 +5044,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const acceptanceQueue = activeTab === 'todo' && !guidedTarget && !composerOpen && taskAcceptanceOpen;
   const onOverview = activeTab === 'overview';
   return <main className={`workbench command-workbench ${preview ? 'workbench-preview' : ''}`}>
-    {preview && adapter.persistentPreview && <p className="preview-banner">模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。</p>}
+    {preview && adapter.persistentPreview && <p className="preview-banner">{adapter.operationsTrial ? '经营工作台候选 · 本机独立试用数据。'
+      : adapter.githubTrial ? 'GitHub 流程试用 · GitHub 发行来自公开仓库，任务保存在独立试用库。'
+      : '模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。'}</p>}
     <header className="workbench-head workbench-command-header wb-ui-surface">
       <div className="workbench-brand">
         <svg className="command-brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -4933,6 +5057,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </div>
       <nav ref={workbenchNav} className="workbench-nav wb-ui-surface" aria-label="工作台主导航">
         <div className="workbench-tabs">
+          {WORK_DIRECTION_TABS.map(tab => <button key={tab.id} className={`workbench-tab ${activeTab === tab.id ? 'is-active' : ''}`} type="button"
+            disabled={navigationBusy} aria-current={activeTab === tab.id ? 'page' : undefined} onClick={() => changeTab(tab.id)}>{tab.label}</button>)}
           {assignmentDeskEnabled && <button className={`workbench-tab ${activeTab === 'desk' ? 'is-active' : ''}`} type="button"
             disabled={navigationBusy} aria-current={activeTab === 'desk' ? 'page' : undefined} onClick={() => changeTab('desk')}>交办</button>}
           <button className={`workbench-tab ${activeTab === 'todo' && !acceptanceQueue ? 'is-active' : ''}`} type="button"
@@ -5018,12 +5144,42 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     </div>
     {activeTab === 'desk' && showOverview && <div className="assignment-desk">
       {deskPersonalOpen ? <ArchivePersonalIntake adapter={adapter} onClose={closeDeskArchive} onSaved={onDeskArchiveSaved} /> : <>
+        <OwnerAttention adapter={adapter} items={[...taskAttentionItems, ...operatingAttention]}
+          onOpen={(issue, trigger) => {
+            if (issue.handoffId) {
+              const summary = issue.task ?? { id: issue.handoffId, ...(issue.cardId ? { cardId: issue.cardId } : {}) };
+              if (!issue.task && !changeTab('todo')) return;
+              return viewOverviewHandoff(summary, { trigger, ...(issue.task && { overviewTaskSource: 'desk' }),
+                ...(issue.section && { openTaskSection: issue.section }), requireTaskRead: !issue.task });
+            }
+            if (openOverviewView('projects')) {
+              setOverviewProjectSearch('');
+              setOperatingFocus({ cardId: issue.cardId, source: issue.source });
+            }
+          }} />
+        <div className="operations-home-intake">
         {canSaveUnassignedTarget && <AssignmentGoal goal={ceoGoal} goalInput={deskGoalInput} busy={busy} feedback={ceoGoalSaveFeedback}
           saveButton={ceoGoalSaveButton} checkButton={ceoGoalCheckButton}
           clarificationAvailable={workspace.ceoGoalPlanningCapability === true}
-          automaticAvailable={typeof adapter.beginCeoGoal === 'function'} onManualHandoff={openManualHandoff}
+          automaticAvailable={typeof adapter.beginCeoGoal === 'function'} onManualHandoff={ceoOperatingDraft ? null : openManualHandoff}
+          projectLabel={ceoOperatingDraft && workspace.cards.find(card => card.id === ceoOperatingDraft.cardId)?.projectName}
+          onClearProject={() => { setCeoOperatingDraft(null); setCeoGoalSaveFeedback(null); }}
+          onConfigureModel={() => {
+            if (!changeTab('agentSettings')) return;
+            const ceo = workspace.agents.find(agent => agent.id === DEFAULT_CEO_AGENT_ID);
+            if (ceo) startAgentManagementDraft(ceo);
+          }} receiptButton={ceoGoalReceiptButton}
+          savedStatus={ceoSavedTargetId && (deskGoalNextSteps.get(ceoSavedTargetId)?.label ?? '目标已保存')}
+          onOpenSaved={() => showDeskTarget(ceoSavedTargetId, null, false, true)}
           onChange={value => { setCeoGoal(value); setCeoGoalSaveFeedback(null); setCeoSavedTargetId(null); }}
           onSave={submitDeskGoal} onCheck={checkCeoGoalSave} />}
+        {workspace.archiveWorkspaceCapability && <HomeArchiveEntry state={deskArchiveState} name={deskArchiveFolder}
+          canCreate={typeof adapter.createPersonalArchive === 'function'} disabled={busy}
+          onOpen={openDeskArchiveShortcut} onCreate={openDeskArchive} onImport={() => openDeskArchiveSettings('location')} />}
+        {adapter.operationsTrial && !workspace.archiveWorkspaceCapability && <section className="operations-home-archive wb-ui-surface" aria-label="协作档案">
+          <h2>协作档案</h2><p>请在独立 DSH 中试用档案绑定与恢复。</p>
+        </section>}
+        </div>
         <section className="assignment-overview wb-ui-surface" aria-label="业务概览">
           <div><h2>业务概览</h2><p>{new Set(workspace.cards.map(card => card.projectName).filter(Boolean)).size} 个项目 · {workspace.agents.filter(agent => agent.status === 'enabled').length} 位启用成员 · {pendingCount} 项待处理</p></div>
           <button className="button" type="button" disabled={busy} onClick={() => openOverviewView('graph')}>查看关系画布</button>
@@ -5038,6 +5194,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             if (!keepReturnedTask) setDeskReturnHandoffId(null);
             if (group !== deskFilter) setDeskTaskLimit(undefined);
             setDeskFilter(group);
+            saveOperatingPreference('desk-task-filter', group);
           }} visibleLimit={deskTaskLimit} onShowMore={(group, limit) => {
             setDeskFilter(group);
             setDeskTaskLimit(limit);
@@ -5051,13 +5208,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <summary>更多操作</summary>
           <div className="assignment-shortcuts" role="group" aria-label="交办台快捷入口">
             {!canSaveUnassignedTarget && <button className="button" type="button" disabled={busy} onClick={openManualHandoff}>手动交办</button>}
-            {workspace.archiveWorkspaceCapability && <button className="button assignment-archive-shortcut" type="button" disabled={busy}
-              onClick={openDeskArchiveShortcut}>
-              {{ ready: '打开已绑定档案', unbound: '打开通用档案', unavailable: '检查已绑定档案',
-                failed: '检查档案状态', loading: '协作档案设置' }[deskArchiveState]}
-              {deskArchiveFolder && <span title={deskArchiveFolder}> · {deskArchiveFolder}</span>}
-            </button>}
-            {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
+             {workspace.archiveWorkspaceCapability && deskArchiveState === 'ready' && deskProjectsAwaitingSync === archiveBindingId &&
               <button className="button" type="button" disabled={busy} onClick={() => openDeskArchiveSettings('sync')}>去同步项目</button>}
           </div>
         </details>}
@@ -5073,6 +5224,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </>}
     </div>}
     <div className={`workbench-grid ${(showTaskDetail || editingCard) && showCardDetail ? 'has-detail' : ''}${todoSplit ? ' todo-task-deck' : ''}${todoDetailActive ? ' todo-task-route' : ''}${activeTab === 'desk' ? ' assignment-grid-inactive' : ''}`}>
+      {WORK_DIRECTION_TABS.some(tab => tab.id === activeTab) && <div className="operating-direction-view">
+        {activeTab === 'videoEditing' && <VideoEditingPage settingsOnly />}
+        <OperatingDirectionEntry adapter={adapter} cards={workspace.cards} capability={WORK_DIRECTION_TABS.find(tab => tab.id === activeTab).capability}
+          busy={busy} onHandoff={openOperatingHandoff}
+          onProjectCreated={({ card }) => setWorkspace(current => ({ ...current, cards: [...current.cards.filter(item => item.id !== card.id), card] }))}
+          tasks={activeTab === 'videoEditing' ? overviewHandoffs.filter(task => /(MP4|成片|剪辑|视频)/i.test(task.goal ?? task.snapshot?.goal ?? '')) : []}
+          onOpenTask={(task, trigger) => viewOverviewHandoff(task, { trigger, overviewTaskSource: 'desk' })} />
+      </div>}
       {(activeTab === 'overview' || (activeTab === 'agentSettings' || readingAgentCardHistory) && graphAgentJourney
         || activeTab === 'todo' && (overviewTaskOrigin || cardHistoryOrigin?.tab === 'overview')) && showOverview && <div className="overview-content overview-command-deck" data-overview-view={overviewView} hidden={activeTab !== 'overview'}>
         <style>{overviewDesktopLayout}</style>
@@ -5153,6 +5312,22 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           returnedTask={overviewTaskReturn?.view === 'list' ? overviewTaskReturn : null} onDismissReturnedTask={() => setOverviewTaskReturn(null)}
         /></div>}
         {projectOverviewVisited && <div ref={overviewProjectPane} className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
+          adapter={adapter} githubUpgradeRevision={githubUpgradeRevision} operatingFocus={operatingFocus}
+          onOperatingFocusHandled={() => setOperatingFocus(null)}
+          onOperatingProjectSaved={({ card }) => setWorkspace(current => ({ ...current, cards: [...current.cards.filter(item => item.id !== card.id), card] }))}
+          onOperatingHandoff={openOperatingHandoff}
+          renderOperatingProject={({ card, profile, builtinGitHub, refreshCapabilities }) => <>
+            <ProjectSourceAttention adapter={adapter} items={operatingAttention.filter(issue => issue.cardId === card.id)} onChanged={refreshOperatingAttention} />
+            {(builtinGitHub || profile?.capabilities.some(item => item.capability === 'github')) && typeof adapter.getGitHubProjectBinding === 'function' &&
+              <GitHubProjectObservations adapter={adapter} projectId={card.id} cardId={card.id} formatDate={formatDate}
+                onStateChanged={() => { refreshOperatingAttention(); refreshCapabilities(); }}
+                defaultRepository={builtinGitHub ? RELEASE_REPOSITORY : undefined}
+                version={profile?.capabilities.find(item => item.capability === 'github')?.version ?? 2}
+                onOpenSuggestionHandoff={goal => openOperatingHandoff(card, goal, 'github')} />}
+            {profile?.capabilities.some(item => item.capability === 'douyin') && workspace.douyinObservationCapability === true &&
+              <ProjectDouyin key={card.id} adapter={adapter} card={card} onAction={(sourceCard, text) => openOperatingHandoff(sourceCard, text, 'douyin')} onStateChanged={refreshOperatingAttention}
+                onCreateHandoffDraft={useDouyinProjectDraft} onViewLinkedHandoff={viewDouyinHandoff} />}
+          </>}
           cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={openCardDetails} onViewHandoff={viewOverviewHandoff}
           displayGoals={attributionGoals}
           projectProgress={workspace.projectProgress} onSaveProjectProgress={saveProjectProgress} onProjectProgressDraftDirtyChange={setProjectProgressDraftDirty}
@@ -5258,6 +5433,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       />}
       {!needsFullWorkspace && activeTab === 'aiWork' && <AiWorkspacePage rememberedSection={rememberedSettingsSection} releaseOpenRequest={settingsReleaseOpenRequest}
         onReleaseOpenRequestHandled={() => setSettingsReleaseOpenRequest(false)} onReleaseUpdateState={observeReleaseState} releaseDiscovery={releaseDiscovery} globalUpdateDiscovery={automaticDiscovery}
+        onOpenUpdateQueueTask={(task, trigger) => viewOverviewHandoff({ id: task.handoffId, cardId: task.cardId }, { trigger, expectedCardId: task.cardId })}
+        onOpenRecoveredTask={(task, trigger) => viewOverviewHandoff(task, { trigger, expectedCardId: task.cardId })}
         adapter={adapter} preview={preview} busy={busy} executionSettings={workspace.executionSettings} onSetExecutionConcurrency={updateExecutionConcurrency}
         executionSaveStatus={scheduleSave?.adapter === adapter ? scheduleSave.status : undefined} onRefreshExecutionSettings={refreshWorkbench}
         executionLimitDraft={scheduleDraft?.adapter === adapter ? scheduleDraft.value : null}
@@ -5419,6 +5596,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             <CeoGoalPlan key={item.id} adapter={adapter} target={item} agents={workspace.agents}
               busy={targetBusy} canRequest={workspace.nativeTextExecutionReadiness?.ready === true}
               openWorkspaceOnNeeded={pageVisible && deskTarget.openWorkspaceOnNeeded && typeof adapter.getGoalWorkflowContinuation === 'function'}
+              onOpenProjectSource={cardId => {
+                if (openOverviewView('projects')) { setOverviewProjectSearch(''); setOperatingFocus({ cardId }); }
+              }}
               savedDraft={ceoPlanningDrafts[item.id]?.adapter === adapter ? ceoPlanningDrafts[item.id].draft : null}
               onDraftChange={draft => setCeoPlanningDrafts(old => ({ ...old, [item.id]: { adapter, draft } }))}
               onDecisionDeclined={() => {
@@ -5550,13 +5730,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </div>)}
         </section>}
         {workspace.douyinObservationCapability === true && (preview ? adapter.persistentPreview === true : true) && <details className="todo-handoff-fold douyin-observation-fold"><summary>抖音数据观察</summary><DouyinObservationPanel adapter={adapter} cards={workspace.cards} refreshToken={douyinRefreshNonce}
-          onViewLinkedHandoff={viewDouyinHandoff} onCreateHandoffDraft={(draft) => {
-          if (hasUnsavedDraft) throw new Error('请先保存或放弃其他草稿，再从抖音观察草稿创建交办');
-          pendingDouyinDraftRef.current = { id: draft.id, accountIdentity: draft.accountIdentity, cardId: draft.cardId, editVersion: draft.editVersion };
-          setGoal(draft.goal);
-          setComposerCardId(draft.cardId);
-          setComposerOpen(true);
-        }} /></details>}
+          onViewLinkedHandoff={viewDouyinHandoff} onCreateHandoffDraft={useDouyinProjectDraft} /></details>}
 
       </TodoPage>}
       {!needsFullWorkspace && (showTaskDetail || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef}
@@ -5571,11 +5745,35 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               busy={todoBusy || hasUnsavedDraft} onChange={changeTaskLifecycle} />}
           <button className="button" disabled={busy} onClick={closeDetails} type="button">
             {canReturnToCardHistory ? (cardHistoryReturnCard ? '返回卡片运行历史' : cardHistoryFallbackLabel)
+              : selectedTask?.githubUpgradeStatus && overviewTaskOrigin?.section === 'project' ? '返回项目总览'
               : overviewTaskOrigin ? overviewTaskReturnLabel : acceptanceQueue ? '返回验收' : todoTaskHeading ? '返回待办' : '关闭详情'}
           </button>
         </div>}</div>
         {taskReadFromDetail && taskReadNotice}
-        {todoTaskHeading && selectedTask && <section className="task-first-actions" aria-label="当前任务进展">
+        {todoTaskHeading && selectedTask?.snapshot?.archiveRecovery && <section aria-label="档案恢复断点" className="task-first-actions">
+          <strong>从协作档案恢复</strong>
+          <p>上次阶段 {selectedTask.snapshot.archiveRecovery.checkpoint.stage} · 下一步 {selectedTask.snapshot.archiveRecovery.checkpoint.nextStep}</p>
+          {selectedTask.snapshot.archiveRecovery.checkpoint.progress && <p>{selectedTask.snapshot.archiveRecovery.checkpoint.progress}</p>}
+          <small>从已核对的断点做文字续作。选择模型并重新授权后，可手动开始新的会话。</small>
+          {selectedTask.execution?.status === 'pending' && <button type="button" className="button" disabled={todoBusy || hasUnsavedDraft} onClick={() => {
+            const agent = workspace.agents.find(item => item.id === selectedTask.agentId && item.status === 'enabled');
+            if (!agent) { setError('当前负责人不可用，请先核对项目配置。'); return; }
+            if (changeTab('agentSettings')) {
+              setWorkflowAgentReturn({ adapter, task: selectedTask });
+              startAgentManagementDraft(agent);
+            }
+          }}>设置当前续作模型</button>}
+        </section>}
+        {todoTaskHeading && selectedTask && <TaskAttentionHistory adapter={adapter} handoffId={selectedTask.id} formatDate={formatDate} />}
+        {todoTaskHeading && selectedTask?.snapshot?.card?.projectName && selectedTask.snapshot.purpose !== 'query'
+          && typeof adapter.videoEditing?.getTaskState === 'function' && /(MP4|成片|剪辑|视频)/i.test(selectedTask.goal) &&
+          <details className="task-first-actions"><summary>视频剪辑与 MP4 成片</summary>
+            <VideoEditingTaskPanel key={`video-editing-${selectedTask.id}`} adapter={adapter.videoEditing} handoffId={selectedTask.id}
+              projectName={selectedTask.snapshot.card.projectName} agents={workspace.agents} />
+          </details>}
+        {todoTaskHeading && selectedTask?.githubUpgradeStatus && typeof adapter.getGitHubUpgradeChecklist === 'function' &&
+          <GitHubUpgradeChecklist key={`github-upgrade-${selectedTask.id}`} adapter={adapter} handoff={selectedTask} formatDate={formatDate} onDecision={updateGitHubUpgradeStatus} />}
+        {todoTaskHeading && selectedTask && !selectedTask.githubUpgradeStatus && <section className="task-first-actions" aria-label="当前任务进展">
           {selectedTaskStartUnconfirmed ? nativeStartCheck(selectedTask) : <>
             <p role="status"><b>{selectedLaunchStage?.label ?? (checkAuthorization && !selectedQuestion && !activeWorkflowShortcut && !arrangeSelectedAssignment
               ? '待执行授权' : selectedTaskActivity?.label ?? selectedTaskStatus)}</b>
@@ -5630,7 +5828,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {renderTaskSession(selectedTask)}
           {activeSessionTasks.map(({ task, label, agentRole }) => renderTaskSession(task, label, agentRole))}
         </section>}
-        {todoTaskHeading && selectedTask && (selectedCeoTarget && typeof adapter.getCeoGoalPlan === 'function'
+        {todoTaskHeading && selectedTask && !selectedTask.githubUpgradeStatus && (selectedCeoTarget && typeof adapter.getCeoGoalPlan === 'function'
           ? <CeoTaskTokenUsage key={selectedTask.id} adapter={adapter} targetId={selectedCeoTarget.id} handoffId={selectedTask.id} />
           : <TaskTokenUsage handoff={selectedTask} onOpen={event => focusTaskShortcut('telemetry', event.currentTarget)} />)}
         {selectedQueryConversation}
@@ -5874,7 +6072,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 {preview ? '预览不连接 DSH，不能刷新执行状态' : sessionReadback?.action ?? '只读追读既有 Session'}
               </button>
             </div>}
-            {historyOpen && (detailMissing
+            {historyOpen && item.githubUpgradeStatus && !hasFirstActions && <button className="button" type="button" onClick={event =>
+              viewOverviewHandoff(item, { trigger: event.currentTarget, expectedCardId: item.cardId })}>查看升级验收单</button>}
+            {historyOpen && !item.githubUpgradeStatus && (detailMissing
               ? !(sessionReadback && canFollowSession) && <div className="history-read-feedback">
                 {historyRead?.status === 'loading' && <p className="empty" role="status">正在读取任务详情…</p>}
                 {historyRead?.status === 'failed' && <p className="notice notice-error" role="alert">{historyRead.error}</p>}
@@ -5920,7 +6120,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               });
               const preparationStart = launchInSession ? <>{nativeLaunchAction}{launchFeedback}</> : null;
               const showEvidenceHeading = hasFirstActions && isTask;
-              const workflowAvailable = isTask && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
+              const workflowAvailable = isTask && !item.snapshot?.archiveRecovery && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
               const showDirectStartGuidance = !workflowAvailable || !['planned', 'rework'].includes(activeStep?.status)
                 || Boolean(nativeAuthorization || item.snapshot?.temporaryAssignment || osActionProposalFor(item) || isProjectPilotHandoff(item));
               const progressAvailable = isTask && workspace.contextGovernanceCapability === true && typeof adapter.getContextGovernance === 'function';
@@ -6057,7 +6257,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               </details>
               {item.snapshot?.purpose !== 'query' && workspace.douyinObservationCapability === true && typeof adapter.getDouyinHandoffEvidence === 'function' && <DouyinHandoffEvidence key={item.id} adapter={adapter} handoffId={item.id} />}
               {archiveMaintenanceAvailable && <ArchiveMaintenanceProposalPanel adapter={adapter} sourceHandoff={item} handoffs={relatedHandoffs} agents={workspace.agents} reviewRequests={workspace.reviewRequests ?? []} onViewHandoff={viewOverviewHandoff} archiveWriteCapability={workspace.archiveWriteCapability} refreshToken={goalWorkflowRefreshNonce} />}
-              {item.snapshot?.purpose !== 'query' && workspace.localTextExecutionCapability === true && typeof adapter.getLocalTextExecutionInfo === 'function' && <LocalTextExecutionPanel adapter={adapter} handoff={item} busy={busy} onAction={runLocalTextAction} />}
+              {item.snapshot?.purpose !== 'query' && !item.snapshot?.archiveRecovery && workspace.localTextExecutionCapability === true && typeof adapter.getLocalTextExecutionInfo === 'function' && <LocalTextExecutionPanel adapter={adapter} handoff={item} busy={busy} onAction={runLocalTextAction} />}
               {!item.snapshot.card && <small>冻结于 {formatDate(item.snapshot.capturedAt)}</small>}
               {!hasFirstActions && (() => {
                 const result = completedResultForHandoff(item);
@@ -6068,7 +6268,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               })()}
               {!hasFirstActions && renderQueryConversation(item)}
               {item.snapshot?.purpose === 'query' ? <p className="execution-isolation-note">{item.snapshot.card ? '直接回答只使用这张卡片的冻结说明与指标，以及下方另行明确授权的档案片段；' : '无卡查询只使用本问题及冻结岗位配置，不读卡片、指标或档案；'}不会写入指标、派发子任务或调用业务工具。撤回授权只阻止后续请求，不会撤销已发生的动作。</p>
-                : <ExecutionPermissionPanel handoff={item} allowNewPermissions={!workflowProgress} requests={workspace.executionPermissionRequests ?? []} preflight={executionPreflights[item.id] ?? null} busy={busy} formatDate={formatDate}
+                : <ExecutionPermissionPanel handoff={item} allowNewPermissions={!workflowProgress && !item.snapshot?.archiveRecovery} requests={workspace.executionPermissionRequests ?? []} preflight={executionPreflights[item.id] ?? null} busy={busy} formatDate={formatDate}
                   onSubmit={createExecutionPermissionRequest} onChooseRoot={chooseExecutionProjectRoot} onPreviewApproval={previewExecutionPermissionApproval} onApprove={approveExecutionPermissionRequest}
                   onRevoke={revokeExecutionPermissionGrant} onRefreshRequest={refreshExecutionPermissionRequest} onDraftDirtyChange={(dirty) => updateExecutionPermissionDraftDirty(item.id, dirty)} />}
               {<OsActionProposalPanel adapter={adapter} handoff={item} proposals={workspace.osActionProposals ?? []}

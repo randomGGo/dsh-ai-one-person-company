@@ -221,6 +221,16 @@
 .workbench .project-progress-editor > header, .workbench .project-progress-actions { flex-wrap: wrap; }
 .workbench .project-progress-editor > header > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .workbench .project-progress-actions { display: flex; align-items: center; gap: 8px; }
+.workbench .github-upgrade-panel { padding: 12px; border: 1px solid light-dark(var(--wb-light-line), #314b60); border-radius: 8px; }
+.workbench .github-upgrade-release { padding-top: 8px; }
+.workbench .github-upgrade-task-list, .workbench .github-upgrade-checklist { list-style: none; padding: 0; }
+.workbench .github-upgrade-task-list { display: grid; gap: 6px; }
+.workbench .github-upgrade-checklist > li { padding: 10px 0; border-top: 1px solid light-dark(var(--wb-light-line), #314b60); }
+.workbench .github-upgrade-checklist .status-pill { margin-inline-start: 8px; }
+.workbench .github-upgrade-checklist dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: 8px 0; }
+.workbench .github-upgrade-checklist dd { margin: 0; }
+.workbench .github-upgrade-panel :is(p, dd) { overflow-wrap: anywhere; }
+.workbench .github-upgrade-panel textarea { display: block; width: 100%; margin-block: 6px; }
 .workbench .project-progress-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 10px; align-items: end; margin-top: 12px; }
 .workbench .project-progress-note { grid-column: 1 / -1; }
 .workbench .project-progress-hint { margin: 8px 0; color: light-dark(var(--wb-light-muted), #91a7b4); font-size: 11px; }
@@ -446,6 +456,7 @@
 .workbench .graph-overview { height: 100%; }
 .workbench .overview-content { display: grid; grid-template-rows: auto minmax(220px, 1fr) auto auto; gap: 8px; min-width: 0; min-height: 0; }
 .workbench .overview-content.has-ceo-goal-intake { grid-template-rows: auto auto minmax(220px, 1fr) auto auto; }
+.workbench .operating-direction-view { display: grid; align-content: start; grid-auto-rows: max-content; gap: 14px; min-width: 0; min-height: 0; overflow-y: auto; }
 .workbench .ceo-controlled-overview { min-width: 0; border: 1px solid light-dark(var(--wb-light-line), #304755); border-radius: 9px; background: light-dark(color-mix(in srgb, var(--wb-light-raised) 67%, transparent), #111d26aa); }
 .workbench .ceo-controlled-overview > summary { padding: 10px 12px; color: light-dark(var(--wb-light-text), #d7e5ec); cursor: pointer; }
 .workbench .ceo-goal-intake { display: grid; gap: 5px; min-width: 0; border: 1px solid light-dark(var(--wb-light-line), #334d5e); border-radius: 9px; padding: 9px 11px; background: linear-gradient(110deg, light-dark(var(--wb-light-raised), #142631), light-dark(var(--wb-light-raised), #111d28)); }

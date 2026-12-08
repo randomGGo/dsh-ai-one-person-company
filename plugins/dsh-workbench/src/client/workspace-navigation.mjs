@@ -1,3 +1,4 @@
+import { GITHUB_UPGRADE_STATUS } from '../shared/github-upgrade.mjs';
 import { nativeTextAuthorizationStatus } from './actions.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { taskQueuePauseReason } from './task-recovery-model.mjs';
@@ -154,6 +155,8 @@ function canShowWorkflowAcceptance(handoff) {
 
 export function taskDisplayStatus(handoff, completedWorkflowIds, pendingDeliveryIds, activeWorkflowByTask) {
   if (!handoff) return undefined;
+  if (handoff.githubUpgradeStatus) return handoff.githubUpgradeStatus === 'pending' ? 'awaiting_acceptance'
+    : handoff.githubUpgradeStatus === 'returned' ? 'workflow_followup' : 'completed';
   if (pendingDeliveryIds?.has(handoff.id) && canShowWorkflowAcceptance(handoff)) return 'awaiting_acceptance';
   if (isIdleWorkflowRoot(handoff, completedWorkflowIds?.has(handoff.id))) return 'completed';
   if (canShowActiveWorkflowStep(handoff) && activeWorkflowByTask?.has(handoff.id)) return 'workflow_followup';
@@ -320,6 +323,12 @@ export function ceoAuthorizationPending(target) {
 
 export function describeTodoActivity(handoff, { decision, review, proposal, permission, authorization, deliveries = [], completedWorkflowIds, completedDelivery, activeStep, ceoTarget, executionQueueWait, arrangeSavedAssignment = false, attributionHistory = false } = {}) {
   const execution = handoff.execution ?? {};
+  if (handoff.githubUpgradeStatus) {
+    const status = handoff.githubUpgradeStatus;
+    return { label: GITHUB_UPGRADE_STATUS[status], recentAt: execution.completedAt ?? handoff.createdAt,
+      next: status === 'pending' ? '打开升级验收单并签收或退回' : '查看升级验收单',
+      location: '原任务验收单', responsible: status === 'pending' ? '你' : null, waiting: status === 'pending' };
+  }
   const activityTimes = [decision?.conditionReceipt?.checkedAt, decision?.updatedAt, review?.escalatedAt, review?.createdAt, execution.slotPark?.updatedAt,
     permission?.createdAt, ...deliveries.map(item => item.reviewedAt), completedDelivery?.acceptedAt, execution.completedAt, execution.telemetry?.firstVisibleAt, execution.telemetry?.requestStartedAt,
     execution.startedAt, execution.queue?.requestedAt, handoff.createdAt];

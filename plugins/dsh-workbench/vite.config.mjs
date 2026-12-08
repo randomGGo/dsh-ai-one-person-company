@@ -6,23 +6,27 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const workbenchBuiltAt = new Date().toISOString();
+const githubTrial = process.env.DSH_WORKBENCH_GITHUB_TRIAL === '1';
+const operationsTrial = process.env.DSH_WORKBENCH_OPERATIONS_TRIAL === '1';
+const isolatedTrial = githubTrial || operationsTrial;
 const sharedPreviewMarker = path.resolve(root, '../..', '.work', 'dsh-shared-preview.json');
 // Vite constructs the replacement server before closing the old one.
 const previewLifecycles = [];
 export default defineConfig({
   root,
+  ...(isolatedTrial ? { cacheDir: path.resolve(root, '../..', '.work', 'github-trial-vite-cache') } : {}),
   define: {
     __WORKBENCH_BUILT_AT__: JSON.stringify(workbenchBuiltAt),
   },
   plugins: [react(), {
     name: 'dsh-workbench-preview-sqlite',
     async configureServer(server) {
-      const sharedPreview = Number(server.config.server.port) === 4317 && fs.existsSync(sharedPreviewMarker);
+      const sharedPreview = !isolatedTrial && Number(server.config.server.port) === 4317 && fs.existsSync(sharedPreviewMarker);
       server.middlewares.use((req, res, next) => {
         if (req.url?.split('?')[0] !== '/__preview-api/mode') return next();
         if (req.method !== 'GET') { res.writeHead(405, { Allow: 'GET' }).end('method-not-allowed'); return; }
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify({ shared: sharedPreview }));
+        res.end(JSON.stringify({ shared: sharedPreview, ...(githubTrial ? { githubTrial: true } : {}), ...(operationsTrial ? { operationsTrial: true } : {}) }));
       });
       if (sharedPreview) {
         let configError = false;
@@ -57,7 +61,7 @@ export default defineConfig({
       const stateDir = path.join(previewDir, `dsh-web-preview-data${suffix}`);
       let modelAdapter = null;
       let modelConfigError = null;
-      if (!projectPilot) {
+      if (!projectPilot && !isolatedTrial) {
         try { modelAdapter = createConfiguredLocalAssistant(); }
         catch (error) { modelConfigError = error.message; }
       }
@@ -74,13 +78,15 @@ export default defineConfig({
         const api = await createPreviewApi({
           WorkbenchStore, fixtureFactory: createFixtureAdapter,
           modelAdapter, modelConfigError,
-          archiveWorkspaceFactory: ({ store, stateDir: currentState }) => createArchiveWorkspace({ store, stateDir: currentState, servedRoot: root, discoveryRoots: [path.resolve(root, '../../..', 'AI协作档案')] }),
-          archiveSummaryRunnerFactory: projectPilot ? undefined : createPreviewArchiveSummaryRunner,
-          douyinObservationReader: projectPilot ? null : createDouyinBrowserReader({ stateDir }),
-          archiveWriterFactory: !projectPilot && process.platform === 'win32'
+          archiveWorkspaceFactory: isolatedTrial ? undefined : ({ store, stateDir: currentState }) => createArchiveWorkspace({ store, stateDir: currentState, servedRoot: root, discoveryRoots: [path.resolve(root, '../../..', 'AI协作档案')] }),
+          archiveSummaryRunnerFactory: projectPilot || isolatedTrial ? undefined : createPreviewArchiveSummaryRunner,
+          douyinObservationReader: projectPilot || isolatedTrial ? null : createDouyinBrowserReader({ stateDir }),
+          localTextExecutionEnv: isolatedTrial ? {} : process.env,
+          archiveWriterFactory: !projectPilot && !isolatedTrial && process.platform === 'win32'
             ? ({ store, archiveWorkspace }) => createNativeArchiveMaintenanceWriter({ store, archiveWorkspace })
             : null,
           projectPilot,
+          operationsTrial,
           stateDir,
         });
         return { api, middleware: previewApiMiddleware(api) };

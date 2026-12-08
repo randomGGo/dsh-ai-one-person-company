@@ -131,6 +131,18 @@ try {
     safeInstallEvidence: { ...coldEvidence, candidate: { ...coldEvidence.candidate, rowCount: 11 } } }), /update-safe-install-evidence-invalid/);
   assert.throws(() => buildUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
     safeInstallEvidence: { ...coldEvidence, migratedSchemaHash: previous.schemaHash } }), /update-safe-install-evidence-invalid/);
+  const operationsProof = (entry, count) => ({ ...entry, operationsStorageTables: count,
+    operationsStorageBaselineSchemaHash: previous.schemaHash, operationsStorageBaselineLiveDataHash: coldPrevious.liveUpdateDataHash });
+  const operationsEvidence = { ...coldEvidence, databaseSchemaEffect: 'operations-storage-additive',
+    previous: operationsProof(coldEvidence.previous, 0), candidate: operationsProof(coldEvidence.candidate, 17),
+    restored: operationsProof(coldEvidence.restored, 17) };
+  const operationsPackage = buildUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
+    safeInstallEvidence: operationsEvidence });
+  assert.equal(operationsPackage.fileName, coldPackage.fileName);
+  assert.equal(operationsPackage.manifest.installPolicy.databaseSchemaEffect, 'operations-storage-additive');
+  assert.throws(() => buildUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root,
+    safeInstallEvidence: { ...operationsEvidence, restored: operationsProof(coldEvidence.restored, 16) } }),
+  /update-safe-install-evidence-invalid/);
   const checkoutRootContractHash = pluginRootContract(path.dirname(fileURLToPath(new URL('../package.json', import.meta.url))));
   assert.notEqual(taggedRootContractHash, checkoutRootContractHash);
   assert.notEqual(taggedRootContractHash, pluginRootContract(fixturePlugin));

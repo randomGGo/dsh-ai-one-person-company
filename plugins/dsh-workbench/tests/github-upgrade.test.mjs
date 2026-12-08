@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test, vi } from 'vitest';
+
+import { createDesktopProduct } from '../src/host/desktop-product.mjs';
+import { createWorkbenchRemoteService } from '../src/host/remote-service.mjs';
+import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
+import { createGitHubUpgradeActions } from '../src/host/github-upgrade.mjs';
+import { WorkbenchStore } from '../src/host/store.mjs';
+import { ACTIVE_PROJECT_NAME, DEFAULT_CEO_AGENT_ID } from '../src/shared/default-organization.mjs';
+import { RELEASE_REPOSITORY } from '../src/shared/release-source.mjs';
+
+const tag = 'v0.1.74';
+const baseline = 'v0.1.73';
+const publishedAt = '2026-12-08T08:00:37.000Z';
+const urlFor = (tagName) => `https://github.com/${RELEASE_REPOSITORY}/releases/tag/${tagName}`;
+const releaseBody = (tagName) => ({
+  id: tagName === tag ? 174 : 173,
+  tag_name: tagName, html_url: urlFor(tagName),
+  published_at: tagName === tag ? publishedAt : '2026-12-07T08:00:00Z', draft: false, prerelease: false,
+});
+
+function setup(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'github-upgrade-'));
+  let store;
+  const calls = [];
+  const state = { owner: true, responseFor: (tagName) => Response.json(releaseBody(tagName)) };
+  const reopen = () => {
+    store?.close();
+    store = new WorkbenchStore(directory);
+    ensureDefaultOrganization(store);
+    const actions = createGitHubUpgradeActions({ store, isOwnerAction: () => state.owner, fetchImpl: async (url, options) => {
+      const tagName = url.split('/').at(-1);
+      assert.equal(url, `https://api.github.com/repos/${RELEASE_REPOSITORY}/releases/tags/${tagName}`);
+      assert.deepEqual([...Object.keys(options.headers)].sort(), ['accept', 'x-github-api-version']);
+      assert.equal(options.redirect, 'error');
+      calls.push(tagName);
+      return state.responseFor(tagName);
+    } });
+    return { actions, store };
+  };
+  t.onTestFinished(() => {
+    store?.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  return { ...reopen(), reopen, calls, state };
+}
+
+test('release discovery coalesces concurrent fetches and preserves one published change on refresh and failure', async t => {
+  const { actions, calls, state } = setup(t);
+  assert.deepEqual(actions.listGitHubUpgradeReleases(), []);
+  const [first, concurrent] = await Promise.all([actions.refreshGitHubUpgradeRelease(), actions.refreshGitHubUpgradeRelease()]);
+  assert.deepEqual(calls.sort(), [baseline, tag]);
+  assert.deepEqual(first, concurrent);
+  assert.deepEqual(first, { id: 174, projectName: ACTIVE_PROJECT_NAME, repository: RELEASE_REPOSITORY,
+    tag, baselineTag: baseline, url: urlFor(tag), publishedAt, observedAt: first.observedAt, tasks: [] });
+  assert.deepEqual(await actions.refreshGitHubUpgradeRelease(), first);
+  state.responseFor = () => new Response('', { status: 429 });
+  await assert.rejects(actions.refreshGitHubUpgradeRelease(), /update-release-rate-limited|update-http-429/);
+  state.responseFor = (tagName) => Response.json({ ...releaseBody(tagName), ...(tagName === tag && { draft: true }) });
+  await assert.rejects(actions.refreshGitHubUpgradeRelease(), /github-upgrade-release-invalid/);
+  assert.deepEqual(actions.listGitHubUpgradeReleases(), [first]);
+});
+
+test('an interrupted handoff rolls back and each retry or intentional new task maps to one original task', async t => {
+  const { store, actions, reopen } = setup(t);
+  await actions.refreshGitHubUpgradeRelease();
+  store.db.exec(`CREATE TRIGGER reject_checklist BEFORE INSERT ON workbench_github_upgrade_tasks
+    BEGIN SELECT RAISE(ABORT, 'simulated-interruption'); END;`);
+  assert.throws(() => actions.createGitHubUpgradeHandoff({ releaseId: 174 }), /simulated-interruption/);
+  assert.equal(store.listHandoffs().length, 0);
+  store.db.exec('DROP TRIGGER reject_checklist');
+  const first = actions.createGitHubUpgradeHandoff({ releaseId: 174 }).tasks[0];
+  const original = store.getHandoff(first.id);
+  assert.equal(original.agentId, DEFAULT_CEO_AGENT_ID);
+  assert.equal(original.snapshot.card.projectName, ACTIVE_PROJECT_NAME);
+  assert.equal(original.githubUpgradeStatus, 'pending');
+  assert.equal(original.execution.status, 'completed');
+  assert.equal(original.execution.sessionId, null);
+  assert.match(original.goal, /v0\.1\.74.*v0\.1\.73/);
+  assert.equal(actions.getGitHubUpgradeChecklist({ handoffId: first.id }).url, urlFor(tag));
+  const { actions: restarted, store: restartedStore } = reopen();
+  assert.deepEqual(restarted.createGitHubUpgradeHandoff({ releaseId: 174 }).tasks, [first]);
+  assert.equal(restarted.createGitHubUpgradeHandoff({ releaseId: 174 }).submittedTaskId, first.id);
+  const newRequestId = randomUUID();
+  const two = restarted.createGitHubUpgradeHandoff({ releaseId: 174, newRequestId }).tasks;
+  assert.equal(two.length, 2);
+  assert.notEqual(two[1].id, first.id);
+  const retry = restarted.createGitHubUpgradeHandoff({ releaseId: 174, newRequestId });
+  assert.deepEqual(retry.tasks, two);
+  assert.equal(retry.submittedTaskId, two[1].id);
+  assert.deepEqual(restarted.createGitHubUpgradeHandoff({ releaseId: 174 }).tasks, two);
+  assert.equal(restartedStore.listHandoffs().length, 2);
+});
+
+test('release refresh and task retries stay on the stable project card after rename despite same-name card noise', async t => {
+  const { store, actions, reopen } = setup(t);
+  await actions.refreshGitHubUpgradeRelease();
+  const originalCard = store.getCard('dsh-workbench-default-card-v1-workbench');
+  const created = actions.createGitHubUpgradeHandoff({ releaseId: 174 });
+  const originalTaskId = created.tasks[0].id;
+  actions.decideGitHubUpgradeChecklist({ handoffId: originalTaskId, decision: 'accepted' });
+
+  store.saveCard({ ...originalCard, title: '经营工作台项目', projectName: 'AI经营工作台' });
+  const sameNameNoise = store.saveCard({ title: '同名卡片噪声', projectName: ACTIVE_PROJECT_NAME,
+    responsibleAgentId: originalCard.responsibleAgentId });
+
+  const refreshed = await actions.refreshGitHubUpgradeRelease();
+  assert.equal(refreshed.tasks[0].id, originalTaskId);
+  assert.equal(refreshed.tasks[0].cardId, originalCard.id);
+  assert.equal(refreshed.tasks[0].status, 'accepted');
+  const retry = actions.createGitHubUpgradeHandoff({ releaseId: 174 });
+  assert.equal(retry.submittedTaskId, originalTaskId);
+  assert.equal(retry.tasks.length, 1);
+  assert.notEqual(sameNameNoise.id, originalCard.id);
+  assert.equal(store.listHandoffs().length, 1);
+
+  const { actions: restarted, store: restartedStore } = reopen();
+  const readback = await restarted.refreshGitHubUpgradeRelease();
+  assert.equal(readback.tasks[0].cardId, originalCard.id);
+  assert.equal(readback.tasks[0].status, 'accepted');
+  assert.equal(restarted.createGitHubUpgradeHandoff({ releaseId: 174 }).submittedTaskId, originalTaskId);
+  assert.equal(restartedStore.listHandoffs().length, 1);
+});
+
+test('does not substitute another same-name card when the fixed project card is unavailable', async t => {
+  const { store, actions } = setup(t);
+  await actions.refreshGitHubUpgradeRelease();
+  const originalCard = store.getCard('dsh-workbench-default-card-v1-workbench');
+  store.saveCard({ title: '同名卡片噪声', projectName: ACTIVE_PROJECT_NAME,
+    responsibleAgentId: originalCard.responsibleAgentId });
+  store.setCardArchived({ cardId: originalCard.id, archived: true, expectedUpdatedAt: originalCard.updatedAt });
+
+  await assert.rejects(actions.refreshGitHubUpgradeRelease(), /github-upgrade-project-unavailable/);
+  assert.throws(() => actions.createGitHubUpgradeHandoff({ releaseId: 174 }), /github-upgrade-project-unavailable/);
+  assert.equal(store.listHandoffs().length, 0);
+});
+
+test('owner decisions are singular, with independent manual results and original task readback', async t => {
+  const { actions, state, reopen } = setup(t);
+  await actions.refreshGitHubUpgradeRelease();
+  const handoffId = actions.createGitHubUpgradeHandoff({ releaseId: 174 }).tasks[0].id;
+  const base = actions.getGitHubUpgradeChecklist({ handoffId });
+  assert.deepEqual(base.checklist.map(item => item.id), ['task-archive', 'agent-reactivate', 'handoff-layout']);
+  assert.ok(base.checklist.every(item => item.action && item.expected && item.basis && !item.result));
+  assert.equal(base.url, urlFor(tag));
+
+  const result = { handoffId, itemId: base.checklist[0].id, checksVersion: 0, result: 'passed' };
+  state.owner = false;
+  assert.throws(() => actions.saveGitHubUpgradeCheck(result), /owner-required/);
+  assert.throws(() => actions.decideGitHubUpgradeChecklist({ handoffId, decision: 'accepted' }), /owner-required/);
+  assert.throws(() => actions.getGitHubUpgradeChecklist({ handoffId }), /owner-required/);
+  state.owner = true;
+
+  const decided = actions.decideGitHubUpgradeChecklist({ handoffId, decision: 'accepted' });
+  assert.equal(decided.status, 'accepted');
+  assert.deepEqual(decided.checklist, base.checklist);
+  assert.deepEqual(actions.decideGitHubUpgradeChecklist({ handoffId, decision: 'accepted' }), decided);
+  assert.throws(() => actions.decideGitHubUpgradeChecklist({ handoffId, decision: 'returned', reason: '测试' }), /already-decided/);
+  const withCheck = actions.saveGitHubUpgradeCheck(result);
+  assert.equal(withCheck.status, 'accepted');
+  assert.equal(withCheck.checklist[0].result, 'passed');
+  assert.deepEqual(actions.saveGitHubUpgradeCheck(result), withCheck);
+  assert.throws(() => actions.saveGitHubUpgradeCheck({ ...result, result: 'failed' }), /checks-changed/);
+  const failed = actions.saveGitHubUpgradeCheck({ ...result, checksVersion: 1, result: 'failed' });
+  assert.equal(failed.checklist[0].result, 'failed');
+
+  const second = actions.createGitHubUpgradeHandoff({ releaseId: 174, newRequestId: randomUUID() }).tasks[1].id;
+  assert.throws(() => actions.decideGitHubUpgradeChecklist({ handoffId: second, decision: 'returned' }), /decision-invalid/);
+  const reason = '待补充说明（隔离样例）';
+  const returned = actions.decideGitHubUpgradeChecklist({ handoffId: second, decision: 'returned', reason });
+  assert.equal(returned.status, 'returned');
+  assert.equal(returned.reason, reason);
+  assert.deepEqual(actions.decideGitHubUpgradeChecklist({ handoffId: second, decision: 'returned', reason }), returned);
+  assert.deepEqual(returned.checklist, base.checklist);
+
+  const { actions: restarted, store } = reopen();
+  assert.equal(store.getHandoff(handoffId).githubUpgradeStatus, 'accepted');
+  assert.equal(store.getHandoff(second).githubUpgradeStatus, 'returned');
+  assert.deepEqual(restarted.getGitHubUpgradeChecklist({ handoffId }), failed);
+  assert.deepEqual(restarted.getGitHubUpgradeChecklist({ handoffId: second }), returned);
+  assert.deepEqual(restarted.listGitHubUpgradeReleases()[0].tasks.map(task => task.status), ['accepted', 'returned']);
+});
+
+test('desktop Owner can follow the original handoff from a compact overview and guest calls are denied', async t => {
+  const { store } = setup(t);
+  vi.stubGlobal('fetch', async url => Response.json(releaseBody(url.split('/').at(-1))));
+  let product;
+  try {
+    product = await createDesktopProduct({ store, stateDir: path.dirname(store.databasePath) });
+    const Remote = createWorkbenchRemoteService({ Remote: () => () => {}, TypertRemoteService: class {
+      constructor(ctx) { this.ctx = ctx; }
+    } });
+    const service = kind => new Remote({ invocation: { peer: { principal: { kind } } } }, store, {}, product);
+    const owner = service('owner');
+    const guest = service('guest');
+    const call = async (method, ...args) => (await owner.invokeProductAction({ method, args })).value;
+    const release = await call('refreshGitHubUpgradeRelease');
+    const { tasks: [task] } = await call('createGitHubUpgradeHandoff', { releaseId: release.id });
+    const summary = (await call('getWorkspaceOverview')).overviewHandoffs.find(item => item.id === task.id);
+    assert.equal(summary.githubUpgradeStatus, 'pending');
+    assert.equal((await call('getGitHubUpgradeChecklist', { handoffId: task.id })).status, 'pending');
+    await assert.rejects(guest.invokeProductAction({ method: 'decideGitHubUpgradeChecklist',
+      args: [{ handoffId: task.id, decision: 'accepted' }] }), /owner-required/);
+    await call('decideGitHubUpgradeChecklist', { handoffId: task.id, decision: 'accepted' });
+    const accepted = (await call('getWorkspaceOverview')).overviewHandoffs.find(item => item.id === task.id);
+    assert.equal(accepted.githubUpgradeStatus, 'accepted');
+  } finally {
+    try { await product?.close(); }
+    finally { vi.unstubAllGlobals(); }
+  }
+});

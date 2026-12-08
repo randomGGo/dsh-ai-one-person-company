@@ -5,6 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
 import { verifyReleaseProvenance, verifyReleaseProvenanceBytes } from '../../scripts/release-provenance.mjs';
 import { readInstalledReleaseEvidence, readReleasePackageEvidence } from './release-package-evidence.mjs';
+import { coldSchemaEffect } from '../shared/update-schema.mjs';
 import { RELEASE_OWNER as OWNER, RELEASE_REPO as REPO, RELEASE_REPOSITORY, UPDATE_BASELINE_LABEL_PREFIX } from '../shared/release-source.mjs';
 
 const FORMAT = 'dsh-workbench-update';
@@ -321,16 +322,17 @@ function validateManifest(files, { currentVersion, dshCompatibility, channel, ex
   if (expectedSource && (expectedSource.tag !== source.tagName || expectedSource.version !== manifest.package.version)) throw new Error('update-release-metadata-mismatch');
   const baseline = expectedSource?.baseline;
   const policy = manifest.installPolicy;
-  if (policy?.databaseSchemaEffect === 'ceo-storage-additive' && (!allowColdOnly || baseline?.coldOnly !== true)) {
+  const coldOnly = Boolean(coldSchemaEffect(policy?.databaseSchemaEffect));
+  if (coldOnly && (!allowColdOnly || baseline?.coldOnly !== true)) {
     throw new Error('update-cold-only-route-required');
   }
   if (baseline?.coldOnly && !allowColdOnly) throw new Error('update-cold-only-route-required');
   if (baseline && (manifest.dshCompatibility !== baseline.dshCompatibility || policy?.formatVersion !== 1
-    || !['none', 'ceo-storage-additive'].includes(policy.databaseSchemaEffect)
-    || (policy.databaseSchemaEffect === 'ceo-storage-additive' && (!allowColdOnly
+    || (policy.databaseSchemaEffect !== 'none' && !coldOnly)
+    || (coldOnly && (!allowColdOnly
       || !/^[a-f0-9]{64}$/.test(policy.schemaHash ?? '') || !/^[a-f0-9]{64}$/.test(policy.migratedSchemaHash ?? '')
       || policy.migratedSchemaHash === policy.schemaHash))
-    || (Boolean(baseline.coldOnly) !== (policy.databaseSchemaEffect === 'ceo-storage-additive'))
+    || Boolean(baseline.coldOnly) !== coldOnly
     || policy.onFailure !== 'asset-only-rollback-preserve-database'
     || policy.previousVersion !== baseline.version || policy.previousCommit !== baseline.commit)) {
     throw new Error('update-release-baseline-mismatch');
@@ -400,13 +402,17 @@ async function readMatchingStageArchive(inspected, digest, size) {
   return `sha256:${sha256(bytes)}` === digest ? bytes : null;
 }
 
-async function readTaggedRelease(fetchImpl, tag, channel, signal, responses, assetName) {
+export async function readGitHubReleaseByTag(tag, { fetchImpl, signal, responses }) {
   const response = await requestRelease(fetchImpl, releaseApi(`/tags/${encodeURIComponent(tag)}`), {
     signal, redirect: 'error', headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' },
   });
   responses?.add(response);
   if (response.url && new URL(response.url).hostname !== 'api.github.com') throw new Error('update-release-origin-mismatch');
-  const release = validateReleaseMetadata(safeJson(await readResponseBytes(response, 1024 * 1024, signal)), channel, assetName);
+  return safeJson(await readResponseBytes(response, 1024 * 1024, signal));
+}
+
+async function readTaggedRelease(fetchImpl, tag, channel, signal, responses, assetName) {
+  const release = validateReleaseMetadata(await readGitHubReleaseByTag(tag, { fetchImpl, signal, responses }), channel, assetName);
   if (release.tag !== tag) throw new Error('update-release-metadata-mismatch');
   return release;
 }

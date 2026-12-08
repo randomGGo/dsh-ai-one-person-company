@@ -8,6 +8,7 @@ import { WorkbenchStore } from '../src/host/store.mjs';
 import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
 import { createUnassignedTargetHandoffService } from '../src/host/unassigned-target-handoff.mjs';
 import { createCeoGoalPlanning } from '../src/host/ceo-goal-planning.mjs';
+import { createOperationsWorkspaceActions, registerOperatingProjectForCard } from '../src/host/operations-workspace.mjs';
 import { buildExecutionPrompt, parseExecutionOutput } from '../src/host/execution.mjs';
 import { buildCeoPlanPrompt, normalizeCeoPlanResponse } from '../src/host/ceo-plan-response.mjs';
 
@@ -188,6 +189,29 @@ afterEach(() => {
 });
 
 describe('CEO goal planning service', () => {
+  it('registers a new CEO project under its stable card ID before recording the original-task receipt', async () => {
+    const { store, globalOwner, target, goalWorkflow, targetHandoff } = await fixture();
+    const operations = createOperationsWorkspaceActions({ store, requireOwner() {} });
+    const service = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff: targetHandoff,
+      isOwnerAction: () => true, registerOperatingProject: input => registerOperatingProjectForCard(store, input.cardId, input.preset) });
+    const prepared = service.prepareCeoGoalPlan({ targetId: target.id });
+    const plan = { kind: 'new', reason: '需要新项目', title: '新建营运项目', projectName: '新建营运项目',
+      ownerId: globalOwner.id, steps: [{ title: '完成首个交付', acceptance: '交付可核对' }] };
+    completePlan(store, prepared, plan);
+    const ready = service.getCeoGoalPlan({ targetId: target.id });
+    const receipt = service.applyCeoGoalPlan({ targetId: target.id, handoffId: ready.handoffId,
+      proposalDigest: ready.proposalDigest, plan });
+    expect(store.db.prepare('SELECT preset FROM workbench_operating_projects WHERE card_id=?').get(receipt.cardId))
+      .toEqual({ preset: 'general' });
+    expect(operations.listOperatingProjects()).toContainEqual(expect.objectContaining({ cardId: receipt.cardId,
+      name: '新建营运项目', preset: 'general' }));
+    expect(store.getHandoff(receipt.firstTaskId)).toMatchObject({ cardId: receipt.cardId, execution: { status: 'pending' } });
+    expect(service.applyCeoGoalPlan({ targetId: target.id, handoffId: ready.handoffId,
+      proposalDigest: ready.proposalDigest, plan })).toEqual(receipt);
+    expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_operating_projects WHERE card_id=?')
+      .get(receipt.cardId).count)).toBe(1);
+  });
+
   it('requires confirmation of the exact clarification result before preparing a CEO proposal', async () => {
     const { store, service } = await fixture();
     const target = store.saveUnassignedTarget({ requestId: randomUUID(), goal: '先帮我弄清楚再做：整理门店交接记录' });

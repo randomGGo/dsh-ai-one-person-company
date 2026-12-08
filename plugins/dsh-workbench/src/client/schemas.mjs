@@ -15,6 +15,11 @@ const agentProfileFields = () => ({
     operations: z.array(z.enum(['read', 'create', 'update', 'delete'])).max(4),
   })).max(100).optional(),
   instructions: z.string().max(20000).optional(),
+  templateSource: z.strictObject({
+    templateId: z.string().max(80).regex(/^(builtin|local):[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    version: z.number().int().min(1).max(1000000),
+    digest: z.string().regex(/^[a-f0-9]{64}$/),
+  }).nullable().optional(),
 });
 const agentOrganizationFields = () => ({ positionId: id().nullable().optional(), skillIds: z.array(id()).max(12).optional() });
 export const positionInput = () => z.strictObject({ name: z.string().trim().min(1).max(80), description: z.string().max(600).optional(), isTemplate: z.boolean().optional() });

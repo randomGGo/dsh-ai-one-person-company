@@ -34,6 +34,7 @@ export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
     `目标：${goal}`,
     `用户补充：${scope.clarification || '无'}`,
     `用户已选卡片：${cards[scope.cards.findIndex(card => card.id === scope.chosenCardId)]?.ref ?? '未选'}`,
+    ...(scope.operating ? [`来源项目能力与已保存观察依据：${JSON.stringify(scope.operating)}。据此核对缺项，沿原业务卡拟案。`] : []),
     `候选卡片（C 开头）：${JSON.stringify(cards)}`,
     ...(scope.businessCardIds?.length === 1 ? ['目标已明确指向现有业务。只按候选中的这张卡拟案，不能改到其他业务或新建业务。']
       : scope.businessCardIds?.length > 1 ? ['目标匹配多张业务卡片。请返回 question，请用户填写所属项目名称。'] : []),

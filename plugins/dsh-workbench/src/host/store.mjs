@@ -31,7 +31,7 @@ import { SyntheticArchiveDrillService } from './synthetic-archive-drill.mjs';
 import { ARCHIVE_DRILL_JOURNAL_DDL, prepareArchiveDrillJournal, completeArchiveDrillJournal, listPreparedArchiveDrillJournal } from './synthetic-archive-drill-journal.mjs';
 import { SyntheticReadBroker } from '../shared/synthetic-read-grant.mjs';
 import { SyntheticOfflineTrialService } from './synthetic-offline-trial.mjs';
-import { normalizeAgentProfile, agentInstructionsRelativePath } from '../shared/agent-profile.mjs';
+import { normalizeAgentProfile, agentInstructionsRelativePath, validAgentTemplateSource } from '../shared/agent-profile.mjs';
 import { ACTIVE_PROJECT_NAME, LEGACY_ACTIVE_PROJECT_NAMES, DEFAULT_CARDS, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { ROLE_SET, teamRoleMarkersFromInstructions } from '../shared/team-workflows.mjs';
 import { goalWorkflowAgentContextDigest, goalWorkflowPlanDigest } from '../shared/goal-workflow-plan.mjs';
@@ -1874,6 +1874,7 @@ export class WorkbenchStore {
         result.id, result.status, result.updatedAt, result.instructionsPath, result.name, result.description, result.roleLabel,
         result.managerId, result.projectName, result.positionId, result.skillIds, result.deliverables, result.color,
         result.cardIds, result.archiveGrants, result.instructions,
+        ...(result.templateSource ? [result.templateSource] : []),
       ])).digest('hex');
     }
     return result;
@@ -1887,7 +1888,8 @@ export class WorkbenchStore {
       FROM workbench_agent_profile_versions WHERE agent_id=? ORDER BY version_number DESC`).all(id).map((row) => {
       const config = JSON.parse(row.configJson);
       return { versionId: row.versionId, agentId: id, versionNumber: Number(row.versionNumber), createdAt: row.createdAt,
-        name: config.name, description: config.description, instructionsDigest: row.instructionsDigest };
+        name: config.name, description: config.description, instructionsDigest: row.instructionsDigest,
+        ...(config.templateSource && { templateSource: config.templateSource }) };
     });
   }
 
@@ -1931,7 +1933,8 @@ export class WorkbenchStore {
     if (!config || typeof config.name !== 'string' || typeof config.description !== 'string'
       || typeof config.deliverables !== 'string' || !(config.color === null || typeof config.color === 'string')
       || !(config.positionId === null || typeof config.positionId === 'string') || !Array.isArray(config.skillIds)
-      || config.skillIds.some((skillId) => typeof skillId !== 'string')) throw new Error('agent-profile-version-invalid');
+      || config.skillIds.some((skillId) => typeof skillId !== 'string')
+      || (config.templateSource && !validAgentTemplateSource(config.templateSource))) throw new Error('agent-profile-version-invalid');
     return { versionId: row.versionId, agentId: id, versionNumber: Number(row.versionNumber), createdAt: row.createdAt,
       instructionsDigest, profile: config, instructions };
   }
@@ -1958,7 +1961,20 @@ export class WorkbenchStore {
     }
   }
 
-  saveAgentProfile(agent, input, generatedFiles, { recordVersion = false } = {}) {
+  resolveAgentTemplateSource(source) {
+    if (source == null) return null;
+    if (!validAgentTemplateSource(source)
+      || !this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_agent_templates'").get()) {
+      throw new Error('agent-template-source-invalid');
+    }
+    const { templateId, version, digest } = source;
+    if (this.db.prepare('SELECT digest FROM workbench_agent_templates WHERE template_id=? AND version=?').get(templateId, version)?.digest !== digest) {
+      throw new Error('agent-template-source-invalid');
+    }
+    return { templateId, version, digest };
+  }
+
+  saveAgentProfile(agent, input, generatedFiles, { recordVersion = false, historyOnly = false } = {}) {
     // Org invokes this callback inside its write transaction, before profile files are created.
     this.assertCompanyAgentHierarchy(agent);
     const profile = normalizeAgentProfile(input);
@@ -1980,10 +1996,12 @@ export class WorkbenchStore {
       if (profile.projectName && profile.projectName !== card.project_name) throw new Error('agent-card-project-mismatch');
     }
     const at = new Date().toISOString();
-    this.db.prepare('UPDATE workbench_cards SET responsible_agent_id=NULL,updated_at=? WHERE responsible_agent_id=? AND deleted_at IS NULL AND archived_at IS NULL AND id NOT IN (' + (profile.cardIds.length ? profile.cardIds.map(() => '?').join(',') : "''") + ')')
-      .run(at, agent.id, ...profile.cardIds);
-    for (const cardId of profile.cardIds) this.db.prepare('UPDATE workbench_cards SET responsible_agent_id=?,updated_at=? WHERE id=?')
-      .run(agent.id, at, cardId);
+    if (!historyOnly) {
+      this.db.prepare('UPDATE workbench_cards SET responsible_agent_id=NULL,updated_at=? WHERE responsible_agent_id=? AND deleted_at IS NULL AND archived_at IS NULL AND id NOT IN (' + (profile.cardIds.length ? profile.cardIds.map(() => '?').join(',') : "''") + ')')
+        .run(at, agent.id, ...profile.cardIds);
+      for (const cardId of profile.cardIds) this.db.prepare('UPDATE workbench_cards SET responsible_agent_id=?,updated_at=? WHERE id=?')
+        .run(agent.id, at, cardId);
+    }
     const root = path.join(path.dirname(this.databasePath), 'agent-profiles');
     fs.mkdirSync(root, { recursive: true });
     const rootStat = fs.lstatSync(root);
@@ -2008,15 +2026,17 @@ export class WorkbenchStore {
       fs.rmSync(target, { force: true });
       throw error;
     }
-    this.db.prepare(`INSERT INTO workbench_agent_profiles (agent_id,config_json,instructions_relative_path,updated_at)
+    const templateSource = input.templateSource;
+    if (!historyOnly) this.db.prepare(`INSERT INTO workbench_agent_profiles (agent_id,config_json,instructions_relative_path,updated_at)
       VALUES (?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET config_json=excluded.config_json,
       instructions_relative_path=excluded.instructions_relative_path,updated_at=excluded.updated_at`)
-      .run(agent.id, JSON.stringify({ ...profile, instructions: '' }), versionPath, at);
+      .run(agent.id, JSON.stringify({ ...profile, ...(templateSource && { templateSource }), instructions: '' }), versionPath, at);
     if (recordVersion) {
       const versionNumber = Number(this.db.prepare('SELECT COALESCE(MAX(version_number),0)+1 AS next FROM workbench_agent_profile_versions WHERE agent_id=?').get(agent.id).next);
       const safeConfig = {
         name: profile.name, description: profile.description, deliverables: profile.deliverables,
         color: profile.color, positionId: agent.positionId ?? null, skillIds: agent.skillIds ?? [],
+        ...(templateSource && { templateSource }),
       };
       this.db.prepare(`INSERT INTO workbench_agent_profile_versions
         (version_id,agent_id,version_number,config_json,instructions_relative_path,instructions_sha256,owner_source,created_at)
@@ -2053,6 +2073,7 @@ export class WorkbenchStore {
     const previous=receipt();if(previous)return previous;
     const profile = normalizeAgentProfile(payload);
     profile.managerId = this.companyAgentManagerId(null, profile.managerId);
+    profile.templateSource = this.resolveAgentTemplateSource(payload.templateSource);
     const generatedFiles = [];
     const duplicate=Symbol('duplicate-agent-create');let replay=null,agent;
     try {
@@ -2081,7 +2102,7 @@ export class WorkbenchStore {
 
   updateAgent(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)
-      || Object.keys(input).some((key) => !['id', 'name', 'description', 'managerId', 'projectName', 'positionId', 'skillIds', 'deliverables', 'color', 'cardIds', 'archiveGrants', 'instructions', 'expectedEditRevision'].includes(key))) {
+      || Object.keys(input).some((key) => !['id', 'name', 'description', 'managerId', 'projectName', 'positionId', 'skillIds', 'deliverables', 'color', 'cardIds', 'archiveGrants', 'instructions', 'expectedEditRevision', 'templateSource'].includes(key))) {
       throw new Error('invalid-agent-update-input');
     }
     const expected = input.expectedEditRevision;
@@ -2092,6 +2113,16 @@ export class WorkbenchStore {
     if (expected !== undefined && (existing.status !== 'enabled' || existingProfile.editRevision !== expected)) throw new Error('agent-edit-conflict');
     const profile = normalizeAgentProfile(input, existingProfile);
     profile.managerId = this.companyAgentManagerId(id, profile.managerId);
+    const templateChange = Object.hasOwn(input, 'templateSource');
+    if (templateChange && (!expected || id === DEFAULT_CEO_AGENT_ID)) throw new Error('agent-template-edit-confirmation-required');
+    profile.templateSource = templateChange ? this.resolveAgentTemplateSource(input.templateSource) : existingProfile.templateSource;
+    const positionId = Object.hasOwn(input, 'positionId') ? input.positionId : existing.positionId;
+    const skillIds = Object.hasOwn(input, 'skillIds') ? input.skillIds : existing.skillIds;
+    if (templateChange && JSON.stringify(normalizeAgentProfile(profile)) === JSON.stringify(normalizeAgentProfile(existingProfile))
+      && JSON.stringify(profile.templateSource ?? null) === JSON.stringify(existingProfile.templateSource ?? null)
+      && positionId === existing.positionId && JSON.stringify(skillIds) === JSON.stringify(existing.skillIds)) {
+      return Promise.resolve(existingProfile);
+    }
     const generatedFiles = [];
     let saved;
     return this.org.updateAgent({
@@ -2099,8 +2130,8 @@ export class WorkbenchStore {
       name: profile.name,
       description: profile.description,
       projectName: profile.projectName,
-      positionId: Object.hasOwn(input, 'positionId') ? input.positionId : existing.positionId,
-      skillIds: Object.hasOwn(input, 'skillIds') ? input.skillIds : existing.skillIds,
+      positionId,
+      skillIds,
       managerId: profile.managerId,
       roleLabel: existing.roleLabel,
     }, (agent) => {
@@ -2108,6 +2139,13 @@ export class WorkbenchStore {
       saved = this.agentProfile(agent, { forEditing: true });
     }, (current) => {
       if (this.agentProfile(current, { forEditing: true }).editRevision !== existingProfile.editRevision) throw new Error('agent-edit-conflict');
+      if (templateChange) {
+        if (this.getAgentLifecycleActivity(id).blockers.length) throw new Error('agent-template-active-tasks');
+        this.resolveAgentTemplateSource(input.templateSource);
+        if (!this.db.prepare('SELECT 1 FROM workbench_agent_profile_versions WHERE agent_id=?').get(id)) {
+          this.saveAgentProfile(current, existingProfile, generatedFiles, { recordVersion: true, historyOnly: true });
+        }
+      }
     }).then(
       () => saved,
       (error) => {
@@ -2928,7 +2966,36 @@ export class WorkbenchStore {
     });
   }
 
-  createHandoff(input, onCreated = null, { requireNew = false, ceoPlanScope = null, ceoStaffingScope = null, workflowContext = null } = {}) {
+  restoreArchiveHandoff({ originalTaskId, cardId, agentId, goal, sourceBindingId, sourceManifestDigest, evidenceDigest, createdAt, checkpoint } = {}) {
+    if (typeof originalTaskId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(originalTaskId)
+      || typeof sourceBindingId !== 'string' || !sourceBindingId.trim() || sourceBindingId.length > 120
+      || ![sourceManifestDigest, evidenceDigest].every(value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value))
+      || typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))
+      || !checkpoint || Object.keys(checkpoint).some(key => !['stage', 'nextStep', 'progress'].includes(key))) {
+      throw new Error('archive-recovery-continuation-invalid');
+    }
+    const taskGoal = requiredText(goal, 'goal', 500);
+    const recovery = { sourceBindingId, sourceManifestDigest, evidenceDigest,
+      checkpoint: { stage: requiredText(checkpoint.stage, 'recovery-stage', 4000),
+        progress: typeof checkpoint.progress === 'string' ? checkpoint.progress.slice(0, 4000) : '',
+        nextStep: requiredText(checkpoint.nextStep, 'recovery-next-step', 1000) } };
+    return this.transaction(() => {
+      if (taskIsHidden(this.db, 'handoff', originalTaskId) || taskIsHidden(this.db, 'target', originalTaskId)
+        || this.db.prepare('SELECT 1 FROM workbench_unassigned_targets WHERE id=?').get(originalTaskId)) {
+        throw new Error('archive-recovery-local-task-conflict');
+      }
+      const current = this.getHandoff(originalTaskId);
+      if (current) {
+        if (current.cardId !== cardId || current.goal !== taskGoal || current.createdAt !== createdAt
+          || JSON.stringify(current.snapshot.archiveRecovery) !== JSON.stringify(recovery)) throw new Error('archive-recovery-local-task-conflict');
+        return current;
+      }
+      return this.createHandoff({ requestId: randomUUID(), cardId, agentId, goal: taskGoal, requireCardAssignee: true },
+        null, { archiveRecovery: { id: originalTaskId, createdAt, recovery } });
+    });
+  }
+
+  createHandoff(input, onCreated = null, { requireNew = false, ceoPlanScope = null, ceoStaffingScope = null, workflowContext = null, archiveRecovery = null } = {}) {
     if (typeof requireNew !== 'boolean') throw new Error('invalid-handoff-require-new');
     if (onCreated !== null && typeof onCreated !== 'function') throw new Error('invalid-handoff-callback');
     if (workflowContext !== null && (!workflowContext || workflowContext.version !== 1
@@ -3006,6 +3073,7 @@ export class WorkbenchStore {
         ...(ceoPlanScope && { ceoPlanScope }),
         ...(ceoStaffingScope && { ceoStaffingScope }),
         ...(workflowContext ? { workflowContext: structuredClone(workflowContext) } : {}),
+        ...(archiveRecovery ? { archiveRecovery: archiveRecovery.recovery } : {}),
         ...(query ? { queryThread: { threadId: queryThreadId, turnNumber: 1 }, queryHistory: [] } : {}),
         ...(intent ? { intent } : {}),
         agent: {
@@ -3019,8 +3087,8 @@ export class WorkbenchStore {
         },
         ...(isTemporary ? { temporaryAssignment: { reason: temporaryReason, scope: 'this_handoff_only' } } : {}),
       };
-      const id = randomUUID();
-      const createdAt = new Date().toISOString();
+      const id = archiveRecovery?.id ?? randomUUID();
+      const createdAt = archiveRecovery?.createdAt ?? new Date().toISOString();
       this.db.prepare(`INSERT INTO workbench_handoffs (id,request_id,request_signature,goal,card_id,agent_id,snapshot_json,status,created_at)
         VALUES (?,?,?,?,?,?,?,?,?)`).run(id, requestId, signature, goal, cardId, agentId, JSON.stringify(snapshot), HANDOFF_STATUS, createdAt);
       if (query) {
@@ -3929,6 +3997,7 @@ export class WorkbenchStore {
     const fileContinuationScope = continuationEligible && !goalWorkflowRecovery && !isWorkflowContinuationTask && !isControlledTask
       ? this.getNativeFileContinuationScope(handoff) : null;
     const dshFileToolsAvailable = Boolean(handoff.cardId && handoff.snapshot?.purpose !== 'query' && !handoff.snapshot.temporaryAssignment
+      && !handoff.snapshot.archiveRecovery
       && !isControlledTask && (fileRecoverySelection || fileContinuationScope
         || !forContinuation && !goalWorkflowRecovery && (!isWorkflowContinuationTask || workflowStageFileTools)));
     if (allowDshFileTools && !dshFileToolsAvailable) throw new Error('native-dsh-file-tools-unavailable');
@@ -4067,6 +4136,9 @@ export class WorkbenchStore {
       const targetAttributionScope = input.targetAttributionScope ?? null;
       const targetAttributionScopeDigest = input.targetAttributionScopeDigest ?? null;
       const allowDshFileTools = input.allowDshFileTools === true;
+      if (handoff?.snapshot?.archiveRecovery && (input.allowArchiveExcerpts || allowDshFileTools || workflowStage || workflowRecovery)) {
+        throw new Error('archive-recovery-text-scope-required');
+      }
       const previousAuthorization = this.getNativeTextAuthorization(handoffId);
       const fileRecoverySelection = workflowRecovery?.fileTools && input.forContinuation === true && previousAuthorization?.allowDshFileTools
         ? this.getWorkflowFileRecoverySelection(handoffId, workflowRecovery, previousAuthorization.authorizationId) : null;
@@ -6395,6 +6467,7 @@ export class WorkbenchStore {
       ?? handoffResultSummaryLimit(handoff.snapshot));
     if (!Array.isArray(result.metrics)) throw new Error('invalid-result-metrics');
     if (handoff.snapshot?.purpose === 'query' && result.metrics.length > 0) throw new Error('query-metric-write-forbidden');
+    if (handoff.snapshot?.archiveRecovery && result.metrics.length > 0) throw new Error('archive-recovery-metric-write-forbidden');
     const workflowContinuationSchema = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuation_tasks'").get();
     if (workflowContinuationSchema && this.db.prepare('SELECT 1 FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(id)
       && result.metrics.length > 0) throw new Error('goal-workflow-continuation-metric-write-forbidden');
@@ -6462,6 +6535,7 @@ export class WorkbenchStore {
         return currentHandoff;
       }
       if (currentHandoff.snapshot?.purpose === 'query' && result.metrics.length > 0) throw new Error('query-metric-write-forbidden');
+      if (currentHandoff.snapshot?.archiveRecovery && result.metrics.length > 0) throw new Error('archive-recovery-metric-write-forbidden');
       if (workflowContinuationSchema && this.db.prepare('SELECT 1 FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(id)
         && result.metrics.length > 0) throw new Error('goal-workflow-continuation-metric-write-forbidden');
       const pendingGovernance = this.db.prepare(`SELECT 1 FROM workbench_agent_session_governance_events
@@ -7072,6 +7146,9 @@ export class WorkbenchStore {
     const osGrantRow = this.db.prepare(`SELECT g.* FROM workbench_execution_permission_grants g
       WHERE g.handoff_id=? AND g.status IN ('active','consumed') ORDER BY g.created_at DESC LIMIT 1`).get(context.handoffId);
     const native = this.getNativeTextAuthorizationRow(context.handoffId);
+    if (handoff.snapshot?.archiveRecovery && (!native || native.allow_archive_excerpts || native.allow_dsh_file_tools || assignmentBinding || osGrantRow)) {
+      throw new Error('archive-recovery-text-scope-required');
+    }
     const currentNative = native && !assignmentBinding
       && this.getNativeTextAuthorizationPreflight(context.handoffId)?.current === true;
     if (osGrantRow && currentNative) throw new Error('os-execution-native-authorization-conflict');
@@ -7099,6 +7176,7 @@ export class WorkbenchStore {
           ...(native.allow_dsh_file_tools === 1 ? { allowDshFileTools: true } : {}),
           maxModelRequests: native.max_model_requests, expiresAt: native.expires_at };
         const managedChoice = this.managedSessionChoiceExecutionProof(handoff, this.getNativeTextAuthorization(handoff.id), context);
+        if (handoff.snapshot?.archiveRecovery && managedChoice?.managedSessionReuseDigest) throw new Error('archive-recovery-new-session-required');
         if (managedChoice) Object.assign(proof, managedChoice);
         const queue = this.db.prepare('SELECT state,scope_binding_sha256 FROM workbench_execution_queue WHERE handoff_id=?').get(handoff.id);
         const executionRow = this.db.prepare('SELECT execution_status,execution_request_id,execution_session_id FROM workbench_handoffs WHERE id=?').get(handoff.id);

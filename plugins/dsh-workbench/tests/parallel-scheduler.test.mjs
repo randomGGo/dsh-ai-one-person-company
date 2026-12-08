@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { ExecutionConcurrencySettings } from '../src/client/WorkspacePages.jsx';
 import { HandoffExecutor } from '../src/host/execution.mjs';
 import { HandoffScheduler } from '../src/host/scheduler.mjs';
-import { createUpdateMaintenance } from '../src/host/update-maintenance.mjs';
+import { createUpdateMaintenance, readUpdateMaintenanceQueueHandoffs } from '../src/host/update-maintenance.mjs';
 import { createWorkbenchRemoteService } from '../src/host/remote-service.mjs';
 import { WorkbenchStore } from '../src/host/store.mjs';
 
@@ -169,6 +169,17 @@ describe('managed task concurrency', () => {
     const operationId = randomUUID();
     maintenance.begin(operationId);
     expect(executor.getUpdateMaintenanceActivity()).toMatchObject({ watches: 1, hasQueuedHandoffs: true });
+    expect(readUpdateMaintenanceQueueHandoffs(store.db)).toEqual([{
+      handoffId: handoffs[3].id, cardId: handoffs[3].cardId, queueSeq: fourth.execution.queue.seq, requestedAt: fourth.execution.queue.requestedAt,
+      queueState: 'queued', executionStatus: 'pending',
+      notStartedEvidence: { noSession: true, noRequest: true, noSourceRequest: true, noPromptIntent: true },
+    }]);
+    class RemoteBase { constructor(ctx) { this.ctx = ctx; } }
+    const Service = createWorkbenchRemoteService({ Remote: () => () => {}, TypertRemoteService: RemoteBase });
+    const owner = new Service({ invocation: { peer: { principal: { kind: 'owner' } } } }, store, executor, null, null, null, maintenance);
+    const blockers = owner.updateMaintenanceStatus().execution.queuedHandoffs;
+    expect(blockers[0].handoffId).toBe(handoffs[3].id);
+    expect(store.getHandoff(blockers[0].handoffId).id).toBe(handoffs[3].id);
     const duringMaintenance = await createHandoff(store, 'maintenance');
     expect(() => executor.start(duringMaintenance.id)).toThrow('workbench-update-maintenance-active');
     expect(store.getHandoff(duringMaintenance.id).execution.status).toBe('pending');
@@ -180,6 +191,9 @@ describe('managed task concurrency', () => {
     expect(store.getHandoff(handoffs[3].id).execution.queue.state).toBe('queued');
     expect(creates).toHaveLength(2);
     maintenance.end(operationId);
+    expect(owner.updateMaintenanceStatus()).toMatchObject({
+      active: false, queuedHandoffs: [{ handoffId: handoffs[3].id, cardId: handoffs[3].cardId }],
+    });
     await executor.resumeAfterUpdateMaintenance();
     await waitFor(() => creates.length === 3 && streams.size === 3);
     expect(prompts).toHaveLength(3);

@@ -263,6 +263,34 @@ export const WORKBENCH_BASE_SCHEMA_DDL = `
     execution_prompt_intent_request_id TEXT,
     created_at TEXT NOT NULL
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS workbench_github_release_changes (
+    project_name TEXT NOT NULL,
+    repository TEXT NOT NULL,
+    release_id INTEGER NOT NULL,
+    tag TEXT NOT NULL,
+    baseline_tag TEXT NOT NULL,
+    url TEXT NOT NULL,
+    published_at TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    PRIMARY KEY (project_name, repository, release_id)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS workbench_github_upgrade_tasks (
+    handoff_id TEXT PRIMARY KEY REFERENCES workbench_handoffs(id) ON DELETE CASCADE,
+    project_name TEXT NOT NULL,
+    repository TEXT NOT NULL,
+    change_id INTEGER NOT NULL,
+    is_primary INTEGER NOT NULL CHECK (is_primary IN (0,1)),
+    checklist_json TEXT NOT NULL,
+    results_json TEXT NOT NULL DEFAULT '{}',
+    checks_version INTEGER NOT NULL DEFAULT 0,
+    decision TEXT CHECK (decision IN ('accepted','returned')),
+    decided_at TEXT,
+    decision_reason TEXT,
+    FOREIGN KEY (project_name, repository, change_id)
+      REFERENCES workbench_github_release_changes(project_name, repository, release_id)
+  ) STRICT;
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_workbench_github_upgrade_primary
+    ON workbench_github_upgrade_tasks(project_name, repository, change_id) WHERE is_primary=1;
   CREATE TABLE IF NOT EXISTS workbench_native_model_usage_receipts (
     receipt_seq INTEGER PRIMARY KEY AUTOINCREMENT,
     attempt_id TEXT NOT NULL UNIQUE,

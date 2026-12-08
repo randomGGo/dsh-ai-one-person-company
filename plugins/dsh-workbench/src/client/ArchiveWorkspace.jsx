@@ -1,3 +1,4 @@
+import { ArchiveRecoveryWorkspace } from './ArchiveRecoveryWorkspace.jsx';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import './archive-workspace.css';
 import { OfflineSemanticSearchPanel } from './OfflineSemanticSearchPanel.jsx';
@@ -117,7 +118,7 @@ function ArchiveStructureCheck({ adapter, bindingId, disabled }) {
   </details>;
 }
 
-export function ArchiveWorkspace({ active = true, adapter, cards = [], onBindingChanged = () => {}, onCardsSynced = async () => {}, canSyncArchiveCards = true, openRequest = null, onOpenRequestHandled = () => {}, onPathDirtyChange, onPassageSaved, archiveReturn }) {
+export function ArchiveWorkspace({ active = true, adapter, cards = [], onBindingChanged = () => {}, onCardsSynced = async () => {}, canSyncArchiveCards = true, openRequest = null, onOpenRequestHandled = () => {}, onPathDirtyChange, onPassageSaved, archiveReturn, onOpenRecoveredTask }) {
   const [location, setLocation] = useState(null);
   const [overview, setOverview] = useState({ suggestedLocation: null, sections: [] });
   const [pathDraft, setPathDraft] = useState('');
@@ -955,6 +956,9 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
         {!location.defaultLocation && <small className="archive-default-path">默认文档位置不可用，可手动输入绝对路径。</small>}
       </div>
     </details>}
+    {active && location?.bindingId && location.identityValid === true && !accessDenied
+      && typeof adapter.getArchiveRecoveryState === 'function' &&
+      <ArchiveRecoveryWorkspace key={`recovery:${location.bindingId}`} adapter={adapter} bindingId={location.bindingId} onRestored={onCardsSynced} onOpenRecoveredTask={onOpenRecoveredTask} />}
     {active && location?.bindingId && location.identityValid === true && !accessDenied
       && typeof adapter.checkArchiveStructure === 'function'
       && <ArchiveStructureCheck key={`${location.bindingId}:${location.root}`} adapter={adapter} bindingId={location.bindingId}

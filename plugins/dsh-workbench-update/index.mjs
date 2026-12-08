@@ -10,6 +10,7 @@ import { readAuthenticatedStagedUpdate } from '../dsh-workbench/src/host/plugin-
 import { hash, requireDirectory, requireFile, samePath } from '../dsh-workbench/scripts/safe-start-layout.mjs';
 import { readLiveUpdateStatus, runLiveUpdate, waitForLiveUpdateRuntime } from '../dsh-workbench/scripts/live-update-transaction.mjs';
 import { verifyAssets } from '../dsh-workbench/scripts/safe-start-transaction.mjs';
+import { runExplicitLiveUpdateWithSafeRetry } from './safe-retry.mjs';
 
 export const inject = ['typert', 'typertGateway', 'profileContext', 'hmr', 'loader'];
 
@@ -123,21 +124,25 @@ function createSystem(ctx, peer, layout) {
   const invoke = (namespace, method, args = {}) => ctx.typertGateway.invoke({ namespace, method, args, peer });
   const readRuntime = () => invoke('workbench', 'getUpdateState');
 
-  async function inspect(operation, destination) {
+  async function inspect(operation, destination, checkpointId = null) {
     requireFile(helper, 256 * 1024);
     const bundledPython = path.join(path.dirname(process.execPath), 'resources', 'runtime',
       'primary-runtime', 'dependencies', 'python', 'python.exe');
     // DSH on Windows supplies Python even when PATH contains only the Windows Store alias.
     const python = process.platform === 'win32' && fs.existsSync(bundledPython) ? bundledPython : 'python';
-    const args = [helper, operation, path.join(layout.stateDir, 'dsh-workbench.sqlite3'), ...(destination ? [destination] : [])];
+    const args = [helper, operation, path.join(layout.stateDir, 'dsh-workbench.sqlite3'), ...(destination ? [destination] : []),
+      ...(checkpointId ? ['--live-checkpoint', checkpointId] : [])];
     const { stdout } = await exec(python, args, { windowsHide: true, timeout: 180_000, maxBuffer: 64 * 1024 });
     return JSON.parse(stdout);
   }
 
   return {
     checkUpdateEnvironment: () => checkDesktopContext(layout),
-    inspectDatabase: () => inspect('inspect'),
-    backupDatabase: (destination) => inspect('backup', destination),
+    inspectDatabase: (checkpointId) => inspect('inspect', null, checkpointId),
+    backupDatabase: (destination, checkpointId) => inspect('backup', destination, checkpointId),
+    updateQueueCheckpoint: ({ operationId, state, hostInstanceId }) => invoke('workbench', 'pageUpdateQueueCheckpoint', {
+      input: { operationId, state }, hostInstanceId,
+    }),
     readCandidate: (currentVersion) => readAuthenticatedStagedUpdate({ stateDir: layout.stateDir, currentVersion, dshCompatibility: SUPPORTED_DSH }),
     readRuntime,
     async beginMaintenance({ operationId, hostInstanceId }) {
@@ -174,7 +179,10 @@ export async function apply(ctx) {
     current = Promise.resolve().then(() => {
       const layout = desktopLayout(ctx.profileContext, dshHomePath);
       checkDesktopContext(layout);
-      return runLiveUpdate({ layout, system: createSystem(ctx, peer, layout), ...options });
+      const system = createSystem(ctx, peer, layout);
+      if (options.mode === 'recover') return runLiveUpdate({ layout, system, ...options });
+      return runExplicitLiveUpdateWithSafeRetry({ expectedArchiveDigest: options.expectedArchiveDigest,
+        attempt: (expectedArchiveDigest) => runLiveUpdate({ layout, system, expectedArchiveDigest }), wait: delay });
     });
     void current.then((value) => { result = value; },
       (error) => { result = { status: 'live-update-recovery-blocked', reason: normalizeReason(error) }; })

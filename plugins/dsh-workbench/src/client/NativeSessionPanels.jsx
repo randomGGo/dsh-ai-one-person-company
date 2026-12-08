@@ -20,6 +20,8 @@ export function nativeTextAuthorizationErrorMessage(error) {
     'native-text-authorization-already-active': '当前已有有效授权，请先撤回后再签发新授权。',
     'native-text-authorization-preview-stale': '冻结摘要已变化，请重新查看后再签发。',
     'native-text-authorization-unavailable': '当前任务状态不支持此授权操作。',
+    'archive-recovery-text-scope-required': '请为此恢复任务明确授权文字续作。',
+    'archive-recovery-new-session-required': '请为此恢复任务选择新的会话。',
     'goal-workflow-continuation-file-recovery-scope-changed': '无法核实原 DSH 会话的文件工作区和权限。请先核对原会话与目录。',
     'ceo-controlled-interrupted-recovery-preview-stale': '受控续作的母授权或巡查绑定已变化，请重新查看后再签发。',
     'ceo-controlled-interrupted-recovery-authorization-stale': '母授权已撤回、过期、用尽或范围变化；请重新核对授权条件。',
@@ -83,6 +85,7 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
   const choiceUpdated = useRef(onChoiceUpdated);
   choiceUpdated.current = onChoiceUpdated;
   const supported = supportsManagedSessionChoice(adapter);
+  const newSessionOnly = Boolean(handoff?.snapshot?.archiveRecovery);
   async function readCandidates() {
     const scope = refreshScope.current;
     if (!scope || scope.adapter !== adapter) return;
@@ -128,7 +131,7 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
       const confirmedDraft = !expectedSettings || sameNativeSelection(expectedSettings, workspaceId, permissionPreset);
       choiceUpdated.current(handoff.id, confirmedDraft ? current?.mode ?? 'unselected' : 'unselected');
       if (current?.selection?.status === 'reserved') setSessionId(current.selection.sourceSessionId);
-      if (allowConfiguration && !expectedSettings && !current?.manualFileSession && handoff?.execution?.status === 'pending' && authorization?.status === 'active') {
+      if (allowConfiguration && !newSessionOnly && !expectedSettings && !current?.manualFileSession && handoff?.execution?.status === 'pending' && authorization?.status === 'active') {
         void readCandidates();
       }
       return true;
@@ -263,7 +266,7 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
   if (handoff.execution?.status === 'pending' && !authorization && !manualFileSession && !grant && !selected && !message) {
     return <details id={`task-diagnostic-session-${handoff.id}`} className="team-workflow-details managed-session-choice">
       <summary>会话设置</summary>
-      <p>要选择新建或复用会话，请先完成执行授权。</p>
+      <p>{newSessionOnly ? '请先为本次文字续作授权，再绑定新会话。' : '要选择新建或复用会话，请先完成执行授权。'}</p>
     </details>;
   }
   return <section id={`task-diagnostic-session-${handoff.id}`} className="managed-session-choice" aria-label="受管会话选择">
@@ -315,7 +318,7 @@ function ManagedSessionChoice({ adapter, handoff, authorization, allowConfigurat
           <p>设置仅用于本任务的新会话，权限由 DSH 应用。工具、模型请求次数和资料范围仍以本任务的授权为准。</p>
         </details>
       </fieldset>
-      {!manualFileSession && Boolean(candidates?.length || grant || selected) && <>
+      {!newSessionOnly && !manualFileSession && Boolean(candidates?.length || grant || selected) && <>
       <p>复用会话会向模型共享授权截止位置之前的完整历史。本任务仍需单独授权。</p>
       <label>可复用 Session
         <select disabled={busy || loading || !candidates?.length} value={sessionId} onChange={(event) => { setSessionId(event.target.value); setPreview(null); }}>

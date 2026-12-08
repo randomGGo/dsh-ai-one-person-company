@@ -58,7 +58,7 @@ function verifiedInstallCandidate(state) {
 const readUpdateState = (adapter, controller) => readWithDeadline(() => adapter.getUpdateState(), controller);
 const updateStateReadError = (error) => error?.name === 'TimeoutError' ? '获取更新状态超时。' : '暂时无法获取更新状态。';
 
-export function LocalReleaseCenter({ adapter, active = true, preview, archiveWorkspaceCapability, onUpdateState, metadataRequest = 0, releaseDiscovery = null, globalUpdateDiscovery = false }) {
+export function LocalReleaseCenter({ adapter, active = true, preview, archiveWorkspaceCapability, onUpdateState, metadataRequest = 0, releaseDiscovery = null, globalUpdateDiscovery = false, onOpenUpdateQueueTask }) {
   const releaseId = `${pluginPackage.version}:${builtAt ?? 'unknown-build'}`;
   const [readReleaseId, setReadReleaseId] = useState(savedReadRelease);
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -110,6 +110,8 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const updateAvailable = typeof adapter?.getUpdateState === 'function';
   const canCheckVersion = typeof adapter?.refreshUpdateMetadata === 'function';
   const visibleUpdateState = updateStateAdapter === adapter ? updateState : null;
+  const maintenance = visibleUpdateState?.maintenance;
+  const queuedTasks = maintenance?.queuedHandoffs ?? maintenance?.execution?.queuedHandoffs ?? [];
   const retryTime = Date.parse(visibleUpdateState?.releaseRetryAt);
   const waitingToRetry = retryTime > Date.now();
   useEffect(() => {
@@ -653,6 +655,14 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
         {active && adapter.liveUpdate && <LiveUpdateControls connection={adapter.liveUpdate} candidate={liveCandidate}
           clientBuildTime={builtAt} disabled={updateControlsDisabled} compactBeforeInstall
           operationRequest={liveUpdateRequest} onOpenRecoveryGuide={openRecoveryGuide} />}
+        {onOpenUpdateQueueTask && queuedTasks.length > 0 && <details className="release-options">
+          <summary>排队和暂停的原任务</summary>
+          <ul>{queuedTasks.map(task => <li key={task.handoffId}>
+            <span>{task.queueState === 'queued' ? '排队中' : '已暂停'}</span>{' '}
+            <button type="button" className="button" disabled={maintenance?.active || updateBusy}
+              onClick={event => onOpenUpdateQueueTask(task, event.currentTarget)}>打开原任务 · {task.handoffId.slice(-8)}</button>
+          </li>)}</ul>
+        </details>}
         <details className="release-options" ref={options}>
           <summary>高级选项与诊断</summary>
           <div className="release-options-content">

@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { ProjectCapabilityControls, ProjectChooser, useOperatingProjects } from './ProjectCatalog.jsx';
+import { GitHubProjectRelease } from './GitHubUpgrade.jsx';
 import { AgentManagement } from './AgentManagement.jsx';
 import { AgentLocalTextModel } from './AgentLocalTextModel.jsx';
 import { AgentDshModel } from './AgentDshModel.jsx';
@@ -12,7 +14,7 @@ import { WorkflowResultPreview } from './TaskDeliverablesPanel.jsx';
 import { resultPreviewLayout } from './delivery-review-layout.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
-import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle, projectTaskGroup } from './overview.mjs';
+import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, operatingProjectCard, overviewMetric, overviewTaskTime, projectCycle, projectTaskGroup } from './overview.mjs';
 import { canAssignCardAgent, cardSelectionContexts, cardsForSearch, completedTaskSummaryExcerpt, createTodoSearchMatcher, describeCardAssignee, describeTodoActivity, filterTodoGroups, matchesTaskNumber, parseTaskNumberQuery, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskGoalText, taskSearchMatchExcerpt, tasksForGroups, todoActionMatchesTask, todoFollowUpIds, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
@@ -232,13 +234,24 @@ function OverviewTaskReturnNotice({ task, cards, handoffs, displayGoals, busy, e
   </section>;
 }
 
-export function ProjectOverview({ cards, starterCardIds, agents, handoffs, displayGoals, projectProgress = [], activeWorkflowByTask, completedDeliveryByTask,
+export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus, onOperatingFocusHandled, onOperatingProjectSaved, onOperatingHandoff, renderOperatingProject, cards, starterCardIds, agents, handoffs, displayGoals, projectProgress = [], activeWorkflowByTask, completedDeliveryByTask,
   pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {},
   cycleViews = {}, onCycleViewChange, executionStatus, statusForTask = taskDisplayStatus, formatDate, query, onQueryChange, readFeedback, returnedTask, onDismissReturnedTask }) {
   const [editingProjectName, setEditingProjectName] = useState(null);
   const [confirmProjectDiscard, setConfirmProjectDiscard] = useState(false);
   const searchInput = useRef(null);
+  const projectRoot = useRef(null);
   const projectResultsId = useId();
+  useEffect(() => {
+    if (!operatingFocus || !projectRoot.current) return;
+    const section = [...projectRoot.current.querySelectorAll('[data-operating-card]')].find(node => node.dataset.operatingCard === operatingFocus.cardId);
+    if (section) {
+      const heading = section.querySelector('h3');
+      heading?.scrollIntoView({ block: 'nearest' });
+      heading?.focus({ preventScroll: true });
+      onOperatingFocusHandled?.();
+    }
+  }, [operatingFocus, onOperatingFocusHandled]);
   const projectEditorFirst = useRef(null);
   const projectEditorOrigin = useRef(null);
   const projectDiscardContinue = useRef(null);
@@ -261,7 +274,9 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, displ
   const today = useLocalToday();
   const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs, statusForTask), [handoffs, statusForTask]);
   const cardContexts = useMemo(() => cardSelectionContexts(cards), [cards]);
-  const projects = useMemo(() => groupCardsByProject(cards, agents, handoffs, statusForTask), [cards, agents, handoffs, statusForTask]);
+  const operating = useOperatingProjects(adapter);
+  const anchors = useMemo(() => new Set(operating.profiles.filter(item => item.registered).map(item => item.cardId)), [operating.profiles]);
+  const projects = useMemo(() => groupCardsByProject(cards, agents, handoffs, statusForTask, anchors), [cards, agents, handoffs, statusForTask, anchors]);
   const activityEvidence = useMemo(() => ({ activeWorkflowByTask, completedDeliveryByTask, deliveriesByTask: groupPendingDeliveries(pendingDeliveryAcceptances) }),
     [activeWorkflowByTask, completedDeliveryByTask, pendingDeliveryAcceptances]);
   const progressByName = new Map(projectProgress.map((item) => [item.projectName, item]));
@@ -349,11 +364,12 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, displ
     onProjectProgressDraftDirtyChange(!sameProjectProgress(draft, current));
     requestAnimationFrame(() => projectEditorFirst.current?.focus());
   };
-  return <section className="graph-overview overview-project-list">
+  return <section ref={projectRoot} className="graph-overview overview-project-list">
       <header className="graph-heading overview-card-heading">
       <div className="overview-heading-summary"><h2>项目总览</h2><small role="status">{count}</small></div>
       <WorkspaceSearch label="查找项目" placeholder="项目、卡片、分组、负责人或卡片编号" query={query} onQueryChange={onQueryChange} inputRef={searchInput} resultsId={projectResultsId} />
     </header>
+    <ProjectChooser adapter={adapter} busy={busy} onSaved={saved => { operating.refresh(); onOperatingProjectSaved?.(saved); }} />
     {!feedbackProject && (!readFromReturnNotice || !returnedTask) && readFeedback?.content}
     {returnedTask && <OverviewTaskReturnNotice task={returnedTask} cards={cards} handoffs={handoffs} displayGoals={displayGoals} busy={busy} executionStatus={executionStatus}
       onViewHandoff={onViewHandoff} onDismiss={onDismissReturnedTask} searchInput={searchInput}
@@ -404,11 +420,21 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, displ
       </div>}
       {!projectSave && <p className="project-progress-hint">{projectDraftDirty ? '有未保存的进展。先保存记录或取消编辑，再切换视图。' : '日期按本地日历保存。清除操作会随“保存记录”一并写入。'}</p>}
     </section>}
-    {visible.length ? <div className="overview-project-scroll" id={projectResultsId}>{visible.map(({ project, visibleCards }) => <section className="overview-project" key={project.key ?? 'unassigned'}>
-        <header><div><h3>{project.name ?? '未归属项目（卡片未填写归属）'}</h3><small>{visibleCards.length < project.cards.length
+    {visible.length ? <div className="overview-project-scroll" id={projectResultsId}>{visible.map(({ project, visibleCards }) => {
+      const operatingCard = operatingProjectCard(project);
+      const profile = operating.profiles.find(item => item.cardId === operatingCard?.id);
+      const builtinGitHub = operatingCard?.id === 'dsh-workbench-default-card-v1-workbench';
+      const duplicateName = projects.some(item => item !== project && item.name === project.name);
+      return <section className="overview-project" data-operating-card={operatingCard?.id} key={project.key ?? 'unassigned'}>
+        <header><div><h3 tabIndex={-1}>{project.name ?? '未归属项目（卡片未填写归属）'}</h3><small>{visibleCards.length < project.cards.length
           ? `匹配 ${visibleCards.length} / 共 ${project.cards.length} 张卡片` : `${project.cards.length} 张卡片`}</small></div>
       </header>
-      {project.name !== null && <ProjectProgressSummary projectName={project.name} today={today} progress={progressByName.get(project.name)} editing={editingProjectName === project.name} editBlocked={Boolean(editingProjectName && projectDraftDirty && editingProjectName !== project.name)} busy={busy} onEdit={() => startProjectEdit(project.name)} />}
+      {project.name !== null && !duplicateName && <ProjectProgressSummary projectName={project.name} today={today} progress={progressByName.get(project.name)} editing={editingProjectName === project.name} editBlocked={Boolean(editingProjectName && projectDraftDirty && editingProjectName !== project.name)} busy={busy} onEdit={() => startProjectEdit(project.name)} />}
+      {project.name !== null && <ProjectCapabilityControls adapter={adapter} card={operatingCard} profile={profile} builtinGitHub={builtinGitHub}
+        busy={busy} onChange={operating.refresh} onHandoff={onOperatingHandoff} />}
+      {builtinGitHub && typeof adapter?.listGitHubUpgradeReleases === 'function' &&
+        <GitHubProjectRelease adapter={adapter} revision={githubUpgradeRevision} formatDate={formatDate} busy={busy} onViewHandoff={onViewHandoff} />}
+      {project.name !== null && renderOperatingProject?.({ card: operatingCard, profile, builtinGitHub, refreshCapabilities: operating.refresh })}
       <div className="overview-project-counts" role="group" aria-label="项目任务状态">
         <small>{visibleCards.length < project.cards.length ? '任务状态 · 全部卡片' : '任务状态'}</small>
         {PROJECT_ACTION_COUNTS.map(([key, label, style]) => {
@@ -433,7 +459,8 @@ export function ProjectOverview({ cards, starterCardIds, agents, handoffs, displ
         busy={busy} executionStatus={executionStatus} formatDate={formatDate} onViewHandoff={onViewHandoff} statusForTask={statusForTask} />}
       <div className="business-card-grid">{visibleCards.map(({ card }) => <BusinessCard key={card.id} card={card} cardContext={cardContexts.get(card.id)} starter={starterCardIds?.has(card.id)} agents={agents} handoff={handoffByCard.get(card.id)} displayGoals={displayGoals} busy={busy} onSelect={onSelectCard} onViewHandoff={onViewHandoff} executionStatus={executionStatus} statusForTask={statusForTask} inProject
         readNotice={project === feedbackProject && readFeedback.source === 'card' && card.id === readFeedback.cardId ? readFeedback.content : null} />)}</div>
-    </section>)}</div> : <div className="workspace-empty" id={projectResultsId}><b>{projects.length ? '没有匹配的项目或卡片' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span></div>}
+    </section>;
+    })}</div> : <div className="workspace-empty" id={projectResultsId}><b>{projects.length ? '没有匹配的项目或卡片' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span></div>}
   </section>;
 }
 
@@ -842,7 +869,7 @@ export function DailyReport({ handoffs, cards, displayGoals, reviewRequests = []
   </details>{!reportExpanded && readFeedback?.content}</>;
 }
 
-export function AiWorkspacePage({ adapter, preview = false, busy = false, executionSettings, onSetExecutionConcurrency, executionLimitDraft, onExecutionLimitDraftChange, executionSaveStatus, onRefreshExecutionSettings, archiveWorkspaceCapability = false, onArchiveBindingChanged = () => {}, onArchiveCardsSynced = async () => {}, canSyncArchiveCards = true, archiveOpenRequest = null, onArchiveOpenRequestHandled = () => {}, onArchivePathDirtyChange, onArchivePassageSaved, cards, rememberedSection, releaseOpenRequest = false, onReleaseOpenRequestHandled, onReleaseUpdateState, releaseDiscovery, globalUpdateDiscovery = false, archiveReturn }) {
+export function AiWorkspacePage({ adapter, preview = false, busy = false, executionSettings, onSetExecutionConcurrency, executionLimitDraft, onExecutionLimitDraftChange, executionSaveStatus, onRefreshExecutionSettings, archiveWorkspaceCapability = false, onArchiveBindingChanged = () => {}, onArchiveCardsSynced = async () => {}, canSyncArchiveCards = true, archiveOpenRequest = null, onArchiveOpenRequestHandled = () => {}, onArchivePathDirtyChange, onArchivePassageSaved, cards, rememberedSection, releaseOpenRequest = false, onReleaseOpenRequestHandled, onReleaseUpdateState, releaseDiscovery, globalUpdateDiscovery = false, archiveReturn, onOpenUpdateQueueTask, onOpenRecoveredTask }) {
   const [section, setSection] = useState(() => releaseOpenRequest ? 'release' : archiveOpenRequest ? 'archive' : rememberedSection?.current ?? 'archive');
   const [releaseMetadataRequest, requestReleaseMetadata] = useState(0);
   const content = useRef(null);
@@ -882,14 +909,14 @@ export function AiWorkspacePage({ adapter, preview = false, busy = false, execut
     <div className="desktop-settings-content" ref={content}>
       <div className="desktop-settings-panel is-wide" id="ai-workspace-archive" hidden={section !== 'archive'} aria-labelledby="ai-workspace-tab-archive">
         {(archiveWorkspaceCapability || preview && adapter?.persistentPreview === true)
-          ? <ArchiveWorkspace active={section === 'archive'} adapter={adapter} cards={cards} onBindingChanged={onArchiveBindingChanged} onCardsSynced={onArchiveCardsSynced} canSyncArchiveCards={canSyncArchiveCards} openRequest={archiveOpenRequest} onOpenRequestHandled={onArchiveOpenRequestHandled} onPathDirtyChange={onArchivePathDirtyChange} onPassageSaved={onArchivePassageSaved} archiveReturn={archiveReturn} />
+          ? <ArchiveWorkspace active={section === 'archive'} adapter={adapter} cards={cards} onBindingChanged={onArchiveBindingChanged} onCardsSynced={onArchiveCardsSynced} canSyncArchiveCards={canSyncArchiveCards} openRequest={archiveOpenRequest} onOpenRequestHandled={onArchiveOpenRequestHandled} onPathDirtyChange={onArchivePathDirtyChange} onPassageSaved={onArchivePassageSaved} archiveReturn={archiveReturn} onOpenRecoveredTask={onOpenRecoveredTask} />
           : <section className="desktop-settings-unavailable" aria-label="协作档案">
             <h3>协作档案</h3>
             <p className="note">{preview ? '此预览不连接协作档案。请到桌面 DSH 的工作台设置绑定或查看档案。' : '当前 DSH 没有提供协作档案接口，无法在此设置档案位置。请检查工作台插件是否已启用。'}</p>
           </section>}
       </div>
       <div className="desktop-settings-panel" id="ai-workspace-release" hidden={section !== 'release'} aria-labelledby="ai-workspace-tab-release">
-        <LocalReleaseCenter active={section === 'release'} adapter={adapter} preview={preview} archiveWorkspaceCapability={archiveWorkspaceCapability} onUpdateState={onReleaseUpdateState} metadataRequest={releaseMetadataRequest} releaseDiscovery={releaseDiscovery} globalUpdateDiscovery={globalUpdateDiscovery} />
+        <LocalReleaseCenter active={section === 'release'} adapter={adapter} preview={preview} archiveWorkspaceCapability={archiveWorkspaceCapability} onUpdateState={onReleaseUpdateState} metadataRequest={releaseMetadataRequest} releaseDiscovery={releaseDiscovery} globalUpdateDiscovery={globalUpdateDiscovery} onOpenUpdateQueueTask={onOpenUpdateQueueTask} />
       </div>
       <div className="desktop-settings-panel" id="ai-workspace-execution" hidden={section !== 'execution'} aria-labelledby="ai-workspace-tab-execution">
         <ExecutionConcurrencySettings adapter={adapter} busy={busy} settings={executionSettings} draftValue={executionLimitDraft}

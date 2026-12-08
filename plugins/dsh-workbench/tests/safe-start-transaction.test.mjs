@@ -23,7 +23,7 @@ afterEach(() => {
   for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
 });
 
-function release(version, commit, startedAt) {
+function release(version, commit, startedAt, liveUpdateQueueProtocol) {
   const files = new Map([
     ['index.mjs', Buffer.from(`export const version = '${version}';`)],
     ['client.bundle.js', Buffer.from(`version=${version}`)],
@@ -33,7 +33,7 @@ function release(version, commit, startedAt) {
     format: 'dsh-workbench-release-provenance', formatVersion: 1, sbomStandard: null,
     package: { name: '@local/dsh-workbench', version },
     source: { commit, dirty: false },
-    ...(startedAt ? { build: { startedAt, liveUpdateProtocol: 1 } } : {}),
+    ...(startedAt ? { build: { startedAt, liveUpdateProtocol: 1, liveUpdateQueueProtocol } } : {}),
     assets: [...files].map(([name, bytes]) => ({ path: name, bytes: bytes.length, sha256: hash(bytes) })),
   }));
   files.set('release-provenance.json', manifest);
@@ -374,21 +374,21 @@ it('holds the launcher lock, switches complete assets and accepts only after boo
   expect(JSON.parse(fs.readFileSync(path.join(layout.stateDir, 'safe-start', 'active.json'), 'utf8')).phase).toBe('accepted');
 });
 
-function ceoMigrationFixture() {
+function additiveMigrationFixture({ effect = 'ceo-storage-additive', prefix = 'ceoStorage', tables = 3 } = {}) {
   const scenario = fixture();
   const { database, stage, system, layout } = scenario;
-  Object.assign(database, { ceoStorageTables: 0, rowCount: 5 });
-  Object.assign(stage.manifest.installPolicy, { databaseSchemaEffect: 'ceo-storage-additive', migratedSchemaHash: 'e'.repeat(64) });
+  Object.assign(database, { [prefix + 'Tables']: 0, rowCount: 5 });
+  Object.assign(stage.manifest.installPolicy, { databaseSchemaEffect: effect, migratedSchemaHash: 'e'.repeat(64) });
   stage.manifest.source = { tagName: 'v2.0.0' };
   stage.provenance = { source: { commit: 'b'.repeat(40) } };
   stage.releaseAssetName = 'ai-workbench-update-from-1.0.0.zip';
-  const migrated = { ...database, schemaHash: 'e'.repeat(64), dataHash: 'a'.repeat(64), ceoStorageTables: 3,
-    ceoStorageBaselineSchemaHash: database.schemaHash, ceoStorageBaselineDataHash: database.dataHash };
+  const migrated = { ...database, schemaHash: 'e'.repeat(64), dataHash: 'a'.repeat(64), [prefix + 'Tables']: tables,
+    [prefix + 'BaselineSchemaHash']: database.schemaHash, [prefix + 'BaselineDataHash']: database.dataHash };
   return { ...scenario, migrated, runDirect: () => runSafeStart({ layout, system, direct: true }) };
 }
 
 it.each([5, 6])('accepts the exact cold CEO migration at row count %s and rejects staged installation', async (rowCount) => {
-  const { run, runDirect, system, migrated, stage, dist, previous } = ceoMigrationFixture();
+  const { run, runDirect, system, migrated, stage, dist, previous } = additiveMigrationFixture();
   await expect(run()).resolves.toMatchObject({ status: 'started-current', reason: 'safe-start-review-evidence-required' });
   expect(system.backupDatabase).not.toHaveBeenCalled();
   expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(previous.get('index.mjs'));
@@ -401,8 +401,32 @@ it.each([5, 6])('accepts the exact cold CEO migration at row count %s and reject
   expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(stage.files.get('index.mjs'));
 });
 
+it('cold-updates operations storage only on the direct reviewed route and rolls back assets without replacing added records', async () => {
+  const fixture = () => additiveMigrationFixture({ effect: 'operations-storage-additive', prefix: 'operationsStorage', tables: 17 });
+  const accepted = fixture();
+  expect(await accepted.run()).toMatchObject({ status: 'started-current', reason: 'safe-start-review-evidence-required' });
+  accepted.system.waitForHealth.mockImplementationOnce(async () => {
+    accepted.system.listProcesses.mockResolvedValue([42]);
+    accepted.system.inspectDatabase.mockResolvedValue(accepted.migrated);
+    return { pid: 42 };
+  });
+  expect(await accepted.runDirect()).toMatchObject({ status: 'installed-readback-accepted' });
+
+  const failed = fixture();
+  failed.system.waitForHealth.mockImplementationOnce(async () => {
+    failed.system.listProcesses.mockResolvedValue([42]);
+    failed.system.inspectDatabase.mockResolvedValue({ ...failed.migrated, dataHash: 'b'.repeat(64), rowCount: 6 });
+    throw new Error('fixture-host-timeout');
+  });
+  expect(await failed.runDirect()).toMatchObject({ status: 'rollback-pending-dsh-running' });
+  failed.system.listProcesses.mockResolvedValue([]);
+  expect(await failed.run()).toMatchObject({ status: 'assets-rolled-back', observedDataChange: true });
+  expect(failed.system.backupDatabase).toHaveBeenCalledOnce();
+  expect(fs.readFileSync(path.join(failed.dist, 'index.mjs'))).toEqual(failed.previous.get('index.mjs'));
+});
+
 it('resumes a cold rollback after the new host stops, keeping records created after the backup', async () => {
-  const { run, runDirect, system, migrated, layout, dist, previous } = ceoMigrationFixture();
+  const { run, runDirect, system, migrated, layout, dist, previous } = additiveMigrationFixture();
   system.waitForHealth.mockImplementationOnce(async () => {
     system.listProcesses.mockResolvedValue([42]);
     system.inspectDatabase.mockResolvedValue({ ...migrated, rowCount: 6, dataHash: 'b'.repeat(64) });
@@ -419,7 +443,7 @@ it('resumes a cold rollback after the new host stops, keeping records created af
 
 it.each([{ ceoStorageTables: 2 }, { ceoStorageBaselineSchemaHash: 'b'.repeat(64) }])(
   'does not restore assets against an unrecognized migrated database %j', async (changed) => {
-    const { runDirect, system, migrated, stage, dist } = ceoMigrationFixture();
+    const { runDirect, system, migrated, stage, dist } = additiveMigrationFixture();
     system.waitForHealth.mockImplementationOnce(async () => {
       system.inspectDatabase.mockResolvedValue({ ...migrated, ...changed });
       throw new Error('fixture-host-timeout');
@@ -430,7 +454,7 @@ it.each([{ ceoStorageTables: 2 }, { ceoStorageBaselineSchemaHash: 'b'.repeat(64)
 );
 
 it('retries with a different authenticated build on the already migrated database without tolerating missing records', async () => {
-  const { runDirect, system, migrated, database, stage } = ceoMigrationFixture();
+  const { runDirect, system, migrated, database, stage } = additiveMigrationFixture();
   Object.assign(database, { ...migrated, rowCount: 6, dataHash: 'b'.repeat(64) });
   system.waitForHealth.mockImplementationOnce(async () => {
     system.inspectDatabase.mockResolvedValue(migrated);
@@ -687,14 +711,14 @@ it('writes a bounded local readiness receipt only for a valid launcher challenge
   });
 });
 
-function liveFixture() {
+function liveFixture({ checkpoint = false } = {}) {
   const scenario = fixture();
   const { system, layout, stage, dist, database } = scenario;
   database.liveUpdateDataHash = database.dataHash;
   const oldTime = '2026-11-21T00:00:00.000Z';
   const newTime = '2026-11-22T00:00:00.000Z';
   for (const [name, bytes] of release('1.0.0', 'a'.repeat(40), oldTime)) fs.writeFileSync(path.join(dist, name), bytes);
-  stage.files = release('2.0.0', 'b'.repeat(40), newTime);
+  stage.files = release('2.0.0', 'b'.repeat(40), newTime, checkpoint ? 1 : undefined);
   const dbFile = path.join(layout.stateDir, 'workbench.sqlite3');
   fs.writeFileSync(dbFile, 'baseline');
   let hostPid = 4242;
@@ -713,7 +737,8 @@ function liveFixture() {
   const read = () => {
     const maintenance = host.hold.status();
     if (maintenance.active) maintenance.execution = { watches: Number(busy), operations: 0, launching: 0, preparing: 0, activeCount: 0, hasQueuedHandoffs: queued };
-    return { hostPid, hostInstanceId: host.hostInstanceId, runningBuildTime: host.runningBuildTime, liveUpdateProtocol: 1, maintenance };
+    return { hostPid, hostInstanceId: host.hostInstanceId, runningBuildTime: host.runningBuildTime, liveUpdateProtocol: 1,
+      ...(checkpoint ? { liveUpdateQueueProtocol: 1 } : {}), maintenance };
   };
   Object.assign(system, {
     checkUpdateEnvironment: vi.fn(async () => ({ hash: (contextMatches ? '1' : '2').repeat(64), hostPid })),
@@ -772,6 +797,73 @@ it('holds maintenance across a same-process plugin reload and releases only afte
   expect(readLiveUpdateStatus({ layout, hostPid: scenario.getRuntime().hostPid }))
     .toEqual({ status: 'idle', recoveryRequired: false });
   expect(readLiveUpdateStatus({ layout, hostPid: 4242 })).toMatchObject({ status: 'accepted', appliedBuildTime: scenario.newTime });
+});
+
+it('durably binds a queue checkpoint before parking and resumes only after verified assets and maintenance release', async () => {
+  const f = liveFixture({ checkpoint: true });
+  const proof = { version: 1, count: 2, digest: 'd'.repeat(64) };
+  const journal = () => JSON.parse(fs.readFileSync(path.join(f.layout.stateDir, 'safe-start', 'live-active.json'), 'utf8'));
+  f.setQueued(true);
+  const steps = [];
+  f.system.updateQueueCheckpoint = vi.fn(async ({ state, operationId, hostInstanceId }) => {
+    steps.push(state);
+    expect(hostInstanceId).toBe(f.getRuntime().hostInstanceId);
+    expect(operationId).toBe(journal().id);
+    if (state === 'plan') {
+      expect(readLiveUpdateHold(f.layout.stateDir)).toBe(operationId);
+      expect(journal().queueCheckpoint).toBeUndefined();
+      return proof;
+    }
+    expect(journal().queueCheckpoint).toEqual(proof);
+    if (state === 'park') {
+      expect(journal().phase).toBe('holding');
+      expect(readLiveUpdateHold(f.layout.stateDir)).toBe(operationId);
+      f.setQueued(false);
+      return proof;
+    }
+    expect(f.getRuntime()).toMatchObject({ runningBuildTime: f.newTime, maintenance: { active: false } });
+    expect(readLiveUpdateHold(f.layout.stateDir)).toBeNull();
+    expect(journal()).toMatchObject({ phase: 'verified', outcome: 'accepted' });
+    f.setQueued(true);
+    return { status: 'settled', resumed: 2 };
+  });
+  expect(await f.live()).toMatchObject({ status: 'accepted' });
+  expect(steps).toEqual(['plan', 'park', 'resume']);
+  expect(f.system.backupDatabase).toHaveBeenCalledExactlyOnceWith(expect.any(String), journal().id);
+  expect(await runLiveUpdate({ layout: f.layout, system: f.system, mode: 'recover' })).toEqual({ status: 'no-recovery-required' });
+  expect(steps).toEqual(['plan', 'park', 'resume']);
+});
+
+it('reconciles a lost resume receipt from the same verified journal without switching or rolling back again', async () => {
+  const f = liveFixture({ checkpoint: true });
+  f.setQueued(true);
+  const proof = { version: 1, count: 1, digest: 'c'.repeat(64) };
+  let markerPresent = false;
+  let resumed = 0;
+  const states = [];
+  f.system.updateQueueCheckpoint = vi.fn(async ({ state }) => {
+    states.push(state);
+    if (state === 'plan') return proof;
+    if (state === 'park') {
+      markerPresent = true;
+      f.setQueued(false);
+      return proof;
+    }
+    if (markerPresent) {
+      markerPresent = false;
+      resumed++;
+      throw new Error('synthetic-reply-lost');
+    }
+    return { status: 'settled', resumed: 0 };
+  });
+  expect(await f.live()).toMatchObject({ status: 'live-update-recovery-blocked', reason: 'synthetic-reply-lost' });
+  expect(readLiveUpdateStatus({ layout: f.layout })).toMatchObject({ recoveryRequired: true });
+  expect(await runSafeStart({ layout: f.layout, system: f.system })).toEqual({ status: 'live-update-recovery-pending' });
+  f.restartHost();
+  expect(await runLiveUpdate({ layout: f.layout, system: f.system, mode: 'recover' })).toMatchObject({ status: 'accepted' });
+  expect(f.system.reloadPlugin).toHaveBeenCalledOnce();
+  expect(states).toEqual(['plan', 'park', 'resume', 'resume']);
+  expect(resumed).toBe(1);
 });
 
 it('rejects a staged archive digest mismatch before creating a hold or backing up data', async () => {

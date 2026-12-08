@@ -37,7 +37,8 @@ function namedBusinessCards(cards, goal, chosenCardId, clarification) {
   return choice.length === 1 ? choice : matches;
 }
 
-export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff, isOwnerAction, automationDependencies = null }) {
+export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff, isOwnerAction, automationDependencies = null,
+  registerOperatingProject = null, captureOperatingScope = null, operatingMemberAllowed = () => true }) {
   const find = store.db.prepare('SELECT * FROM workbench_ceo_goal_plans WHERE target_id=?');
   const targetRow = store.db.prepare('SELECT revision,card_id FROM workbench_unassigned_targets WHERE id=?');
   const findLegacyStaffing = store.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workbench_ceo_plan_staffing'").get()
@@ -61,7 +62,10 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     if (taskIsHidden(store.db, 'target', targetId)) return { status: 'idle' };
     const row = find.get(targetId);
     if (!row) return { status: 'idle' };
-    if (row.receipt_json) return { status: 'applied', handoffId: row.handoff_id, receipt: JSON.parse(row.receipt_json) };
+    if (row.receipt_json) {
+      const operating = JSON.parse(row.scope_json).operating;
+      return { status: 'applied', handoffId: row.handoff_id, receipt: JSON.parse(row.receipt_json), ...(operating && { operating }) };
+    }
     const { staffing, ...scope } = JSON.parse(row.scope_json);
     const task = store.getHandoff(row.handoff_id);
     const current = targetRow.get(targetId);
@@ -72,6 +76,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     try { plan?.steps?.forEach(step => normalizeRequiredFiles(step.requiredFiles)); }
     catch { plan = null; }
     const proposal = plan && (plan.kind !== 'existing' || scope.cards.some(card => card.id === plan.cardId))
+      && (!scope.operating || !['existing', 'new'].includes(plan.kind) || plan.kind === 'existing' && plan.cardId === scope.operating.cardId)
       && (!plan.ownerId || scope.members.some(member => member.id === plan.ownerId)) ? plan : null;
     const proposedCard = proposal?.kind === 'existing' ? store.getCard(proposal.cardId) : null;
     const cardChanged = proposal?.kind === 'existing' && (!proposedCard || proposedCard.archivedAt
@@ -99,6 +104,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
   }
 
   function sameNamedBusiness(goal, scope) {
+    if (scope.operating) return availableCards(scope.operating.cardId).some(card => card.id === scope.operating.cardId);
     const cards = namedBusinessCards(availableCards(scope.chosenCardId), goal, scope.chosenCardId, scope.clarification);
     return cards.length === 1 && cards[0].id === scope.businessCardIds[0];
   }
@@ -114,7 +120,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     return read(target.id);
   }
 
-  function prepare({ targetId, previousHandoffId = null, clarification = '', confirmedRewriteDigest = null }, automated = false, maxReplannedSteps = null) {
+  function prepare({ targetId, previousHandoffId = null, clarification = '', confirmedRewriteDigest = null }, automated = false, maxReplannedSteps = null, operatingScope = null) {
     if (!automated) requireOwner();
     if (typeof clarification !== 'string' || clarification.trim().length > 500) throw new Error('ceo-plan-invalid-clarification');
     const answer = clarification.trim();
@@ -146,8 +152,10 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       const routing = automated ? ceoGoalRouting(target.goal) : null;
       const activeCards = automated || prior?.scope?.businessCardIds?.length ? availableCards(current.card_id) : store.listCards();
       if (automated && current.card_id && !activeCards.some(card => card.id === current.card_id)) throw new Error('ceo-plan-card-changed');
-      const businessCards = automated || prior?.scope?.businessCardIds?.length
-        ? namedBusinessCards(activeCards, target.goal, current.card_id, answer) : [];
+      const operating = operatingScope ?? prior?.scope?.operating;
+      if (operating && current.card_id !== operating.cardId) throw new Error('ceo-plan-card-changed');
+      const businessCards = operating ? activeCards.filter(card => card.id === operating.cardId)
+        : automated || prior?.scope?.businessCardIds?.length ? namedBusinessCards(activeCards, target.goal, current.card_id, answer) : [];
       if (automated && previous && prior?.proposal?.businessConflict && (businessCards.length !== 1
         || businessCards[0].id !== prior.scope.businessCardIds?.[0])) throw new Error('ceo-plan-business-changed');
       if (automated && previous && businessCards.length !== 1) throw new Error('ceo-plan-business-choice-required');
@@ -157,10 +165,12 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       const chosenOwners = new Set(cards.map(card => card.responsibleAgentId).filter(Boolean));
       const projectNames = new Set(businessCards.map(card => card.projectName));
       const members = store.listAgents().filter(agent => agent.id !== DEFAULT_CEO_AGENT_ID && agent.status === 'enabled'
-        && (!businessCards.length || !agent.projectName || projectNames.has(agent.projectName)))
+        && (!businessCards.length || !agent.projectName || projectNames.has(agent.projectName))
+        && (!operating || operatingMemberAllowed(operating.cardId, agent)))
         .sort((a, b) => Number(chosenOwners.has(b.id)) - Number(chosenOwners.has(a.id)))
         .slice(0, 36).map(memberOption);
       const scope = { cards, members, chosenCardId: current.card_id, clarification: answer,
+        ...(operating && { operating }),
         ...(businessCards.length && { businessCardIds: businessCards.map(card => card.id) }),
         ...(automated && previous && { businessRetry: true }),
         ...(automated ? { automated: true, routing, fallbackProjectName: routing?.projectName ?? '通用交办' } : {}),
@@ -192,6 +202,9 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
         throw new Error('ceo-plan-execution-boundary');
       }
       const expected = targetRow.get(targetId);
+      if (current.scope.operating && (!automated || plan.kind !== 'existing' || plan.cardId !== current.scope.operating.cardId)) {
+        throw new Error('ceo-plan-project-automation-required');
+      }
       let card;
       if (plan.kind === 'existing') {
         const frozen = current.scope.cards.find(item => item.id === plan.cardId);
@@ -204,6 +217,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
         store.requireEligibleAgent(plan.ownerId, plan.projectName);
         card = store.saveCard({ id: randomUUID(), createOnly: true, title: plan.title,
           projectName: plan.projectName, responsibleAgentId: plan.ownerId, description: '' });
+        registerOperatingProject?.({ cardId: card.id, preset: 'general' });
       }
       store.updateUnassignedTargetCard({ targetId, cardId: card.id, expectedCardId: expected.card_id });
       const root = unassignedTargetHandoff.create(targetId);
@@ -262,7 +276,40 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     });
   }
 
-  const automation = automationDependencies && createCeoGoalAutomation({ store, goalWorkflow, readPlan, prepare, apply,
+  function saveProjectCeoTarget({ requestId, goal, cardId, capability } = {}) {
+    requireOwner();
+    return store.transaction(() => {
+      const prior = store.db.prepare('SELECT id FROM workbench_unassigned_targets WHERE request_id=?').get(requestId ?? null);
+      const target = store.saveUnassignedTarget({ requestId, goal });
+      if (prior) {
+        const operating = JSON.parse(find.get(target.id)?.scope_json ?? '{}').operating;
+        if (!operating || operating.cardId !== cardId || operating.capability !== capability || target.cardId !== cardId) {
+          throw new Error('request-id-conflict');
+        }
+        return target;
+      }
+      const operating = captureOperatingScope({ cardId, capability });
+      const assigned = store.updateUnassignedTargetCard({ targetId: target.id, cardId, expectedCardId: null });
+      prepare({ targetId: target.id }, true, null, operating);
+      return assigned;
+    });
+  }
+
+  function bindExistingOperatingScope(targetId, handoffId, cardId, capability) {
+    return store.transaction(() => {
+      const current = readPlan(targetId);
+      if (current.handoffId !== handoffId || current.status !== 'ready' || current.proposal?.kind !== 'existing'
+        || current.proposal.cardId !== cardId) throw new Error('ceo-plan-stale');
+      if (current.scope.operating || !captureOperatingScope) return current;
+      const operating = captureOperatingScope({ cardId, capability });
+      store.db.prepare(`UPDATE workbench_ceo_goal_plans SET scope_json=json_set(scope_json,'$.operating',json(?))
+        WHERE target_id=? AND handoff_id=? AND receipt_json IS NULL`).run(JSON.stringify(operating), targetId, handoffId);
+      return readPlan(targetId);
+    });
+  }
+
+  const automation = automationDependencies && createCeoGoalAutomation({ store, goalWorkflow, readPlan, prepare, apply, operatingMemberAllowed,
+    bindExistingOperatingScope,
     ...automationDependencies });
   if (automation) automationDependencies.attach?.(automation);
   return Object.freeze({
@@ -272,6 +319,14 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     createCeoStaffingAgent,
     applyCeoGoalPlan: input => apply(input),
     ...(automation ? {
+      async getCeoGoalReadiness() {
+        requireOwner();
+        const route = await Promise.resolve().then(() => automationDependencies.resolveRoute(DEFAULT_CEO_AGENT_ID)).catch(() => null);
+        return { ready: automationDependencies.isReady() === true && Boolean(route?.provider && route?.model),
+          modelConfigured: Boolean(route?.provider && route?.model) };
+      },
+      ...(captureOperatingScope && { saveProjectCeoTarget }),
+      approveCeoOperatingCapability(input) { requireOwner(); return automation.approveOperatingCapability(input); },
       beginCeoGoal(input) { requireOwner(); return automation.begin(input); },
       declineCeoGoalDecision(input) { requireOwner(); return automation.declineDecision(input); },
     } : {}),

@@ -78,6 +78,10 @@
 
 为 CEO 三表冷迁移打包时，证据还须注明 `databaseSchemaEffect` 为 `ceo-storage-additive`，并提供 `migratedSchemaHash`。使用 SQLite 助手生成的 `ceoStorageTables` 和 `rowCount`，将候选与回退检查点的 `ceoStorageBaselineSchemaHash`、`ceoStorageBaselineLiveDataHash` 对照升级前的 `schemaHash` 和 `liveUpdateDataHash`。静置演练的指纹比较只忽略禁用巡查的退出时间。回退检查点使用旧版资产和已迁移的工作库。核对通过后，打包器生成 `ai-workbench-update-from-<上一版本>.zip` 及专用附件标签。此包使用维护入口 `--upgrade-to`，发行说明应附匹配的维护包和适用的上一版本。
 
+经营工作台新增表的冷升级使用 `operations-storage-additive`。维护包仅在与隔离演练核对过的旧版和数据库结构匹配时可用，要求迁移后的完整结构和既有表的数据摘要一致。恢复旧版资产时保留当前数据库和新增运行记录。
+
+支持续作检查点的同结构版本可在线处理无文件或档案授权、从未创建会话或发送请求的文本任务。工作台会保存原队列顺序并在选定版本回读通过后重核原授权。模型授权变化、原任务状态不明或其他无法安全暂停的任务可从「版本与更新」打开原任务处理。
+
 打包器还会输出 `release-asset-label`。在 GitHub Release 上传 `ai-workbench-update.zip` 时，将这行等号后的值用作附件标签，例如 `gh release upload <标签> "ai-workbench-update.zip#<附件标签>"`。将公开附件的标签与摘要一并读回核对。新版插件发现最新版带标签且不适用时，会在近期已发布版本里找符合本机构建的更新；检查版本只读取版本信息，下载后另外核对标签和包内条件。旧版本仍使用原有的更新检查方式。
 
 Windows 独立入口由维护者交付。可在干净源码工作区运行 `node plugins/dsh-workbench/scripts/package-safe-start.mjs --output <新ZIP的绝对路径>` 生成维护包和 SHA-256。按维护包内的 `README.md` 解压、配置和预检，再运行 `safe-start.bat`。源码工作区也可使用 `scripts/AI一人公司（安全启动）.bat`。两个入口均读取同目录 `safe-start.local.json`，使用 Node 24 和 Python 3。原 DSH 快捷方式继续可用。
@@ -100,6 +104,12 @@ Windows 独立入口由维护者交付。可在干净源码工作区运行 `node
 从「待办 → 抖音数据观察」选择已设负责人的业务卡片，再展开「手工导入或演练」。手工录入支持来源说明、北京时间、首尾共 7 天的粉丝统计期及已发布作品的累计指标。缺少的数值保留为空，0 仍作为实际录入值。选未绑定卡片也可生成本机观察记录。使用演练样例时，可在独立卡片练习生成、编辑和下载交接单。
 
 已导入的来源、录入时间和快照标识保存在草稿及关联交办的证据里。Markdown 交接单包含可编辑脚本、来源类型、观察时间与统计周期。来源说明和指标值可在工作台核对。样例草稿只能在本机编辑和下载。
+
+## 本机视频剪辑
+
+在独立 DSH Host 进程配置 `DSH_VIDEO_FFMPEG_PATH`、`DSH_VIDEO_FFMPEG_SHA256`、`DSH_VIDEO_FFPROBE_PATH`、`DSH_VIDEO_FFPROBE_SHA256`。使用支持 H.264 编码和 libass 字幕滤镜的 FFmpeg。启动后从视频原任务授权一个 MP4 素材和一个输出目录。长停顿压缩同步裁剪音频和画面，保留停顿两侧各约 150 毫秒。
+
+自动字幕另需 `DSH_VIDEO_WHISPER_PATH`、`DSH_VIDEO_WHISPER_SHA256`、`DSH_VIDEO_WHISPER_MODEL_PATH`、`DSH_VIDEO_WHISPER_MODEL_SHA256`。使用本机 whisper.cpp CLI 和兼容的本机模型。Host 核对绝对路径和文件摘要，将剪辑后音轨转为本机字幕并写入 MP4。成片由原任务播放和下载，字幕时序不可用时保留可重试状态。
 
 ## 本机任务快照
 

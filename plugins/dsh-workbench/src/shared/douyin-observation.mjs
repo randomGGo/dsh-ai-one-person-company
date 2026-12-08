@@ -16,6 +16,16 @@ export const DOUYIN_WORK_METRICS = {
   followersGained: '作品带来粉丝',
 };
 
+export const DOUYIN_PROJECT_METRICS = {
+  playCount: '播放量', followersGained: '作品带来关注', favoriteCount: '收藏', shareCount: '转发', commentCount: '评论',
+};
+
+export function latestThreeDouyinWorks(works) {
+  return [...works].sort((left, right) => right.releaseDate.localeCompare(left.releaseDate)).slice(0, 3)
+    .map(work => ({ ...work, metrics: Object.fromEntries(Object.entries(work.metrics)
+      .filter(([key]) => Object.hasOwn(DOUYIN_PROJECT_METRICS, key))) }));
+}
+
 export function douyinSourceKind(source) {
   return source?.kind === 'sample' ? '合成演练数据' : source?.kind === 'manual' ? '手工导入' : '创作者页面观察';
 }

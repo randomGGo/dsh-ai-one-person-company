@@ -4,8 +4,8 @@ import { AGENT_DESKTOP_LAYOUT_CSS } from './agent-desktop-layout.mjs';
 
 import { AGENT_TEMPLATES, agentCreationDraft, agentManagementDraftDirty, applyAgentProfileVersionToDraft, eligibleAgentManagers } from './agent-management.mjs';
 import { DEFAULT_ARCHIVE_AGENT_ID, DEFAULT_CEO_AGENT_ID, displayAgentDescription } from '../shared/default-organization.mjs';
-import { normalizeAgentProfile } from '../shared/agent-profile.mjs';
-import { MAX_AGENT_SKILLS } from '../shared/agent-preset-skills.mjs';
+import { normalizeAgentProfile, validAgentTemplateSource } from '../shared/agent-profile.mjs';
+import { MAX_AGENT_SKILLS, resolveAgentPresetSkills } from '../shared/agent-preset-skills.mjs';
 import { formatLocalDateTime } from '../shared/local-dates.mjs';
 import { teamProposalForTemplate } from '../shared/team-workflows.mjs';
 import { OrganizationSuggestionsPanel } from './OrganizationSuggestionsPanel.jsx';
@@ -482,6 +482,10 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
           showEditorHeading(modelSettingsHeading.current);
         } : undefined}
         busy={busy} editSaveStatus={editSaveStatus} editConflictFields={editConflictFields} onCheckEdit={onCheckEdit} retirementBlocked={retirementBlocked} previewHierarchy={previewHierarchy} archiveBindingId={archiveBindingId} archiveIdentityValid={archiveIdentityValid} archiveLocationMessage={archiveLocationMessage} archiveReading={archiveReadStatus === 'loading'} onRetryArchiveLocation={onRetryArchiveLocation} onOpenArchiveSettings={onOpenArchiveSettings} onDraftChange={onDraftChange} onCancel={onCancel} onSave={onSave} onPreviewAgentRetirement={onPreviewAgentRetirement} onRetireAgent={onRetireAgent} archivePreviewRequested={archiveRequestId === draft.id} onArchivePreviewRequestHandled={() => setArchiveRequestId(null)} onListAgentProfileVersions={onListAgentProfileVersions} onGetAgentProfileVersion={onGetAgentProfileVersion} />
+      {draft.id && draft.id !== DEFAULT_CEO_AGENT_ID && savedAgent && typeof agentTemplateApi?.previewAgentTemplate === 'function' &&
+        <AgentTemplateRevision key={draft.id} api={agentTemplateApi} draft={draft} savedAgent={savedAgent}
+          busy={busy || Boolean(editSaveStatus) || Boolean(modelDraftStatus)}
+          skills={organizationCatalog?.skills} onDraftChange={onDraftChange} />}
       {hasModelSettings && <details ref={modelSettingsDisclosure} className="agent-profile-advanced">
         <summary>模型设置{modelDraftStatus && <small> · 有待处理的模型更改</small>}</summary>
         <section className="agent-model-settings" aria-labelledby={modelSettingsTitleId}>
@@ -557,7 +561,10 @@ export function AgentManagement({ agents, teamProposalAgents = agents, initialTe
           <div className="agent-desktop-create-actions">
             <button className="button button-primary" type="button" disabled={busy || importingSkill || templateBusy || !presetDraftPreview} onClick={() => {
               rememberCreate();
-              if (onStartCreate(presetDraftPreview.draft)) {
+              const { templateId, version, digest } = presetSelection.origin ?? {};
+              const templateSource = { templateId, version, digest };
+              if (onStartCreate({ ...presetDraftPreview.draft,
+                ...(validAgentTemplateSource(templateSource) && { templateSource }) })) {
                 setDraftPresetOrigin({ ...presetSelection.origin, skillNames: presetDraftPreview.profile.skills });
                 setPresetSelection(null); setPresetImport(null); setCreationOpen(false); setAssistantOpen(false);
               }
@@ -826,7 +833,7 @@ function AgentRoleSettings({ agent, cards }) {
 }
 
 const EDITABLE_FIELD_LABELS = {
-  name: '名称', description: '职责', managerId: '直属上级', projectName: '项目', positionId: '岗位', skillIds: '技能',
+  name: '名称', description: '职责', managerId: '直属上级', projectName: '项目', positionId: '岗位', skillIds: '技能', templateSource: '模板来源',
   deliverables: '交付内容', color: '画布颜色', cardIds: '负责的业务卡', archiveGrants: '档案目录权限', instructions: 'Agent 指令',
 };
 
@@ -1331,6 +1338,48 @@ function AgentFields({ draft, agents, cards, organizationCatalog, modelDraftStat
   </div>;
 }
 
+function AgentTemplateRevision({ api, draft, savedAgent, skills, busy, onDraftChange }) {
+  const [candidate, setCandidate] = useState(null);
+  const [selected, setSelected] = useState([]);
+  const current = draft.templateSource === undefined ? savedAgent.templateSource : draft.templateSource;
+  const detail = candidate && resolveAgentPresetSkills(candidate.profile.skills, skills, { allowManualSelection: true });
+  const resolvedSkills = detail && [...new Set([...(draft.skillIds ?? []), ...detail.skillIds])];
+  const fields = candidate && [
+    ['description', '职责', candidate.profile.description],
+    ['deliverables', '交付要求', candidate.profile.deliverables],
+    ['instructions', '岗位指令', candidate.profile.instructions],
+    ['skillIds', '匹配技能', resolvedSkills],
+  ].filter(([field, , incoming]) => JSON.stringify(draft[field]) !== JSON.stringify(incoming)
+    && (field !== 'skillIds' || resolvedSkills.length <= MAX_AGENT_SKILLS));
+  return <section className="agent-profile-advanced" aria-label="Agent 模板版本">
+    <p>配置来源：{current ? current.templateId + ' v' + current.version : '手动配置'}</p>
+    <AgentTemplateCatalog api={api} application busy={busy} onPreview={(profile, origin) => {
+      const { templateId, version, digest } = origin;
+      const source = { templateId, version, digest };
+      if (!validAgentTemplateSource(source)) return;
+      setCandidate({ profile, source }); setSelected([]);
+    }} />
+    {candidate && <fieldset>
+      <legend>{candidate.profile.name} · v{candidate.source.version}</legend>
+      <p>选择要带入的字段。保存前可在当前成员核对分工、工具和权限。</p>
+      {fields.map(([field, label, incoming]) => <details key={field}>
+        <summary>{label}</summary>
+        <p>当前：{field === 'skillIds' ? (draft.skillIds ?? []).map(id => skills?.find(skill => skill.id === id)?.name || id).join('、') : (draft[field] || '未填写')}</p>
+        <p>模板：{field === 'skillIds' ? incoming.map(id => skills?.find(skill => skill.id === id)?.name || id).join('、') : (incoming || '未填写')}</p>
+        <label><input type="checkbox" checked={selected.includes(field)} disabled={busy}
+          onChange={event => setSelected(old => event.target.checked ? [...old, field] : old.filter(item => item !== field))} />带入{label}</label>
+      </details>)}
+      {detail.unresolvedSkills.length > 0 && <p>待核对技能：{detail.unresolvedSkills.join('、')}</p>}
+      {resolvedSkills.length > MAX_AGENT_SKILLS && <p>技能超出上限。请在岗位与组织中手动选择。</p>}
+      <button className="button" type="button" disabled={busy || (fields.length > 0 && !selected.length)} onClick={() => {
+        const values = fields.filter(([field]) => selected.includes(field)).map(([field, , value]) => [field, value]);
+        onDraftChange({ ...draft, ...Object.fromEntries(values), templateSource: candidate.source });
+        setCandidate(null);
+      }}>带入模板版本</button>
+    </fieldset>}
+  </section>;
+}
+
 function AgentProfileHistory({ draft, savedAgent, organizationCatalog, busy, draftBlocked, onDraftChange, onUseInstructions, onList, onRead }) {
   const [versions, setVersions] = useState(null);
   const [selectedId, setSelectedId] = useState('');
@@ -1391,7 +1440,7 @@ function AgentProfileHistory({ draft, savedAgent, organizationCatalog, busy, dra
   const restore = () => {
     if (!loaded || busy || request.current || draftBlocked) return;
     try {
-      onDraftChange(applyAgentProfileVersionToDraft(draft, loaded, organizationCatalog));
+      onDraftChange(applyAgentProfileVersionToDraft(draft, loaded, organizationCatalog, savedAgent?.templateSource));
       setError('');
     } catch (reason) {
       const code = reason?.message;
@@ -1437,6 +1486,7 @@ function AgentProfileHistory({ draft, savedAgent, organizationCatalog, busy, dra
     {draftBlocked && <p className="note">请先保存或放弃当前草稿，再使用已保存的版本。</p>}
     {loaded && <section className="agent-profile-history-preview" aria-label="所选保存版本内容">
       <h5>第 {loaded.versionNumber} 版：{loaded.profile.name}</h5>
+      {loaded.profile.templateSource && <p>配置来源：{loaded.profile.templateSource.templateId} v{loaded.profile.templateSource.version}</p>}
       <p>职责：{loaded.profile.description || '未填写'}</p>
       <p>交付内容：{loaded.profile.deliverables || '未填写'}</p>
       <p>岗位：{organizationCatalog?.positions?.find((item) => item.id === loaded.profile.positionId)?.name ?? (loaded.profile.positionId ? `当前不可用（${loaded.profile.positionId}）` : '未配置')}</p>
