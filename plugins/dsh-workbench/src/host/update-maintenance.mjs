@@ -1,6 +1,6 @@
 export const UPDATE_MAINTENANCE_ACTIVE = 'workbench-update-maintenance-active';
 
-export function createUpdateMaintenance({ initialOperationId = null, readPersistentOperation = () => null, hasAutomaticActivity = () => false } = {}) {
+export function createUpdateMaintenance({ initialOperationId = null, readPersistentOperation = () => null, hasAutomaticActivity = () => false, prepareToResume = () => {} } = {}) {
   let operationId = initialOperationId;
   let inFlightActions = 0;
   let inFlightProductActions = 0;
@@ -27,6 +27,7 @@ export function createUpdateMaintenance({ initialOperationId = null, readPersist
       if (!isActive()) return false;
       if (id !== operationId) throw new Error('workbench-update-maintenance-owner-mismatch');
       if (readPersistentOperation()) throw new Error('workbench-live-update-held-by-coordinator');
+      prepareToResume();
       operationId = null;
       return true;
     },

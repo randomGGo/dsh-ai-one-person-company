@@ -17,7 +17,7 @@ import { OrgConfigService } from '../../../../src/main/org/org-service.ts';
 import { SAMPLE_POSITIONS, SAMPLE_SKILLS } from '../../../../src/shared/org-types.ts';
 import { HANDOFF_STATUS, handoffSignature, isValidMetricValue, normalizeCardLink } from '../shared/contracts.mjs';
 import { migrateHandoffCardNullable } from './handoff-card-null-migration.mjs';
-import { WORKBENCH_SCHEMA_DDL } from './store-schema.mjs';
+import { CEO_WORKBENCH_SCHEMA_DDL, WORKBENCH_BASE_SCHEMA_DDL, WORKBENCH_SCHEMA_DDL } from './store-schema.mjs';
 import { normalizeTopicCandidateKey, prepareTopicExploration, publicTopicSourcesMatch, validatePublicTopicSourceUrl } from '../shared/topic-exploration.mjs';
 import { executionPermissionScopeSignature, isUnstartedHandoffExecution, prepareExecutionPermissionScope } from '../shared/execution-permissions.mjs';
 import { createBlockedModelTrial, modelTrialSignature, modelTrialRequestPayload, prepareModelTrial, MODEL_TRIAL_PROMPT, MODEL_TRIAL_PROMPT_ID, MODEL_TRIAL_ROUTE_ASSURANCE } from '../shared/model-trial.mjs';
@@ -715,7 +715,7 @@ function buildRecoveredReworkRuntime(base, { validateActivation }) {
 export class WorkbenchStore {
 
   constructor(stateDir, options = {}) {
-    const { reviewers = new Map(), syntheticExecutionIsolation = () => false, executionScopeProofAdapter = null, osExecutionPlanResolver = null, getOsExecutionEnvironmentEvidence = null, syntheticReadSource = null, modelTrialCapability = null, publicTopicSearchCapability = null, unassignedTargetAttributionCapability = null, syntheticArchiveTempRoot, syntheticArchiveRenameHook = null } = options;
+    const { reviewers = new Map(), syntheticExecutionIsolation = () => false, executionScopeProofAdapter = null, osExecutionPlanResolver = null, getOsExecutionEnvironmentEvidence = null, syntheticReadSource = null, modelTrialCapability = null, publicTopicSearchCapability = null, unassignedTargetAttributionCapability = null, syntheticArchiveTempRoot, syntheticArchiveRenameHook = null, deferCeoStorage = false } = options;
     if (!path.isAbsolute(stateDir)) throw new Error('state-dir-must-be-absolute');
     fs.mkdirSync(stateDir, { recursive: true });
     this.databasePath = path.join(stateDir, 'dsh-workbench.sqlite3');
@@ -738,7 +738,7 @@ export class WorkbenchStore {
       this.db.exec('PRAGMA foreign_keys = ON');
       this.transaction(() => {
         this.db.exec(ORG_DDL);
-        this.db.exec(WORKBENCH_SCHEMA_DDL);
+        this.db.exec(deferCeoStorage ? WORKBENCH_BASE_SCHEMA_DDL : WORKBENCH_SCHEMA_DDL);
       });
     } catch (error) {
       this.db.close();
@@ -761,6 +761,10 @@ export class WorkbenchStore {
       UNION ALL SELECT 1 FROM workbench_agent_subagent_runs WHERE child_session_id=? LIMIT 1`);
     this.org = new OrgConfigService(this.db, { knownProjects: async () => this.listProjectNames() });
   }
+  initializeCeoStorage() {
+    this.transaction(() => this.db.exec(CEO_WORKBENCH_SCHEMA_DDL));
+  }
+
   migrateSchema() {
     const metricSql = this.db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='workbench_metrics'").get()?.sql ?? '';
     if (metricSql.includes("CHECK (source = 'manual')")) {

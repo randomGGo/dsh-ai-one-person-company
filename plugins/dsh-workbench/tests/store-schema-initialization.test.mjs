@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { expect, it } from 'vitest';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { execAtomicSchema } from '../src/host/sqlite-schema-batch.mjs';
+import { createUpdateMaintenance } from '../src/host/update-maintenance.mjs';
 
 it('rolls back base schema creation if an incompatible existing table prevents initialization', () => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-schema-initialization-'));
@@ -76,6 +77,44 @@ it('initializes CEO automation, workspace grants and delivery copies in the same
     expect(reopened.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
   } finally {
     reopened?.close();
+    fs.rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+it('defers the additive CEO schema until the live coordinator releases maintenance and retries atomically', () => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-held-ceo-storage-'));
+  const tables = ['workbench_ceo_goal_automation', 'workbench_ceo_project_workspaces', 'workbench_workflow_delivery_snapshots'];
+  const operationId = 'update-operation';
+  let hold = operationId;
+  let store;
+  try {
+    store = new WorkbenchStore(stateDir, { deferCeoStorage: true });
+    const card = store.saveCard({ title: 'Existing project' });
+    const existingTables = () => store.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")
+      .all().map(row => row.name).filter(name => tables.includes(name));
+    const maintenance = createUpdateMaintenance({
+      initialOperationId: operationId,
+      readPersistentOperation: () => hold,
+      prepareToResume: () => store.initializeCeoStorage(),
+    });
+    expect(existingTables()).toEqual([]);
+    expect(() => maintenance.end(operationId)).toThrow(/held-by-coordinator/u);
+    expect(existingTables()).toEqual([]);
+
+    hold = null;
+    store.db.exec('CREATE INDEX workbench_workflow_delivery_snapshots ON workbench_handoffs(goal)');
+    expect(() => maintenance.end(operationId)).toThrow(/already an index/u);
+    expect(maintenance.isActive()).toBe(true);
+    expect(existingTables()).toEqual([]);
+
+    store.db.exec('DROP INDEX workbench_workflow_delivery_snapshots');
+    expect(maintenance.end(operationId)).toBe(true);
+    expect(maintenance.end(operationId)).toBe(false);
+    expect(existingTables()).toEqual(tables);
+    expect(store.db.prepare('SELECT title FROM workbench_cards WHERE id=?').get(card.id)).toEqual({ title: card.title });
+    expect(store.db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally {
+    store?.close();
     fs.rmSync(stateDir, { recursive: true, force: true });
   }
 });

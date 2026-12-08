@@ -2,8 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { inspectRequiredFiles } from './workflow-file-delivery.mjs';
 
 export function createWorkflowDeliverySnapshots(store) {
-  const insert = store.db.prepare('INSERT INTO workbench_workflow_delivery_snapshots VALUES (?,?,?,?)');
-  const find = store.db.prepare('SELECT files_json FROM workbench_workflow_delivery_snapshots WHERE id=? AND source_handoff_id=? AND binding_json=?');
   const bindingOf = ({ rootHandoffId, stepId, sourceHandoffId, sourceSessionId, sourceRequestId, attempt, resultDigest }) =>
     JSON.stringify([rootHandoffId, stepId, sourceHandoffId, sourceSessionId, sourceRequestId, attempt, resultDigest]);
   const digestOf = text => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -18,13 +16,15 @@ export function createWorkflowDeliverySnapshots(store) {
     const files = inspection.captured;
     if (!files?.every(file => typeof file.preview === 'string' && digestOf(file.preview) === file.digest)) return null;
     const id = randomUUID();
-    insert.run(id, binding.sourceHandoffId, bindingOf(binding), JSON.stringify(files));
+    store.db.prepare('INSERT INTO workbench_workflow_delivery_snapshots VALUES (?,?,?,?)')
+      .run(id, binding.sourceHandoffId, bindingOf(binding), JSON.stringify(files));
     return { snapshotId: id };
   }
 
   function read(binding, file) {
     if (!binding.snapshotId || typeof binding.sourceHandoffId !== 'string') return null;
-    const row = find.get(binding.snapshotId, binding.sourceHandoffId, bindingOf(binding));
+    const row = store.db.prepare('SELECT files_json FROM workbench_workflow_delivery_snapshots WHERE id=? AND source_handoff_id=? AND binding_json=?')
+      .get(binding.snapshotId, binding.sourceHandoffId, bindingOf(binding));
     const artifact = row && JSON.parse(row.files_json).find(item => item.path === file);
     return artifact?.status === 'verified' && typeof artifact.preview === 'string'
       && digestOf(artifact.preview) === artifact.digest ? artifact : null;

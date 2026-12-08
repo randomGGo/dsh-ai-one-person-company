@@ -17,14 +17,16 @@ function staffingSkillNames(agent, skills) {
 export function createCeoGoalAutomation({
   store, goalWorkflow, readPlan, prepare, apply, resolveRoute, start, isReady, nativeAuthorization, continuation, getWorkspaceSelection,
 }) {
-  const find = store.db.prepare('SELECT * FROM workbench_ceo_goal_automation WHERE target_id=?');
+  const find = targetId => store.db.prepare('SELECT * FROM workbench_ceo_goal_automation WHERE target_id=?').get(targetId);
   const previousPlan = store.db.prepare('SELECT previous_handoff_id FROM workbench_ceo_goal_plans WHERE target_id=?');
   const workflowReviews = store.db.prepare(`SELECT review_handoff_id,step_id,attempt,review_round
     FROM workbench_goal_workflow_reviews WHERE root_handoff_id=? ORDER BY attempt,review_round`);
   const workflowCollections = store.db.prepare(`SELECT task_handoff_id,step_id,attempt
     FROM workbench_goal_workflow_collections WHERE root_handoff_id=? ORDER BY attempt`);
-  const findByHandoff = store.db.prepare('SELECT target_id FROM workbench_ceo_goal_automation WHERE plan_handoff_id=? OR staff_handoff_id=?');
-  const markPaused = store.db.prepare('UPDATE workbench_ceo_goal_automation SET pause_reason=? WHERE target_id=?');
+  const findByHandoff = handoffId => store.db.prepare('SELECT target_id FROM workbench_ceo_goal_automation WHERE plan_handoff_id=? OR staff_handoff_id=?')
+    .get(handoffId, handoffId);
+  const markPaused = (reason, targetId) => store.db.prepare('UPDATE workbench_ceo_goal_automation SET pause_reason=? WHERE target_id=?')
+    .run(reason, targetId);
   const advancing = new Map();
   const beginning = new Map();
 
@@ -73,7 +75,7 @@ export function createCeoGoalAutomation({
   }
 
   function read(targetId, state = readPlan(targetId)) {
-    const row = find.get(targetId);
+    const row = find(targetId);
     if (!row || state.handoffId && state.handoffId !== row.plan_handoff_id) return state;
     const planTask = store.getHandoff(row.plan_handoff_id);
     const staffingProgress = progress(row.staff_handoff_id);
@@ -135,7 +137,7 @@ export function createCeoGoalAutomation({
   }
 
   function decisionHeld(targetId, state) {
-    const row = find.get(targetId);
+    const row = find(targetId);
     if (!row) return false;
     if (['execution-boundary', 'owner-declined'].includes(row.pause_reason)) return true;
     const current = state ?? readPlan(targetId);
@@ -145,13 +147,13 @@ export function createCeoGoalAutomation({
   function declineDecision({ targetId, handoffId, proposalDigest }) {
     return store.transaction(() => {
       const state = readPlan(targetId);
-      const row = find.get(targetId);
+      const row = find(targetId);
       if (!proposalDigest || !row || state.handoffId !== handoffId || row.plan_handoff_id !== handoffId
         || state.proposalDigest !== proposalDigest || !['ready', 'question', 'clarification', 'stale'].includes(state.status)) {
         throw new Error('ceo-plan-stale');
       }
       if (!decisionHeld(targetId, state)) throw new Error('ceo-plan-decision-unavailable');
-      if (row.pause_reason !== 'owner-declined') markPaused.run('owner-declined', targetId);
+      if (row.pause_reason !== 'owner-declined') markPaused('owner-declined', targetId);
       return read(targetId, state);
     });
   }
@@ -164,7 +166,7 @@ export function createCeoGoalAutomation({
     const task = store.getHandoff(handoffId);
     if (task?.execution.status !== 'pending') return;
     const preview = await nativeAuthorization.preview({ handoffId });
-    const live = find.get(targetId);
+    const live = find(targetId);
     if (live?.plan_handoff_id !== row.plan_handoff_id || live.pause_reason || live.expires_at <= Date.now()
       || !matchesRoute(live, preview)) {
       throw new Error('model-scope-changed');
@@ -192,7 +194,7 @@ export function createCeoGoalAutomation({
     const hr = [...agents.values()].find(agent => agent.roleLabel === '人力资源' && agent.projectName === null && agent.status === 'enabled');
     if (!hr) return null;
     return store.transaction(() => {
-      const existing = find.get(row.target_id)?.staff_handoff_id;
+      const existing = find(row.target_id)?.staff_handoff_id;
       if (existing) return existing;
       const { skills } = store.getOrganizationCatalog();
       const candidates = state.scope.members.filter(agent => {
@@ -232,7 +234,7 @@ export function createCeoGoalAutomation({
       : !reviewer ? 'independent-reviewer-required' : null;
     const receipt = newAssignment ? apply({ targetId, handoffId: state.handoffId, proposalDigest: state.proposalDigest,
       plan: { ...state.proposal, ownerId } }, true, reviewer?.id ?? null) : state.receipt;
-    if (reason) { markPaused.run(reason, targetId); return; }
+    if (reason) { markPaused(reason, targetId); return; }
     if (continuation.get(receipt.handoffId)) return;
     const committed = goalWorkflow.get(receipt.handoffId);
     const assigneeAgentIds = Object.fromEntries(committed.steps.map(step => [step.id, ownerId]));
@@ -241,21 +243,21 @@ export function createCeoGoalAutomation({
       rememberedWorkspaceScopeId: workspace?.scopeId ?? null };
     const preview = await continuation.preview(receipt.handoffId, input);
     if (Object.values(preview.participants).some(participant => !matchesRoute(row, participant))) {
-      markPaused.run('model-scope-changed', targetId);
+      markPaused('model-scope-changed', targetId);
       return;
     }
-    if (row.expires_at <= Date.now() || find.get(targetId)?.pause_reason) return;
+    if (row.expires_at <= Date.now() || find(targetId)?.pause_reason) return;
     const verifyIssueScope = () => !workspace || getWorkspaceSelection(projectIdentity)?.scopeId === workspace.scopeId;
-    if (!verifyIssueScope()) { markPaused.run('needs-file-workspace', targetId); return; }
+    if (!verifyIssueScope()) { markPaused('needs-file-workspace', targetId); return; }
     await continuation.issue({ ...input, expectedPreviewDigest: preview.previewDigest,
       expiresAt: Math.min(row.expires_at, workspace?.expiresAt ?? row.expires_at),
       maxDispatches: preview.maxDispatches, maxModelRequests, verifyIssueScope });
   }
 
   async function drive(targetId) {
-    const row = find.get(targetId);
+    const row = find(targetId);
     if (!row || row.pause_reason) return;
-    if (row.expires_at <= Date.now()) { markPaused.run('model-scope-changed', targetId); return; }
+    if (row.expires_at <= Date.now()) { markPaused('model-scope-changed', targetId); return; }
     const state = readPlan(targetId);
     if (state.status === 'prepared') {
       await startTextStage(targetId, row, row.plan_handoff_id);
@@ -269,8 +271,8 @@ export function createCeoGoalAutomation({
       const goal = store.getUnassignedTarget(targetId).goal;
       const routing = store.getHandoff(row.plan_handoff_id)?.snapshot.ceoPlanScope?.routing;
       const workspaceNeeded = Boolean(routing?.needsWorkspace || committed.steps.some(step => step.executionKind === 'file_write'));
-      if (ceoGoalRequiresDecision(goal)) { markPaused.run('execution-boundary', targetId); return; }
-      if (routing?.requiresVideoOutput) { markPaused.run('video-output-unavailable', targetId); return; }
+      if (ceoGoalRequiresDecision(goal)) { markPaused('execution-boundary', targetId); return; }
+      if (routing?.requiresVideoOutput) { markPaused('video-output-unavailable', targetId); return; }
       await progressWorkflow(row, state, ownerId, store.getCard(state.receipt.cardId)?.projectName, workspaceNeeded);
       return;
     }
@@ -278,12 +280,12 @@ export function createCeoGoalAutomation({
     const goal = store.getUnassignedTarget(targetId).goal;
     if (['ready', 'question', 'clarification'].includes(state.status)
       && (ceoGoalRequiresDecision(goal) || state.status === 'question' && state.proposal.decision)) {
-      markPaused.run('execution-boundary', targetId);
+      markPaused('execution-boundary', targetId);
       return;
     }
     if (state.proposal?.businessConflict && canRetryCeoBusiness(state)) {
       const retried = replacePlan(targetId, row.plan_handoff_id, '');
-      await startTextStage(targetId, find.get(targetId), retried.handoffId);
+      await startTextStage(targetId, find(targetId), retried.handoffId);
       return;
     }
     if (state.status !== 'ready') return;
@@ -296,35 +298,35 @@ export function createCeoGoalAutomation({
     if (!state.staffedOwnerId && (proposal.missingRole || !canAssignCardAgent(proposedOwner, projectName)
       || !canExecuteCeoSpecialty(proposedOwner, scope.routing))) {
       const staffId = makeStaffingTask(row, state, projectName);
-      if (!staffId) { markPaused.run('staffing-unavailable', targetId); return; }
+      if (!staffId) { markPaused('staffing-unavailable', targetId); return; }
       const staffTask = store.getHandoff(staffId);
       if (staffTask.execution.status === 'pending') { await startTextStage(targetId, row, staffId); return; }
       if (['queued', 'starting', 'running'].includes(staffTask.execution.status)) return;
-      if (scope.routing?.requiresVideoOutput) { markPaused.run('video-output-unavailable', targetId); return; }
+      if (scope.routing?.requiresVideoOutput) { markPaused('video-output-unavailable', targetId); return; }
       const advice = staffTask.execution.status === 'completed' && parseStaffingResult(staffTask.execution.result?.summary);
       const candidate = staffTask.snapshot.ceoStaffingScope.candidates.find(agent => agent.id === advice?.agentId);
       const current = candidate && store.getEnabledAgentProfile(candidate.id);
       if (!candidate || !canAssignCardAgent(current, projectName) || candidate.roleLabel !== current.roleLabel
         || candidate.projectName !== current.projectName || !canExecuteCeoSpecialty(current, scope.routing)) {
-        markPaused.run(advice?.agentId === null ? 'staffing-no-match' : 'staffing-unavailable', targetId);
+        markPaused(advice?.agentId === null ? 'staffing-no-match' : 'staffing-unavailable', targetId);
         return;
       }
       if (candidate.skillNames?.length) {
         const liveSkills = staffingSkillNames(current, store.getOrganizationCatalog().skills);
         if (candidate.skillNames.some(name => !liveSkills.includes(name))) {
-          markPaused.run('staffing-scope-changed', targetId);
+          markPaused('staffing-scope-changed', targetId);
           return;
         }
       }
       ownerId = current.id;
     }
-    if (scope.routing?.requiresVideoOutput) { markPaused.run('video-output-unavailable', targetId); return; }
+    if (scope.routing?.requiresVideoOutput) { markPaused('video-output-unavailable', targetId); return; }
     const perStep = minimumRoutineStepRequests(workspaceNeeded);
     if (!row.staff_handoff_id && !state.staffedOwnerId && !scope.businessRetry && !scope.budgetRetry && !ceoGoalRequiresSeparateSteps(goal)
       && proposal.steps.length * perStep > ROUTINE_MODEL_REQUESTS) {
       const maxReplannedSteps = Math.floor((ROUTINE_MODEL_REQUESTS - 1) / perStep);
       const retried = replacePlan(targetId, row.plan_handoff_id, scope.clarification, maxReplannedSteps);
-      await startTextStage(targetId, find.get(targetId), retried.handoffId);
+      await startTextStage(targetId, find(targetId), retried.handoffId);
       return;
     }
     await progressWorkflow(row, state, ownerId, projectName, workspaceNeeded);
@@ -334,7 +336,7 @@ export function createCeoGoalAutomation({
     if (advancing.has(targetId)) return advancing.get(targetId);
     const operation = drive(targetId).catch(error => {
       const reason = error?.message;
-      markPaused.run(['model-scope-changed', 'needs-file-workspace', 'ceo-plan-business-changed'].includes(reason) ? reason : 'progress-unconfirmed', targetId);
+      markPaused(['model-scope-changed', 'needs-file-workspace', 'ceo-plan-business-changed'].includes(reason) ? reason : 'progress-unconfirmed', targetId);
     }).finally(() => { advancing.delete(targetId); });
     advancing.set(targetId, operation);
     return operation;
@@ -351,7 +353,7 @@ export function createCeoGoalAutomation({
   }
 
   async function retryBusiness(targetId, previousHandoffId, clarification) {
-    const row = find.get(targetId);
+    const row = find(targetId);
     if (!row) throw new Error('ceo-plan-retry-unavailable');
     if (row.plan_handoff_id !== previousHandoffId) return read(targetId);
     const state = readPlan(targetId);
@@ -364,13 +366,13 @@ export function createCeoGoalAutomation({
     return read(targetId);
   }
   async function beginOnce(targetId) {
-    if (find.get(targetId)) { await advance(targetId); return read(targetId); }
+    if (find(targetId)) { await advance(targetId); return read(targetId); }
     if (readPlan(targetId).status !== 'idle') return read(targetId);
     if (!isReady()) throw new Error('native-not-ready');
     const route = await resolveRoute(DEFAULT_CEO_AGENT_ID);
     if (!route?.provider || !route.model) throw new Error('native-not-ready');
     store.transaction(() => {
-      if (find.get(targetId) || readPlan(targetId).status !== 'idle') return;
+      if (find(targetId) || readPlan(targetId).status !== 'idle') return;
       const state = prepare({ targetId }, true);
       if (state.status !== 'prepared') throw new Error('ceo-plan-start-unavailable');
       store.db.prepare(`INSERT INTO workbench_ceo_goal_automation
@@ -391,23 +393,23 @@ export function createCeoGoalAutomation({
   }
 
   async function onTerminal(handoffId) {
-    const targetId = findByHandoff.get(handoffId, handoffId)?.target_id;
+    const targetId = findByHandoff(handoffId)?.target_id;
     if (!targetId) return;
     await advancing.get(targetId);
     await advance(targetId);
   }
 
   function isCurrentStaffing(handoffId) {
-    const targetId = findByHandoff.get(handoffId, handoffId)?.target_id;
-    const row = targetId && find.get(targetId);
+    const targetId = findByHandoff(handoffId)?.target_id;
+    const row = targetId && find(targetId);
     return Boolean(row?.staff_handoff_id === handoffId && !row.pause_reason && row.expires_at > Date.now()
       && readPlan(targetId).handoffId === row.plan_handoff_id && readPlan(targetId).status === 'ready');
   }
 
   async function resumeStaffing(targetId) {
-    const row = find.get(targetId);
+    const row = find(targetId);
     if (row?.pause_reason === 'staffing-no-match' && row.expires_at > Date.now()) {
-      markPaused.run(null, targetId);
+      markPaused(null, targetId);
       await advance(targetId);
     }
   }

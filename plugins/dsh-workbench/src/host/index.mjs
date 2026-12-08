@@ -57,7 +57,7 @@ export async function apply(ctx) {
     reviewers = new Map();
     console.warn('[dsh-workbench] invalid independent reviewer public-key configuration; independent review is disabled');
   }
-  const store = new WorkbenchStore(stateDir, { reviewers });
+  const store = new WorkbenchStore(stateDir, { reviewers, deferCeoStorage: Boolean(initialMaintenanceId) });
   const runtimeDir = process.argv[2];
   const provider = createMxcFixedContractProvider({ runtimeDir, stateDir, runnerPolicySignature: OS_RUNNER_POLICY_SIGNATURE });
   const osRunner = createOsIsolationRunner({
@@ -215,6 +215,8 @@ export async function apply(ctx) {
       agentRegistry: ctx.agents, getService: (name) => ctx.get(name) });
     const maintenance = createUpdateMaintenance({ initialOperationId: readLiveUpdateHold(stateDir),
       readPersistentOperation: () => readLiveUpdateHold(stateDir),
+      // The old coordinator verifies the base schema before it releases maintenance.
+      prepareToResume: initialMaintenanceId ? () => store.initializeCeoStorage() : undefined,
       hasAutomaticActivity: () => product?.hasPendingAutomation?.() || hasEnabledWorkbenchAutomation(store.db) });
     product = await createDesktopProduct({ store, stateDir, resolveRuntimePackage: loadRuntimePackage,
       getModelCatalog, scopedRunners, agentRegistry: ctx.agents, defineTool: toolsRuntime.defineTool, hasNativeToolScope,
