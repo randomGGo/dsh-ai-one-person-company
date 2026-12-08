@@ -2695,16 +2695,22 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setDeskArchiveGoalRevision(value => value + 1);
   };
 
-  const beginSavedCeoGoal = (target) => {
-    if (typeof adapter.beginCeoGoal === 'function') {
-      void adapter.beginCeoGoal({ targetId: target.id }).then((plan) => {
-        if (adapter !== currentSaveAdapter.current) return;
-        setWorkspace((old) => ({ ...old, unassignedTargets: old.unassignedTargets.map((item) =>
-          item.id === target.id ? { ...item, ceoGoalProgress: plan } : item) }));
-      }).catch(() => {
-        if (adapter === currentSaveAdapter.current) setMessage('目标已保存。CEO 暂未开始处理，请在待办中核对方案进度。');
-      });
+  const beginSavedCeoGoal = async (target) => {
+    if (typeof adapter.beginCeoGoal !== 'function') return;
+    const input = { targetId: target.id };
+    let plan;
+    try { plan = await readWithDeadline(() => adapter.beginCeoGoal(input)); }
+    catch {
+      if (adapter !== currentSaveAdapter.current) return;
+      plan = await readWithDeadline(() => adapter.getCeoGoalPlan(input)).catch(() => null);
     }
+    if (adapter !== currentSaveAdapter.current) return;
+    if (!plan || plan.status === 'idle') {
+      setMessage('目标已保存。可打开原交办查看进度或请 CEO 自动安排。');
+      return;
+    }
+    setWorkspace((old) => ({ ...old, unassignedTargets: old.unassignedTargets.map((item) =>
+      item.id === target.id ? { ...item, ceoGoalProgress: plan } : item) }));
   };
 
   const saveCeoGoal = () => run(async () => {
@@ -2719,7 +2725,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     if (saved) {
       finishCeoGoal(saved.target, ceoGoalSaveButton);
       setMessage('已交给 CEO，正在判断业务归属并安排任务。');
-      beginSavedCeoGoal(saved.target);
+      void beginSavedCeoGoal(saved.target);
     }
   }, undefined, (error) => setCeoGoalSaveFeedback({
     canCheck: true,
@@ -2742,7 +2748,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       unassignedTargets: [target, ...old.unassignedTargets.filter(item => item.id !== target.id)],
     }));
     finishCeoGoal(target, ceoGoalCheckButton);
-    beginSavedCeoGoal(target);
+    void beginSavedCeoGoal(target);
   }, undefined, () => setCeoGoalSaveFeedback({ canCheck: true, error: '暂时无法核对本次目标。可再次核对，或按原内容重试。' }));
 
   const persistUnassignedTargetCard = async (target, draft, newCard, shouldFocus) => {

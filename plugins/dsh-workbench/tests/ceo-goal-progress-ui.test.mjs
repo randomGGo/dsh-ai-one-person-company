@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 import { it } from 'vitest';
 
-async function withPlanPage(contents, run, { clock = false } = {}) {
+async function withPlanPage(contents, run, { clock = false, secure = false } = {}) {
   const { outputFiles } = await build({
     stdin: {
       contents,
@@ -18,13 +18,79 @@ async function withPlanPage(contents, run, { clock = false } = {}) {
   try {
     const page = await browser.newPage();
     if (clock) await page.clock.install();
-    await page.setContent('<div id="root"></div>');
+    const html = '<div id="root"></div>';
+    if (secure) {
+      const url = 'https://ceo-progress-fixture.test/';
+      await page.route('**/*', route => route.request().url() === url
+        ? route.fulfill({ contentType: 'text/html', body: html }) : route.abort());
+      await page.goto(url);
+    } else await page.setContent(html);
     await page.addScriptTag({ content: outputFiles[0].text });
     await run(page);
   } finally {
     await browser.close();
   }
 }
+
+it('starts automatic arrangement on the same saved idle target with one action and reconciles a lost reply', async () => {
+  await withPlanPage(`
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { CeoGoalPlan } from './CeoGoalPlan.jsx';
+    let current = { status: 'idle' };
+    window.starts = [];
+    const adapter = { getCeoGoalPlan: async () => current,
+      beginCeoGoal: async ({ targetId }) => {
+        window.starts.push(targetId);
+        current = { status: 'working', handoffId: 'ceo-task', progress: { phase: 'running', agentName: 'CEO Agent' } };
+        throw new Error('synthetic lost reply');
+      } };
+    createRoot(document.getElementById('root')).render(<CeoGoalPlan adapter={adapter}
+      target={{ id: 'original-target', goal: '原来的交办目标' }} agents={[]} busy={false} canRequest={true}
+      onDraftChange={() => {}} onApplied={() => {}} />);
+  `, async page => {
+    await page.getByRole('button', { name: '请 CEO 自动安排', exact: true }).click({ timeout: 1500 });
+    await page.getByRole('region', { name: 'CEO 拟案进度' }).getByText(/CEO Agent/u).waitFor({ timeout: 1500 });
+    await page.waitForFunction(() => JSON.stringify(window.starts) === JSON.stringify(['original-target']));
+    if (await page.getByRole('button', { name: '授权并请 CEO 拟方案' }).count()) throw new Error('Unexpected manual authorization');
+  });
+});
+
+it('reads the original automatic planning state when the first submission loses its start reply', async () => {
+  await withPlanPage(`
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { Workbench } from './Workbench.jsx';
+    import { createFixtureAdapter } from '../preview/fixture.mjs';
+    const fixture = createFixtureAdapter();
+    let state = { status: 'idle' };
+    window.calls = [];
+    const adapter = { ...fixture,
+      getWorkspace: async () => ({ ...await fixture.getWorkspace(), ceoGoalPlanningCapability: true, unassignedTargetHandoffCapability: true }),
+      getGenericArchiveState: async () => ({ status: 'unbound' }),
+      getCeoGoalPlan: async ({ targetId }) => { window.calls.push(['read', targetId]); return state; },
+      beginCeoGoal: async ({ targetId }) => {
+        window.calls.push(['begin', targetId]);
+        await new Promise(resolve => { window.dropStartReply = resolve; });
+        state = { status: 'working', handoffId: 'original-ceo-task', progress: { phase: 'running', agentName: 'CEO Agent' } };
+        throw new Error('synthetic lost reply');
+      } };
+    createRoot(document.getElementById('root')).render(<Workbench adapter={adapter} />);
+  `, async page => {
+    page.setDefaultTimeout(2500);
+    const desk = page.getByRole('region', { name: '交办目标', exact: true });
+    const navigation = page.getByRole('navigation', { name: '工作台主导航' });
+    await navigation.getByRole('button', { name: /^交办/u }).click();
+    await desk.getByRole('textbox', { name: '交办目标', exact: true }).fill('整理公开样例编号的校验说明');
+    await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
+    await page.getByRole('button', { name: '请 CEO 自动安排', exact: true }).waitFor();
+    await page.evaluate(() => window.dropStartReply());
+    await page.getByRole('region', { name: 'CEO 拟案进度', exact: true }).getByText(/CEO Agent/u).waitFor({ timeout: 2000 });
+    const calls = await page.evaluate(() => window.calls);
+    const starts = calls.filter(([kind]) => kind === 'begin');
+    if (starts.length !== 1 || calls.some(([, id]) => id !== starts[0][1])) throw new Error('A different target or duplicate start was used');
+  }, { secure: true });
+}, 15_000);
 
 it('keeps progress visible after a status check and opens the linked DSH session', async () => {
   await withPlanPage(`
