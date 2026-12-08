@@ -279,6 +279,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const returningTarget = useRef(null);
   const returningEntry = useRef(null);
   const originalTaskButton = useRef(null);
+  const taskSourceDisclosure = useRef(null);
   const taskArchiveHeading = useRef(null);
   const taskArchiveToFocus = useRef(null);
   const moreArchiveEntries = useRef(null);
@@ -488,7 +489,8 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const originalFile = file?.path === selectedPath && <pre tabIndex={0} aria-label="档案文件正文">{file.content}</pre>;
   const openOriginalTask = file?.path === selectedPath && file.task && onOpenTask &&
     <button className="button" type="button" ref={originalTaskButton} disabled={busy || pending}
-      onClick={event => onOpenTask(file.task, { path: file.path, sourceFiles, originalOpen, restoreTaskAction: true }, event.currentTarget)}>
+      onClick={event => onOpenTask(file.task, { path: file.path, sourceFiles,
+        originalOpen: taskSourceDisclosure.current?.open ?? originalOpen, restoreTaskAction: true }, event.currentTarget)}>
       打开原任务</button>;
   const filePreview = <>
     {previewIssue && <p className="notice notice-error" role="alert">{previewIssue}</p>}
@@ -544,7 +546,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
           {observationRecords.map(line => <li key={line}>{line.slice(2)}</li>)}
         </ul>
       </>}
-      <details key={selectedPath + '-source'} open={taskSummary ? originalOpen : undefined}
+      <details key={selectedPath + '-source'} ref={taskSummary ? taskSourceDisclosure : null} open={taskSummary ? originalOpen : undefined}
         onToggle={taskSummary ? event => setOriginalOpen(event.currentTarget.open) : undefined}>
         <summary>查看档案原文</summary>
         {originalFile}

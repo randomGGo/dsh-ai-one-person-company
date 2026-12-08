@@ -1439,6 +1439,37 @@ describe('workbench bootstrap and archive navigation', () => {
     } finally { await returningDesk.close(); }
   }, 18_000);
 
+  it('restores the current archive disclosure when opening the original task immediately', async () => {
+    const desk = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
+    try {
+      const fixtureUrl = 'https://archive-fixture.test/return';
+      await desk.route('**/*', route => route.request().url() === fixtureUrl
+        ? route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }) : route.abort());
+      await desk.goto(fixtureUrl);
+      for (const file of ['workbench.css', 'interface.css', 'assignment-desk.css']) {
+        await desk.addStyleTag({ content: fs.readFileSync(path.join(client, file), 'utf8') });
+      }
+      await desk.evaluate(() => { window.assignmentDesk = true; window.longArchiveList = true; });
+      await desk.addScriptTag({ content: bundle });
+      await desk.evaluate(() => window.mount());
+      await desk.getByText('查看通用协作档案', { exact: true }).press('Enter');
+      await desk.getByRole('combobox', { name: '档案文件' }).selectOption('02-任务档案/accepted-hash.md');
+      const source = desk.locator('summary').filter({ hasText: /^查看档案原文$/u });
+      const original = desk.getByRole('button', { name: '打开原任务', exact: true });
+      const content = desk.getByLabel('档案文件正文');
+      await source.waitFor();
+      for (const open of [true, false]) {
+        await source.evaluate((summary, action) => {
+          summary.click();
+          action.click();
+        }, await original.elementHandle());
+        await desk.getByRole('button', { name: '返回任务档案', exact: true }).press('Enter');
+        await original.and(desk.locator(':focus')).waitFor();
+        await content.waitFor({ state: open ? 'visible' : 'hidden', timeout: 1500 });
+      }
+    } finally { await desk.close(); }
+  });
+
   it('keeps a task archive open when the bound task cannot be read', async () => {
     const archiveScope = await browser.newPage({ viewport: { width: 720, height: 690 }, serviceWorkers: 'block' });
     try {
