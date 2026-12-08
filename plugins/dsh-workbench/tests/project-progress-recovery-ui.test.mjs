@@ -13,6 +13,15 @@ const fixtures = `
   import { createFixtureAdapter } from '../preview/fixture.mjs';
   const adapter = createFixtureAdapter();
   adapter.sharedBridge = Boolean(window.projectStatusFixtures);
+  if (window.projectStatusFixtures === 'source') {
+    adapter.operationsTrial = true;
+    adapter.listOperationsAttentionVisibility = async () => [];
+    adapter.listOperatingSourceAttention = async () => [{ id: 'source-review', cardId: 'fixture-card-1', source: 'github',
+      severity: 'red', reason: 'github-project-traffic-access-denied', projectName: '内容运营试验', startedAt: '2026-11-30T10:00:00Z' }];
+    adapter.listOperatingProjects = async () => [{ cardId: 'fixture-card-1', capabilities: [{ capability: 'github', version: 2 }] }];
+    adapter.getGitHubProjectBinding = async () => null;
+    adapter.listGitHubProjectSources = async () => [];
+  }
   const read = adapter.getWorkspace;
   const save = adapter.saveProjectProgress;
   window.progressWrites = [];
@@ -23,7 +32,11 @@ const fixtures = `
   adapter.getWorkspace = async () => {
     if (window.progressReadOffline) throw Error('fixture read failed');
     const data = await read();
-    if (!window.projectStatusFixtures) return data;
+    if (!window.projectStatusFixtures || window.projectStatusFixtures === 'source') return data;
+    if (window.projectStatusFixtures === 'brief') return { ...data, reviewRequests: [{
+      id: 'brief-user-review', handoffId: 'fixture-handoff-completed-user-review', status: 'pending_user', risk: 'important',
+      rationale: '合成待验收记录', createdAt: '2026-11-03T11:00:00Z', resultBinding: 'current',
+    }] };
     if (window.projectStatusFixtures === 'card-return') {
       const base = data.handoffs[0];
       const card = { ...data.cards.find(card => card.id === base.cardId), title: '隔离交办返位卡', projectName: '隔离交办返位项目' };
@@ -85,12 +98,12 @@ async function withProjectView(test, projectStatusFixtures = false) {
     const page = await browser.newPage({ viewport: { width: 1000, height: 640 }, serviceWorkers: 'block' });
     page.setDefaultTimeout(3000);
     await page.route('**/*', route => route.abort());
-    await page.clock.install();
+    await page.clock.install({ time: new Date('2026-12-01T12:00:00Z') });
     await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{height:100%;margin:0}</style><div id="root"></div>');
     await page.addStyleTag({ content: styles });
     await page.evaluate(value => { window.projectStatusFixtures = value; }, projectStatusFixtures);
     await page.addScriptTag({ content: bundle });
-    await page.getByRole('group', { name: '总览视图' }).getByRole('button', { name: '项目总览', exact: true }).press('Enter');
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '项目总览', exact: true }).press('Enter');
     await test(page);
   } finally { await browser.close(); }
 }
@@ -198,6 +211,43 @@ it('opens actionable project counts across all dates and returns to the original
   expect(await failed.getAttribute('aria-pressed')).toBe('false');
 }, true), 20_000);
 
+it('opens the priority task and latest evidence directly from a project brief', () => withProjectView(async page => {
+  const project = page.locator('.overview-project').filter({ has: page.getByRole('heading', { name: '内容运营试验', exact: true }) });
+  const brief = project.getByRole('region', { name: '内容运营试验项目简报' });
+  await brief.getByText(/待处理/).waitFor();
+  await brief.getByText(/待你验收.*复核内容互动记录/).waitFor();
+  const task = brief.getByRole('button', { name: '打开待办' });
+  await task.press('Enter');
+  const detail = page.locator('.detail-panel');
+  await detail.getByRole('heading', { name: '复核内容互动记录', exact: true }).waitFor();
+  await detail.getByRole('region', { name: '成果与验收', exact: true }).getByText(/发布说明清单已整理/).waitFor();
+  await page.getByRole('button', { name: '返回项目周期', exact: true }).press('Enter');
+  await expect.poll(() => task.evaluate(button => button === document.activeElement)).toBe(true);
+
+  const evidence = brief.getByRole('button', { name: '查看成果证据' });
+  await evidence.press('Enter');
+  const review = detail.getByRole('region', { name: '成果与验收', exact: true });
+  await review.getByText(/合成记录：本期增加 1,280 次播放。/).waitFor();
+  await expect.poll(() => review.evaluate(element => element === document.activeElement || element.contains(document.activeElement))).toBe(true);
+  await page.getByRole('button', { name: '返回项目周期', exact: true }).press('Enter');
+  await expect.poll(() => evidence.evaluate(button => button === document.activeElement)).toBe(true);
+}, 'brief'), 20_000);
+
+it('opens the matching source issue from important information and reaches the original module', () => withProjectView(async page => {
+  const nav = page.getByRole('navigation', { name: '工作台主导航' });
+  await nav.getByRole('button', { name: '交办', exact: true }).press('Enter');
+  const warning = page.getByRole('region', { name: '重要信息', exact: true });
+  await warning.getByRole('button', { name: '打开原项目', exact: true }).press('Enter');
+  const issue = page.locator('[data-operating-card="fixture-card-1"] [data-issue-id="source-review"]');
+  const detail = issue.getByText('查看影响和处理方法', { exact: true });
+  await detail.and(page.locator(':focus')).waitFor();
+  await issue.getByText(/核对 GitHub CLI 登录账号/).last().waitFor();
+  await issue.getByRole('button', { name: /定位GitHub处理入口/ }).press('Enter');
+  const source = page.locator('[data-operating-card="fixture-card-1"] [data-operating-source="github"]');
+  await source.and(page.locator(':focus')).waitFor();
+  await source.getByRole('region', { name: 'GitHub 项目观察', exact: true }).waitFor();
+}, 'source'), 20_000);
+
 it('explicitly retries the original project input after a read finds no matching write', () => withProjectEditor(async ({ page, form, checkDate, submit }) => {
   await checkDate.fill('2026-12-03');
   await page.evaluate(() => { window.progressHold = 'not-committed'; });
@@ -303,7 +353,7 @@ it('keeps a return path when a refreshed task leaves the project filter', () => 
 }, true), 20_000);
 
 it('never returns focus to a replacement task on the same card', () => withProjectView(async (page) => {
-  const navigation = page.getByRole('group', { name: '总览视图', exact: true });
+  const navigation = page.getByRole('navigation', { name: '工作台主导航' });
   const refresh = page.getByRole('button', { name: '刷新工作台', exact: true });
   const back = page.getByRole('button', { name: '返回业务卡', exact: true });
   const refreshWith = async state => {
@@ -315,7 +365,8 @@ it('never returns focus to a replacement task on the same card', () => withProje
     ['卡片列表', '查找卡片', '隔离交办返位卡'],
     ['项目总览', '查找项目', '隔离交办返位项目'],
   ]) {
-    await navigation.getByRole('button', { name: view, exact: true }).press('Enter');
+    const scope = view === '卡片列表' ? page : navigation;
+    await scope.getByRole('button', { name: view, exact: true }).press('Enter');
     await refreshWith(null);
     const search = page.getByRole('searchbox', { name: searchName, exact: true });
     await search.fill(query);

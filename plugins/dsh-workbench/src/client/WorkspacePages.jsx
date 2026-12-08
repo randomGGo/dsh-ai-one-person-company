@@ -235,7 +235,7 @@ function OverviewTaskReturnNotice({ task, cards, handoffs, displayGoals, busy, e
 }
 
 export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus, onOperatingFocusHandled, onOperatingProjectSaved, onOperatingHandoff, renderOperatingProject, cards, starterCardIds, agents, handoffs, displayGoals, projectProgress = [], activeWorkflowByTask, completedDeliveryByTask,
-  pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {},
+  pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, reviewRequests = EMPTY_TODO_RECORDS, busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {},
   cycleViews = {}, onCycleViewChange, executionStatus, statusForTask = taskDisplayStatus, formatDate, query, onQueryChange, readFeedback, returnedTask, onDismissReturnedTask }) {
   const [editingProjectName, setEditingProjectName] = useState(null);
   const [confirmProjectDiscard, setConfirmProjectDiscard] = useState(false);
@@ -246,9 +246,12 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
     if (!operatingFocus || !projectRoot.current) return;
     const section = [...projectRoot.current.querySelectorAll('[data-operating-card]')].find(node => node.dataset.operatingCard === operatingFocus.cardId);
     if (section) {
-      const heading = section.querySelector('h3');
-      heading?.scrollIntoView({ block: 'nearest' });
-      heading?.focus({ preventScroll: true });
+      const source = [...section.querySelectorAll('[data-operating-source]')].find(node => node.dataset.operatingSource === operatingFocus.source);
+      const issue = [...section.querySelectorAll('[data-issue-id]')].find(node => node.dataset.issueId === operatingFocus.issueId);
+      const target = (operatingFocus.openSource ? source : issue?.querySelector('summary')) ?? source ?? section.querySelector('h3');
+      if (target?.parentElement?.tagName === 'DETAILS') target.parentElement.open = true;
+      target?.scrollIntoView({ block: 'nearest' });
+      target?.focus({ preventScroll: true });
       onOperatingFocusHandled?.();
     }
   }, [operatingFocus, onOperatingFocusHandled]);
@@ -277,6 +280,8 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
   const operating = useOperatingProjects(adapter);
   const anchors = useMemo(() => new Set(operating.profiles.filter(item => item.registered).map(item => item.cardId)), [operating.profiles]);
   const projects = useMemo(() => groupCardsByProject(cards, agents, handoffs, statusForTask, anchors), [cards, agents, handoffs, statusForTask, anchors]);
+  const userReviewIds = useMemo(() => new Set(reviewRequests.filter(review => review.status === 'pending_user' && review.resultBinding !== 'stale')
+    .map(review => review.handoffId)), [reviewRequests]);
   const activityEvidence = useMemo(() => ({ activeWorkflowByTask, completedDeliveryByTask, deliveriesByTask: groupPendingDeliveries(pendingDeliveryAcceptances) }),
     [activeWorkflowByTask, completedDeliveryByTask, pendingDeliveryAcceptances]);
   const progressByName = new Map(projectProgress.map((item) => [item.projectName, item]));
@@ -430,6 +435,8 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
           ? `匹配 ${visibleCards.length} / 共 ${project.cards.length} 张卡片` : `${project.cards.length} 张卡片`}</small></div>
       </header>
       {project.name !== null && !duplicateName && <ProjectProgressSummary projectName={project.name} today={today} progress={progressByName.get(project.name)} editing={editingProjectName === project.name} editBlocked={Boolean(editingProjectName && projectDraftDirty && editingProjectName !== project.name)} busy={busy} onEdit={() => startProjectEdit(project.name)} />}
+      {project.name !== null && <ProjectBrief project={project} activityEvidence={activityEvidence} displayGoals={displayGoals}
+        statusForTask={statusForTask} userReviewIds={userReviewIds} formatDate={formatDate} busy={busy} onViewHandoff={onViewHandoff} />}
       {project.name !== null && <ProjectCapabilityControls adapter={adapter} card={operatingCard} profile={profile} builtinGitHub={builtinGitHub}
         busy={busy} onChange={operating.refresh} onHandoff={onOperatingHandoff} />}
       {builtinGitHub && typeof adapter?.listGitHubUpgradeReleases === 'function' &&
@@ -461,6 +468,38 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
         readNotice={project === feedbackProject && readFeedback.source === 'card' && card.id === readFeedback.cardId ? readFeedback.content : null} />)}</div>
     </section>;
     })}</div> : <div className="workspace-empty" id={projectResultsId}><b>{projects.length ? '没有匹配的项目或卡片' : '暂无项目卡片'}</b><span>{projects.length ? '可调整关键词，或清除搜索。' : '项目按已有业务卡片的归属信息显示。'}</span></div>}
+  </section>;
+}
+
+function ProjectBrief({ project, activityEvidence, displayGoals, statusForTask, userReviewIds, formatDate, busy, onViewHandoff }) {
+  const { activities } = projectCycle(project.handoffs, null, null, null, activityEvidence);
+  const needsUserReview = handoff => userReviewIds.has(handoff.id) && hasReviewableTaskResult(handoff);
+  const pendingGroups = ['userReview', 'awaitingAcceptance', 'failed', 'followUp'];
+  const activityGroup = handoff => needsUserReview(handoff) ? 'userReview' : projectTaskGroup(statusForTask(handoff));
+  const pending = activities.filter(({ handoff }) => pendingGroups.includes(activityGroup(handoff)));
+  const next = pendingGroups.map(group => pending.find(({ handoff }) => activityGroup(handoff) === group)).find(Boolean);
+  const nextLabel = next && (needsUserReview(next.handoff) ? '待你验收' : PROJECT_ACTION_LABELS[activityGroup(next.handoff)]);
+  const resultText = handoff => completedResultForHandoff(handoff)?.summary;
+  const latest = activities.find(({ handoff, date }) => date && (activityEvidence.completedDeliveryByTask?.has(handoff.id)
+    || (typeof resultText(handoff) === 'string' && resultText(handoff).trim())));
+  const latestSummary = latest && resultText(latest.handoff);
+  if (!next && !latest) return null;
+  const goal = handoff => taskGoalPreview(taskGoalText(handoff, displayGoals)) || '未记录任务目标';
+  const evidenceOptions = !latest ? null : activityEvidence.completedDeliveryByTask?.has(latest.handoff.id)
+    ? { openTaskSection: 'workflow', deliveryAcceptance: { latestReceipt: true } }
+    : { openTaskSection: hasReviewableTaskResult(latest.handoff) ? 'review' : 'deliverables' };
+  const action = (event, handoff, options) => onViewHandoff(handoff, {
+    trigger: event.currentTarget, overviewTaskSource: 'project', ...options,
+  });
+  return <section className="overview-project-progress project-progress-actions" aria-label={`${project.name}项目简报`}>
+    <div className="overview-project-progress-copy">
+      {next && <span><strong>待处理 {pending.length} 项</strong> · {nextLabel} · {goal(next.handoff)}</span>}
+      {latest && <span><strong>最近成果</strong> · {goal(latest.handoff)}{typeof latestSummary === 'string' && latestSummary.trim() && ` · ${taskGoalPreview(latestSummary)}`} · <time dateTime={latest.recordedAt}>{formatDate?.(latest.recordedAt) ?? latest.recordedAt}</time></span>}
+    </div>
+    {onViewHandoff && <div className="project-progress-actions">
+      {next && <button className="button" type="button" disabled={busy} onClick={event => action(event, next.handoff, needsUserReview(next.handoff) ? { openTaskSection: 'review' } : undefined)}>打开待办</button>}
+      {latest && <button className="button" type="button" disabled={busy} onClick={event => action(event, latest.handoff, evidenceOptions)}>查看成果证据</button>}
+    </div>}
   </section>;
 }
 
