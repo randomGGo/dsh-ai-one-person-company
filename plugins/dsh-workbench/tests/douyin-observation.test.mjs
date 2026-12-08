@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { createDouyinObservationService } from '../src/host/douyin-observation.mjs';
+import { createOperationsWorkspaceActions } from '../src/host/operations-workspace.mjs';
+import { sortOwnerAttention } from '../src/shared/operations-workspace.mjs';
 import { buildVideoTeamHandoffMarkdown, downloadVideoTeamHandoffMarkdown } from '../src/client/DouyinObservationPanel.jsx';
 
 const directories = [];
@@ -275,7 +278,10 @@ describe('Douyin observation service', () => {
 
   it('keeps project observations through disable, same-account recovery, and account replacement with separate five-field history', async () => {
     const store = openStore();
-    const card = store.saveCard({ title: '合成抖音生命周期项目', projectName: '合成抖音生命周期项目' });
+    const operations = createOperationsWorkspaceActions({ store, requireOwner() {} });
+    const { card } = await operations.createOperatingProject({ requestId: randomUUID(), name: '合成抖音生命周期项目', preset: 'general' });
+    await operations.addOperatingProjectCapability({ cardId: card.id, capability: 'douyin' });
+    const attention = operations.listOperatingSourceAttention;
     let clock = new Date('2026-12-09T04:00:00.000Z');
     let accountIdentity = 'synthetic-account-a';
     let failure = null;
@@ -310,13 +316,27 @@ describe('Douyin observation service', () => {
     expect(reads).toHaveLength(readsAtDisable);
     expect(service.getProjectDouyin(card.id)).toMatchObject({ disabled: true, binding: { accountIdentity, lastSuccessAt } });
     expect(service.getProjectDouyin(card.id).history[0].id).toBe(firstSnapshotId);
+    expect(attention()).toEqual([]);
 
     service.setProjectDouyinEnabled({ cardId: card.id, enabled: true });
+    clock = new Date('2026-12-10T03:00:00.000Z');
     failure = 'login_required';
     expect((await service.refreshProjectDouyin(card.id)).status).toBe('login_required');
     expect(service.getProjectDouyin(card.id)).toMatchObject({ disabled: false,
       binding: { accountIdentity, lastStatus: 'login_required', lastSuccessAt } });
     expect(service.getProjectDouyin(card.id).history[0].id).toBe(firstSnapshotId);
+
+    const [needsOwner] = attention();
+    expect(needsOwner).toMatchObject({ cardId: card.id, source: 'douyin', severity: 'red', reason: 'login_required' });
+    expect(sortOwnerAttention(attention()).map(item => item.id)).toEqual([needsOwner.id]);
+    operations.setOperationsAttentionVisibility({ issueId: needsOwner.id, action: 'ignore' });
+    const ignored = new Set(operations.listOperationsAttentionVisibility().filter(item => item.action === 'ignore').map(item => item.issueId));
+    expect(sortOwnerAttention(attention(), ignored)).toEqual([]);
+    clock = new Date('2026-12-10T03:30:00.000Z');
+    failure = 'read_error';
+    expect((await service.refreshProjectDouyin(card.id)).status).toBe('read_error');
+    expect(attention()).toMatchObject([{ id: needsOwner.id, cardId: card.id, severity: 'yellow', startedAt: needsOwner.startedAt }]);
+    expect(sortOwnerAttention(attention())).toEqual([]);
 
     failure = null;
     clock = new Date('2026-12-10T04:00:00.000Z');
@@ -327,6 +347,9 @@ describe('Douyin observation service', () => {
     const recoveredRead = await service.refreshProjectDouyin(card.id);
     expect(recoveredRead.status).toBe('ok');
     expect(service.getProjectDouyin(card.id).history.filter(item => item.accountIdentity === firstBinding.accountIdentity)).toHaveLength(2);
+    expect(attention()).toMatchObject([{ id: needsOwner.id, severity: 'green', resolvedAt: clock.toISOString() }]);
+    operations.setOperationsAttentionVisibility({ issueId: needsOwner.id, action: 'collapse' });
+    expect(attention()).toMatchObject([{ id: needsOwner.id, severity: 'green', visibility: 'collapse' }]);
 
     accountIdentity = 'synthetic-account-b';
     const changedProbe = await service.probeAccount({ cardId: card.id });
