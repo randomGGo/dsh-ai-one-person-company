@@ -62,6 +62,7 @@ export function VideoEditingPage({ projectName, handoffId, agents = [], videoToo
   const [{ templateId, settings }, setPreferences] = useState(readPreferences);
   const [status, setStatus] = useState('');
   const [ownerConfirmed, setOwnerConfirmed] = useState(false);
+  const subtitlesAvailable = videoTool?.features?.includes('local-subtitles') === true;
   useEffect(() => setOwnerConfirmed(false), [handoffId, selectedSourcePath, outputDirectory]);
   const current = TEMPLATES.find(template => template.id === templateId);
   const visible = category === CATEGORIES[0] ? TEMPLATES : TEMPLATES.filter(template => template.category === category);
@@ -159,11 +160,11 @@ export function VideoEditingPage({ projectName, handoffId, agents = [], videoToo
       </div>
       <label><input type="checkbox" checked={ownerConfirmed} disabled={!handoffId || rendering}
         onChange={event => setOwnerConfirmed(event.target.checked)} />我已确认在原任务授权范围内读取所选素材并写入成片目录</label>
-      {(settings.subtitles || settings.cutSilence) && <p role="status">
-        当前渲染器尚未接入自动字幕或压缩长停顿。取消对应设置后才能开始本机剪辑。
+      {handoffId && settings.subtitles && !subtitlesAvailable && <p role="status">
+        自动字幕需要已配置的本机 Whisper 程序和语音模型。可取消自动字幕，继续剪辑其他设置。
       </p>}
       <button className="button button-primary" type="button"
-        disabled={!handoffId || readiness.status !== 'provisioned' || settings.subtitles || settings.cutSilence
+        disabled={!handoffId || readiness.status !== 'provisioned' || (settings.subtitles && !subtitlesAvailable)
           || !ownerConfirmed || rendering || !onRenderOriginalTask}
         onClick={() => onRenderOriginalTask?.({ handoffId, ownerConfirmed: true, sourcePath: selectedSourcePath,
           outputDirectory, profile: { aspectRatio: settings.aspectRatio, resolution: settings.resolution,
@@ -173,7 +174,10 @@ export function VideoEditingPage({ projectName, handoffId, agents = [], videoToo
       {renderStatus && <p role={renderStatus.status === 'failed' ? 'alert' : 'status'}>
         {renderStatus.status === 'playable' ? '成片已关联原任务并可播放。'
           : renderStatus.reason === 'ffmpeg-not-configured' ? '未配置可信的本机 FFmpeg。'
-            : renderStatus.reason === 'selected-feature-unavailable' ? '当前执行器不支持自动字幕或压缩长停顿；请调整设置后重试。'
+            : renderStatus.reason === 'local-subtitle-tool-unavailable' ? '本机 Whisper 或模型的文件摘要不匹配，请核对配置。'
+              : renderStatus.reason === 'selected-feature-needs-audio' ? '自动字幕与长停顿压缩需要含音轨的素材。'
+                : renderStatus.reason === 'silence-audio-video-offset' ? '素材的音画时间轴不一致。可关闭长停顿压缩，保留原音画关系。'
+                : renderStatus.reason === 'local-subtitle-timing-invalid' ? '未取得可用的字幕时间轴。可关闭字幕重试。'
               : renderStatus.status === 'failed' ? `剪辑未完成：${renderStatus.reason}`
                 : renderStatus.status === 'awaiting-playback' ? 'MP4 已核验并关联原任务，播放入口待接通。'
                   : renderStatus.status === 'awaiting-task-record' ? 'MP4 已核验，原任务交付回执待保存。'
@@ -184,6 +188,9 @@ export function VideoEditingPage({ projectName, handoffId, agents = [], videoToo
             : '原任务尚无已核验的 MP4 文件'}</p>
       {delivery.status === 'playable' && <>
         <video controls preload="metadata" src={delivery.playback.url} aria-label="原任务已核验的 MP4 成片" />
+        {delivery.artifact.media?.subtitles && <p>成片已写入本机生成的字幕。</p>}
+        {typeof delivery.artifact.media?.silenceRemovedSeconds === 'number' &&
+          <p>已压缩长停顿 {delivery.artifact.media.silenceRemovedSeconds} 秒。</p>}
         {delivery.playback.downloadUrl && <a href={delivery.playback.downloadUrl} rel="noreferrer">下载 MP4</a>}
       </>}
       {onOpenArtifact && artifacts.filter(item => item.status === 'verified').length > 1 && <details>

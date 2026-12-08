@@ -148,6 +148,11 @@ export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requir
       const matching = source.manifest.records.filter(record => record.type === type && record.id === id);
       return { preview: JSON.stringify(matching, null, 2).slice(0, 12_000) };
     },
+    async listArchiveRecoveryEvidence({ bindingId } = {}) {
+      requireOwner();
+      const binding = await requireBinding(bindingId);
+      return records.listRecoveryEvidence(binding.bindingId);
+    },
     async restoreArchiveRecovery({ bindingId, mode, scopes, fingerprint, confirmed } = {}) {
       requireOwner();
       if (!['incremental', 'overwrite'].includes(mode) || confirmed !== true || typeof fingerprint !== 'string') {

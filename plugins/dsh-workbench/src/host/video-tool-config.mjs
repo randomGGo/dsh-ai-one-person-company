@@ -10,18 +10,28 @@ export function readVideoToolConfig(env = process.env) {
     ffmpegSha256: env.DSH_VIDEO_FFMPEG_SHA256?.toLowerCase() ?? null,
     ffprobePath: env.DSH_VIDEO_FFPROBE_PATH ?? null,
     ffprobeSha256: env.DSH_VIDEO_FFPROBE_SHA256?.toLowerCase() ?? null,
+    whisperPath: env.DSH_VIDEO_WHISPER_PATH ?? null,
+    whisperSha256: env.DSH_VIDEO_WHISPER_SHA256?.toLowerCase() ?? null,
+    whisperModelPath: env.DSH_VIDEO_WHISPER_MODEL_PATH ?? null,
+    whisperModelSha256: env.DSH_VIDEO_WHISPER_MODEL_SHA256?.toLowerCase() ?? null,
   };
 }
 
-export function verifyPinnedVideoTool(filePath, expectedSha256) {
-  if (typeof filePath !== 'string' || !path.isAbsolute(filePath) || !SHA256.test(expectedSha256 ?? '')) return false;
+function configuredLocalFile(filePath, expectedSha256) {
+  if (typeof filePath !== 'string' || !path.isAbsolute(filePath) || /^\\\\/.test(filePath)
+    || !SHA256.test(expectedSha256 ?? '')) return null;
   try {
     const link = fs.lstatSync(filePath);
-    if (!link.isFile() || link.isSymbolicLink()) return false;
+    if (!link.isFile() || link.isSymbolicLink()) return null;
     const real = fs.realpathSync.native(filePath);
-    if (path.resolve(real) !== path.resolve(filePath)) return false;
-    return sha256File(real) === expectedSha256.toLowerCase();
-  } catch { return false; }
+    return path.resolve(real) === path.resolve(filePath) ? real : null;
+  } catch { return null; }
+}
+
+export function verifyPinnedVideoTool(filePath, expectedSha256) {
+  const real = configuredLocalFile(filePath, expectedSha256);
+  try { return real !== null && sha256File(real) === expectedSha256.toLowerCase(); }
+  catch { return false; }
 }
 
 export function videoToolConfigurationStatus(config) {
@@ -33,6 +43,8 @@ export function videoToolConfigurationStatus(config) {
     ffprobe: ffprobeReady ? 'ready' : 'missing-or-digest-mismatch',
     inputMimeTypes: ['video/mp4'],
     outputMimeTypes: ['video/mp4'],
-    features: ['aspect-ratio', 'duration', 'resolution'],
+    features: ['aspect-ratio', 'duration', 'resolution', 'cut-silence',
+      ...(configuredLocalFile(config?.whisperPath, config?.whisperSha256)
+        && configuredLocalFile(config?.whisperModelPath, config?.whisperModelSha256) ? ['local-subtitles'] : [])],
   };
 }

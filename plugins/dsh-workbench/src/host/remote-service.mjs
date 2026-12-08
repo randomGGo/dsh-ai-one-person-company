@@ -4,6 +4,7 @@ import { deserialize, serialize } from 'node:v8';
 import { LIVE_UPDATE_PROTOCOL } from '../shared/live-update-hold.mjs';
 import { workbenchPageEndpoint } from '../shared/workbench-page-endpoints.mjs';
 import { invokeDesktopProductAction, formTeamForUnassignedTarget } from './desktop-product.mjs';
+import { readUpdateMaintenanceQueueHandoffs } from './update-maintenance.mjs';
 
 // Some workspace fields are backed by the runtime clock or by services outside SQLite.
 const WORKSPACE_RECHECK_MS = 15_000;
@@ -12,7 +13,7 @@ const WORKSPACE_READ_ACTIONS = new Set([
   'getWorkspaceOverview', 'getWorkspaceDetail', 'getWorkspaceTaskHistory', 'getTaskHistoryEntry', 'getExecutionPermissionRequest',
   'getOrganizationCatalog', 'getModelTrialState', 'getOverviewResultSummaries', 'getPersonalArchiveCreateReceipt', 'listArchivedTasks', 'readArchivedTask',
   'listGitHubUpgradeReleases', 'getGitHubUpgradeChecklist', 'listOperatingProjects', 'listOperationsAttentionVisibility', 'getCeoGoalReadiness',
-  'getArchiveRecoveryState', 'readArchiveRecoveryConflict', 'getOperatingPreferences', 'getVideoTaskState', 'openVideoTaskArtifact', 'getProjectDouyin', 'getGitHubProjectBinding', 'getGitHubProjectObservations', 'listGitHubProjectHistory', 'listGitHubProjectSources',
+  'getArchiveRecoveryState', 'readArchiveRecoveryConflict', 'listArchiveRecoveryEvidence', 'getOperatingPreferences', 'getVideoTaskState', 'openVideoTaskArtifact', 'getProjectDouyin', 'getGitHubProjectBinding', 'getGitHubProjectObservations', 'listGitHubProjectHistory', 'listGitHubProjectSources',
 ]);
 const validWorkspaceRevision = (revision) => typeof revision === 'string'
   && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision);
@@ -192,8 +193,10 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
 
     updateMaintenanceStatus() {
       const state = this.maintenance?.status() ?? { active: false, inFlightActions: 0 };
-      if (!state.active) return state;
+      const queued = this.store?.db?.prepare ? readUpdateMaintenanceQueueHandoffs(this.store.db) : [];
+      if (!state.active) return queued.length ? { ...state, queuedHandoffs: queued } : state;
       const execution = this.executor.getUpdateMaintenanceActivity();
+      if (queued.length) execution.queuedHandoffs = queued;
       const reworkOperations = this.product?.getPendingRecoveredReworkOperations?.() ?? 0;
       if (reworkOperations) execution.operations += reworkOperations;
       return { ...state, execution };

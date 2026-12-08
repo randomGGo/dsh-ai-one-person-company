@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { planIncremental, readManifest, readManifestSnapshot, RecoveryService, writeManifest, createManifest } from '../../src/main/recovery/recovery-service';
+import { planIncremental, readManifest, readManifestSnapshot, RECOVERY_FORMAT_VERSION, RecoveryService, writeManifest, createManifest } from '../../src/main/recovery/recovery-service';
 import type { RecoveryDataAdapter, RecoveryRecord } from '../../src/shared/recovery-types';
 
 const temps: string[] = [];
@@ -52,7 +52,7 @@ describe('archive recovery manifest', () => {
 
   it('stops on a future format version before invoking persistence', async () => {
     const dir = await tempDir();
-    await writeManifest(dir, { format: 'dsh-workbench-recovery', formatVersion: 2, archiveId: 's', generatedAt: 'x', coverage: ['projects'], records: [] });
+    await writeManifest(dir, { format: 'dsh-workbench-recovery', formatVersion: RECOVERY_FORMAT_VERSION + 1, archiveId: 's', generatedAt: 'x', coverage: ['projects'], records: [] });
     const adapter: RecoveryDataAdapter = { listRecords: async () => [], applyRecords: async () => { throw new Error('must not apply'); } };
     await expect(new RecoveryService(adapter).restore(dir, 'incremental', ['projects'], false)).rejects.toThrow('更新插件后再恢复');
   });
@@ -102,5 +102,38 @@ describe('archive recovery manifest', () => {
     expect(await readdir(dir)).toEqual(['恢复清单.json']);
     await expect(writeManifest(dir, changed, { expectedDigest: '0'.repeat(64) })).rejects.toThrow('预览后发生变化');
     expect(await readManifest(dir)).toEqual(original);
+  });
+
+  it('uses a newer format only when the owner includes the separate Agent instruction scope', async () => {
+    const dir = await tempDir();
+    const base = { archiveId: 'synthetic', records: [] };
+    expect(createManifest({ ...base, coverage: ['agents'] }).formatVersion).toBe(1);
+    const selected = createManifest({ ...base, coverage: ['agent-instructions'] });
+    expect(selected.formatVersion).toBe(2);
+    await writeManifest(dir, selected);
+    expect(await readManifest(dir)).toEqual(selected);
+  });
+
+  it('passes unresolved task checkpoints with the verified manifest digest to the durable evidence adapter', async () => {
+    const dir = await tempDir();
+    const checkpoint: RecoveryRecord = { type: 'task:pending-checkpoint', id: 'task-old', updatedAt: '', value: {
+      originalTaskId: 'task-old', goal: '合成待核对任务', sourceStatus: 'running', reason: '未知在途状态',
+    } };
+    await writeManifest(dir, createManifest({ archiveId: 'synthetic', coverage: ['tasks'], records: [checkpoint] }));
+    const { digest } = await readManifestSnapshot(dir);
+    const applied: Parameters<RecoveryDataAdapter['applyRecords']>[0][] = [];
+    const adapter: RecoveryDataAdapter = {
+      listRecords: async () => [],
+      applyRecords: async (input) => {
+        applied.push(input);
+        return { imported: 1, keptLocal: 0, conflicts: [checkpoint], skipped: 0 };
+      },
+    };
+    const result = await new RecoveryService(adapter).restore(dir, 'incremental', ['tasks'], true, digest, { archiveBindingId: 'synthetic-binding' });
+    expect(applied[0]?.records).toEqual([checkpoint]);
+    expect(applied[0]?.sourceManifestDigest).toBe(digest);
+    expect(applied[0]?.archiveBindingId).toBe('synthetic-binding');
+    expect(applied[0]?.sourceArchiveId).toBe('synthetic');
+    expect(result.conflicts).toEqual([checkpoint]);
   });
 });

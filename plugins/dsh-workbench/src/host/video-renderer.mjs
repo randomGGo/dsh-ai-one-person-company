@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { planSilenceCuts, silenceCutFilter, validCaptionFile } from './video-edit-filters.mjs';
 
 const MAX_INPUT_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 512 * 1024 * 1024;
@@ -38,13 +40,21 @@ function canonicalDirectory(directory) {
 function profileArguments(profile) {
   if (!profile || !RATIOS.has(profile.aspectRatio) || !RESOLUTIONS.has(profile.resolution)
     || !Number.isInteger(profile.durationSeconds) || profile.durationSeconds < 1 || profile.durationSeconds > 120) return null;
-  if (profile.subtitles === true || profile.cutSilence === true) return null;
   const longSide = profile.resolution === '1080p' ? 1920 : 1280;
   const shortSide = profile.resolution === '1080p' ? 1080 : 720;
   const [width, height] = profile.aspectRatio === '9:16' ? [shortSide, longSide]
     : profile.aspectRatio === '16:9' ? [longSide, shortSide] : [shortSide, shortSide];
   const filter = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`;
   return { width, height, filter };
+}
+
+function alignedAudioVideo(media, durationLimit = null) {
+  const { audioStartSeconds, videoStartSeconds, audioDurationSeconds, videoDurationSeconds } = media;
+  return [audioStartSeconds, videoStartSeconds, audioDurationSeconds, videoDurationSeconds].every(Number.isFinite)
+    && audioDurationSeconds > 0 && videoDurationSeconds > 0
+    && Math.abs(audioStartSeconds - videoStartSeconds) <= 0.02
+    && (durationLimit === null
+      || Math.abs(Math.min(audioDurationSeconds, durationLimit) - Math.min(videoDurationSeconds, durationLimit)) <= 0.25);
 }
 
 function rendererEnvironment(executable) {
@@ -92,6 +102,8 @@ export function createVideoRenderService({
   verifyFfmpeg,
   verifyFfprobe,
   inspectMp4,
+  captionCommand = () => null,
+  scratchRoot = os.tmpdir(),
   recordTaskArtifact,
   createPlaybackHandle,
   spawnProcess = runProcess,
@@ -108,8 +120,7 @@ export function createVideoRenderService({
     if (!safeId(handoffId)) return { status: 'blocked', reason: 'invalid-task-id' };
     if (request?.ownerConfirmed !== true || isOwnerAction() !== true) return { status: 'blocked', reason: 'owner-action-required' };
     const profile = profileArguments(request.profile);
-    if (!profile) return { status: 'blocked', reason: request.profile?.subtitles || request.profile?.cutSilence
-      ? 'selected-feature-unavailable' : 'render-profile-invalid' };
+    if (!profile) return { status: 'blocked', reason: 'render-profile-invalid' };
     if (typeof request.sourcePath !== 'string' || !path.isAbsolute(request.sourcePath)
       || typeof request.outputDirectory !== 'string' || !path.isAbsolute(request.outputDirectory)) {
       return { status: 'blocked', reason: 'selected-paths-invalid' };
@@ -156,25 +167,105 @@ export function createVideoRenderService({
     }
     const outputPath = path.join(outputDirectory, `${handoffId}-${attemptId}.mp4`);
     if (fs.existsSync(outputPath)) return { status: 'blocked', reason: 'render-attempt-path-exists' };
-    const args = [
-      '-nostdin', '-hide_banner', '-loglevel', 'error', '-n', '-protocol_whitelist', 'file',
-      '-f', 'mov', '-i', source.path, '-map', '0:v:0', '-map', '0:a?', '-t', String(request.profile.durationSeconds),
-      '-vf', profile.filter, '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
-      '-c:a', 'aac', '-movflags', '+faststart', '-fs', String(MAX_OUTPUT_BYTES), '-f', 'mp4', outputPath,
-    ];
-    let processResult;
-    try {
-      processResult = await spawnProcess(executable, args, {
-        cwd: outputDirectory, shell: false, timeoutMs: RENDER_TIMEOUT_MS,
-        maxCaptureBytes: MAX_CAPTURE_BYTES, windowsHide: true,
-      });
-    } catch { processResult = { code: null, error: 'renderer-run-failed' }; }
-
+    const { durationSeconds, subtitles, cutSilence } = request.profile;
+    const advanced = subtitles === true || cutSilence === true;
+    const deadline = Date.now() + RENDER_TIMEOUT_MS;
+    const ffmpegPrefix = (level) => ['-nostdin', '-hide_banner', '-loglevel', level, '-n', '-protocol_whitelist', 'file'];
+    const mp4Input = (file) => ['-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-i', file];
+    const mp4Output = (audio, file) => ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
+      '-c:a', audio, '-movflags', '+faststart', '-fs', String(MAX_OUTPUT_BYTES), '-f', 'mp4', file];
+    const run = (tool, args, cwd) => {
+      const timeoutMs = advanced ? deadline - Date.now() : RENDER_TIMEOUT_MS;
+      return timeoutMs <= 0 ? { code: null, timedOut: true }
+        : spawnProcess(tool, args, { cwd, shell: false, timeoutMs, maxCaptureBytes: MAX_CAPTURE_BYTES, windowsHide: true });
+    };
+    const failureReason = (result, fallback) => result?.timedOut ? 'render-timeout'
+      : result?.exceeded ? 'renderer-output-limit' : result?.code !== 0 ? fallback : null;
     const artifact = { handoffId, attemptId, path: outputPath, outputDirectory,
       status: 'unverified', digest: null, sizeBytes: null, media: null };
-    if (processResult?.code !== 0 || processResult?.timedOut || processResult?.exceeded) {
-      return { status: 'failed', reason: processResult?.timedOut ? 'render-timeout'
-        : processResult?.exceeded ? 'renderer-output-limit' : 'render-failed', artifact };
+    const failed = (reason) => ({ status: 'failed', reason, artifact });
+    const scoped = async () => {
+      const current = await authorizeTask({ handoffId, sourcePath: source.path, outputDirectory, action: 'render-mp4' });
+      return current?.status === 'approved' && current.handoffId === handoffId && current.sourcePath === source.path
+        && current.outputDirectory === outputDirectory && current.expiresAt > Date.now();
+    };
+
+    let scratch = null;
+    let removedSeconds = 0;
+    let expectedEditedDuration = null;
+    try {
+      let filter = ['-map', '0:v:0', '-map', '0:a:0?', '-vf', profile.filter];
+      if (advanced) {
+        const info = await inspectMp4(source.path, { handoffId, maxBytes: MAX_INPUT_BYTES, includeDigest: false });
+        if (info?.status !== 'verified') return failed('source-media-unverified');
+        if (!info.audio) return { status: 'blocked', reason: 'selected-feature-needs-audio' };
+        if (!await scoped()) return failed('task-authorization-changed');
+        if (cutSilence) {
+          if (!alignedAudioVideo(info)) return { status: 'blocked', reason: 'silence-audio-video-offset' };
+          const length = Math.min(info.videoDurationSeconds, durationSeconds);
+          const found = await run(executable, [...ffmpegPrefix('info'), '-t', String(length), ...mp4Input(source.path),
+            '-vn', '-map', '0:a:0', '-af', 'asetpts=PTS-STARTPTS,silencedetect=noise=-40dB:d=0.8', '-f', 'null', '-'],
+          outputDirectory);
+          const reason = failureReason(found, 'silence-analysis-failed');
+          if (reason) return failed(reason);
+          const ranges = planSilenceCuts(found.stderr, length);
+          if (ranges === null) return failed('silence-analysis-unverifiable');
+          if (ranges.length) {
+            expectedEditedDuration = ranges.reduce((sum, [start, end]) => sum + end - start, 0);
+            removedSeconds = length - expectedEditedDuration;
+            filter = ['-filter_complex', silenceCutFilter(ranges, profile.filter), '-map', '[video]', '-map', '[audio]'];
+          }
+        }
+      }
+      if (!await scoped()) return failed('task-authorization-changed');
+      let draftPath = outputPath;
+      let audioPath = null;
+      let captions = null;
+      if (subtitles) {
+        fs.mkdirSync(scratchRoot, { recursive: true });
+        const scratchParent = canonicalDirectory(scratchRoot);
+        if (!scratchParent) return failed('local-subtitle-scratch-unavailable');
+        scratch = fs.mkdtempSync(path.join(scratchParent, 'attempt-'));
+        audioPath = path.join(scratch, 'audio.wav');
+        captions = await captionCommand(audioPath);
+        if (!captions) return { status: 'blocked', reason: 'local-subtitle-tool-unavailable' };
+        draftPath = path.join(scratch, 'draft.mp4');
+      }
+      const cut = await run(executable, [...ffmpegPrefix('error'),
+        ...(removedSeconds > 0 ? ['-t', String(durationSeconds)] : []), ...mp4Input(source.path),
+        ...filter, '-t', String(durationSeconds), ...mp4Output('aac', draftPath)], outputDirectory);
+      const reason = failureReason(cut, 'render-failed');
+      if (reason) return failed(reason);
+      if (captions) {
+        if (!await scoped()) return failed('task-authorization-changed');
+        const draft = await inspectMp4(draftPath, { handoffId, maxBytes: MAX_OUTPUT_BYTES, includeDigest: false });
+        if (draft?.status !== 'verified' || !draft.audio || draft.durationSeconds > durationSeconds + 1) {
+          return failed('subtitle-source-unverified');
+        }
+        const audio = await run(executable, [...ffmpegPrefix('error'), ...mp4Input(draftPath), '-map', '0:a:0',
+          '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-fs', '4000000', '-f', 'wav', audioPath], scratch);
+        const audioError = failureReason(audio, 'subtitle-audio-failed');
+        if (audioError) return failed(audioError);
+        if (!await scoped()) return failed('task-authorization-changed');
+        const transcript = await run(captions.executable, captions.args, scratch);
+        const transcriptError = failureReason(transcript, 'local-subtitle-transcription-failed');
+        if (transcriptError) return failed(transcriptError);
+        if (!validCaptionFile(path.join(scratch, 'captions.srt'), draft.durationSeconds)) return failed('local-subtitle-timing-invalid');
+        if (!await scoped()) return failed('task-authorization-changed');
+        const final = await run(executable, [...ffmpegPrefix('error'), ...mp4Input(draftPath), '-map', '0:v:0',
+          '-map', '0:a:0', '-vf', 'subtitles=filename=captions.srt', ...mp4Output('copy', outputPath)], scratch);
+        const finalError = failureReason(final, 'local-subtitle-render-failed');
+        if (finalError) return failed(finalError);
+      }
+    } catch {
+      return failed('render-failed');
+    } finally {
+      if (scratch && canonicalDirectory(scratch) === scratch) {
+        for (const file of ['captions.srt', 'audio.wav', 'draft.mp4']) {
+          try { fs.unlinkSync(path.join(scratch, file)); } catch {}
+        }
+        try { fs.rmdirSync(scratch); } catch {}
+      }
     }
 
     try {
@@ -194,6 +285,9 @@ export function createVideoRenderService({
       if (media?.status !== 'verified' || media.container !== 'mp4' || media.video !== true
         || !Number.isFinite(media.durationSeconds) || media.durationSeconds <= 0
         || media.durationSeconds > request.profile.durationSeconds + 1
+        || (expectedEditedDuration !== null && (Math.abs(media.durationSeconds - expectedEditedDuration) > 0.35
+          || !alignedAudioVideo(media, durationSeconds)))
+        || (advanced && !media.audio)
         || media.width !== profile.width || media.height !== profile.height
         || !outputAfterInspection || outputAfterInspection.dev !== output.dev || outputAfterInspection.ino !== output.ino
         || outputAfterInspection.size !== output.size || outputAfterInspection.mtimeMs !== output.mtimeMs
@@ -209,7 +303,9 @@ export function createVideoRenderService({
       artifact.digest = media.sha256.toLowerCase();
       artifact.sizeBytes = media.sizeBytes;
       artifact.media = { container: 'mp4', durationSeconds: media.durationSeconds, width: media.width, height: media.height,
-        audio: media.audio === true };
+        audio: media.audio === true,
+        ...(subtitles ? { subtitles: 'burned-in' } : {}),
+        ...(cutSilence ? { silenceRemovedSeconds: Number(removedSeconds.toFixed(2)) } : {}) };
       let recorded;
       try { recorded = await recordTaskArtifact({ handoffId, artifact: { ...artifact } }); }
       catch { return { status: 'awaiting-task-record', artifact }; }

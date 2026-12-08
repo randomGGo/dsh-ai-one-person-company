@@ -32,6 +32,28 @@ test('one project request creates one stable card and reuses its video team, wit
   assert.deepEqual(projects.map(item => item.anchorCardId).sort(), [first.card.id, second.card.id].sort());
 });
 
+test('live update preflight requires the archive recovery pending drafts tables', () => {
+  const names = new Set([
+    'workbench_github_release_changes', 'workbench_github_upgrade_tasks', 'workbench_operating_projects',
+    'workbench_operating_capabilities', 'workbench_operating_capability_history', 'workbench_operating_preferences',
+    'workbench_operating_team', 'workbench_attention_visibility', 'workbench_archive_recovery_policy',
+    'workbench_github_project_bindings', 'workbench_github_project_observations',
+    'workbench_project_douyin_settings', 'workbench_project_douyin_accounts',
+    'workbench_archive_recovery_pending_tasks', 'workbench_archive_recovery_pending_agent_instructions',
+  ]);
+  const db = { prepare(sql) {
+    if (sql.includes('sqlite_master')) return { all: () => [...names].map(name => ({ name })) };
+    if (sql.includes('table_info(workbench_operating_capabilities)')) return { all: () => [{ name: 'updated_at' }] };
+    throw new Error('unexpected-preflight-query');
+  } };
+  assert.doesNotThrow(() => assertOperatingSchemaReadyForLiveUpdate(db));
+  for (const name of ['workbench_archive_recovery_pending_tasks', 'workbench_archive_recovery_pending_agent_instructions']) {
+    names.delete(name);
+    assert.throws(() => assertOperatingSchemaReadyForLiveUpdate(db), /live-update-cold-install-required/);
+    names.add(name);
+  }
+});
+
 test('project Douyin scope keeps the three newest known publications and preserves explicit metric zeros', () => {
   const works = [1, 5, 2, 3, 4].map(day => ({ workId: String(day), releaseDate: `2026-12-0${day}`, metrics: {
     playCount: 0, followersGained: 2, likeCount: 10,

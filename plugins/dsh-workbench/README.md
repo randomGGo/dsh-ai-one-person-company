@@ -101,6 +101,12 @@ Windows 独立入口由维护者交付。可在干净源码工作区运行 `node
 
 已导入的来源、录入时间和快照标识保存在草稿及关联交办的证据里。Markdown 交接单包含可编辑脚本、来源类型、观察时间与统计周期。来源说明和指标值可在工作台核对。样例草稿只能在本机编辑和下载。
 
+## 本机视频剪辑
+
+在独立 DSH Host 进程配置 `DSH_VIDEO_FFMPEG_PATH`、`DSH_VIDEO_FFMPEG_SHA256`、`DSH_VIDEO_FFPROBE_PATH`、`DSH_VIDEO_FFPROBE_SHA256`。使用支持 H.264 编码和 libass 字幕滤镜的 FFmpeg。启动后从视频原任务授权一个 MP4 素材和一个输出目录。长停顿压缩同步裁剪音频和画面，保留停顿两侧各约 150 毫秒。
+
+自动字幕另需 `DSH_VIDEO_WHISPER_PATH`、`DSH_VIDEO_WHISPER_SHA256`、`DSH_VIDEO_WHISPER_MODEL_PATH`、`DSH_VIDEO_WHISPER_MODEL_SHA256`。使用本机 whisper.cpp CLI 和兼容的本机模型。Host 核对绝对路径和文件摘要，将剪辑后音轨转为本机字幕并写入 MP4。成片由原任务播放和下载，字幕时序不可用时保留可重试状态。
+
 ## 本机任务快照
 
 工作台设置 → 任务快照 →「读取本机快照」只由 Owner 显式点击读取本机状态一次，不轮询。预览列出最多100条任务，未结束任务优先；超出范围时提示还有更多。它只读取显示名、任务状态、来源时间及当前执行的可信用量，不读取任务正文、成果或档案正文。时间详情按需展开，缺失用量保持未知；Native部分回执仅代表已记录请求小计，不推算费用。

@@ -6,7 +6,7 @@ import { constants as fsConstants } from 'node:fs';
 import { RECOVERY_SCOPES, type RecoveryDataAdapter, type RecoveryManifest, type RecoveryMode, type RecoveryRecord, type RecoveryScope, type RecoverySummary } from '../../shared/recovery-types';
 
 export const RECOVERY_FILENAME = '恢复清单.json';
-export const RECOVERY_FORMAT_VERSION = 1;
+export const RECOVERY_FORMAT_VERSION = 2;
 export const MAX_RECOVERY_MANIFEST_BYTES = 16 * 1024 * 1024;
 
 export class RecoveryError extends Error {
@@ -66,7 +66,7 @@ export function createManifest(input: {
   if (!input.archiveId.trim()) throw new RecoveryError('档案编号不能为空');
   return {
     format: 'dsh-workbench-recovery',
-    formatVersion: RECOVERY_FORMAT_VERSION,
+    formatVersion: input.coverage.includes('agent-instructions') ? RECOVERY_FORMAT_VERSION : 1,
     archiveId: input.archiveId,
     generatedAt: input.generatedAt ?? new Date().toISOString(),
     coverage: [...new Set(input.coverage)],
@@ -110,7 +110,7 @@ export async function readManifestSnapshot(root: string): Promise<{
   const manifest = {
     ...source,
     format: 'dsh-workbench-recovery' as const,
-    formatVersion: source.formatVersion ?? RECOVERY_FORMAT_VERSION,
+    formatVersion: source.formatVersion ?? 1,
     archiveId: typeof source.archiveId === 'string' ? source.archiveId : '',
     generatedAt: typeof source.generatedAt === 'string' ? source.generatedAt : '',
     coverage: Array.isArray(source.coverage) ? source.coverage : [],
@@ -119,11 +119,10 @@ export async function readManifestSnapshot(root: string): Promise<{
   if (manifest.formatVersion > RECOVERY_FORMAT_VERSION || manifest.formatVersion < 1) throw new RecoveryError('恢复清单版本不兼容，请更新插件后再恢复', 'incompatible');
   if (!manifest.coverage.length) manifest.coverage = [...new Set(manifest.records.map((item) => {
     if (!item || typeof item !== 'object' || typeof item.type !== 'string') return null;
-    const prefix = item.type.split(':', 1)[0];
-    const map: Record<string, RecoveryScope> = { project: 'projects', task: 'tasks', preference: 'preferences', agent: 'agents', archive: 'archive-references' };
-    return map[prefix] ?? null;
+    return scopeForType(item.type);
   }).filter((scope): scope is RecoveryScope => scope !== null))];
-  if (manifest.coverage.some((scope) => !RECOVERY_SCOPES.includes(scope))) throw new RecoveryError('恢复清单覆盖范围无效');
+  if (manifest.coverage.some((scope) => !RECOVERY_SCOPES.includes(scope))
+    || (manifest.formatVersion === 1 && manifest.coverage.includes('agent-instructions'))) throw new RecoveryError('恢复清单覆盖范围无效');
   manifest.records = manifest.records.map((item, index) => {
     if (!item || typeof item !== 'object') return { type: 'unknown', id: `unidentified-${index}`, updatedAt: '', value: item };
     const type = typeof item.type === 'string' && item.type ? item.type : 'unknown';
@@ -284,14 +283,18 @@ export class RecoveryService {
     const incoming = manifest.records;
     const local = await this.adapter.listRecords(allowed);
     const scopedIncoming = incoming.filter((r) => scopeForType(r.type) && allowed.includes(scopeForType(r.type)!));
-    const plan = mode === 'overwrite' ? planOverwrite(local, scopedIncoming) : planIncremental(local, scopedIncoming);
-    const applied = await this.adapter.applyRecords({ mode, scopes: allowed, records: plan.importRecords, expectedLocal: local,
-      confirmed, archiveBindingConfirmed: confirmed, archiveBindingId: options.archiveBindingId });
+    const mergeable = scopedIncoming.filter((item) => item.type !== 'task:pending-checkpoint');
+    const plan = mode === 'overwrite' ? planOverwrite(local, mergeable) : planIncremental(local, mergeable);
+    const pendingCheckpoints = scopedIncoming.filter((item) => item.type === 'task:pending-checkpoint');
+    const applied = await this.adapter.applyRecords({ mode, scopes: allowed, records: [...plan.importRecords, ...pendingCheckpoints], expectedLocal: local,
+      confirmed, archiveBindingConfirmed: confirmed, archiveBindingId: options.archiveBindingId, sourceManifestDigest: snapshot.digest,
+      sourceArchiveId: manifest.archiveId.trim() && manifest.archiveId.length <= 150 ? manifest.archiveId : undefined });
     return { ...applied, keptLocal: applied.keptLocal + plan.keptLocal.length, conflicts: [...plan.conflicts, ...applied.conflicts], skipped: applied.skipped + plan.skipped };
   }
 }
 
 function scopeForType(type: string): RecoveryScope | null {
+  if (type === 'agent:instruction-draft') return 'agent-instructions';
   const prefix = type.split(':', 1)[0];
   const map: Record<string, RecoveryScope> = { project: 'projects', task: 'tasks', preference: 'preferences', agent: 'agents', archive: 'archive-references' };
   return map[prefix] ?? null;

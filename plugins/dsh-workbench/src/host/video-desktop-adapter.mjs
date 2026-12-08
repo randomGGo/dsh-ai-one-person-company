@@ -50,17 +50,19 @@ export function createDesktopVideoAdapter({ stateDir, env = process.env, isOwner
     && verifyPinnedVideoTool(file, toolConfig.ffmpegSha256);
   const isPinnedFfprobe = () => verifyPinnedVideoTool(toolConfig.ffprobePath, toolConfig.ffprobeSha256);
 
-  async function inspectMp4(filePath, { maxBytes }) {
+  async function inspectMp4(filePath, { maxBytes, includeDigest = true }) {
     if (!isPinnedFfprobe()) return { status: 'unavailable', reason: 'ffprobe-not-configured-or-digest-changed' };
     const stat = fs.statSync(filePath);
     if (!stat.isFile() || stat.size <= 0 || stat.size > maxBytes) return { status: 'invalid', reason: 'output-size-invalid' };
     const result = await runFfprobe(toolConfig.ffprobePath, [
-      '-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-i', filePath,
-      '-show_entries', 'format=format_name,duration,size:stream=codec_type,width,height', '-of', 'json',
+      '-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-i', filePath,
+      '-show_entries', 'format=format_name,duration,size:stream=codec_type,width,height,start_time,duration', '-of', 'json',
     ], spawnProbeProcess);
     const report = probeOutput(result);
     const formatNames = String(report?.format?.format_name ?? '').split(',');
     const video = report?.streams?.find(stream => stream.codec_type === 'video');
+    const audio = report?.streams?.find(stream => stream.codec_type === 'audio');
+    const seconds = (value) => typeof value === 'string' && value.trim() ? Number(value) : NaN;
     if (!formatNames.includes('mp4') || !video) return { status: 'invalid', reason: 'ffprobe-mp4-video-missing' };
     const durationSeconds = Number(report.format.duration);
     const width = Number(video.width);
@@ -68,8 +70,11 @@ export function createDesktopVideoAdapter({ stateDir, env = process.env, isOwner
     const sizeBytes = Number(report.format.size);
     if (!Number.isFinite(durationSeconds) || !Number.isSafeInteger(width) || !Number.isSafeInteger(height)
       || !Number.isSafeInteger(sizeBytes)) return { status: 'invalid', reason: 'ffprobe-metadata-invalid' };
-    return { status: 'verified', container: 'mp4', video: true, audio: report.streams.some(stream => stream.codec_type === 'audio'),
-      durationSeconds, width, height, sizeBytes, sha256: sha256File(filePath) };
+    return { status: 'verified', container: 'mp4', video: true, audio: Boolean(audio),
+      durationSeconds, width, height, sizeBytes,
+      audioStartSeconds: seconds(audio?.start_time), audioDurationSeconds: seconds(audio?.duration),
+      videoStartSeconds: seconds(video.start_time), videoDurationSeconds: seconds(video.duration),
+      ...(includeDigest ? { sha256: sha256File(filePath) } : {}) };
   }
 
   const renderer = createVideoRenderService({
@@ -79,6 +84,13 @@ export function createDesktopVideoAdapter({ stateDir, env = process.env, isOwner
     verifyFfmpeg: async file => isPinnedFfmpeg(file),
     verifyFfprobe: async () => isPinnedFfprobe(),
     inspectMp4,
+    scratchRoot: path.join(stateDir, 'video-scratch'),
+    captionCommand: (audioFile) => {
+      if (!verifyPinnedVideoTool(toolConfig.whisperPath, toolConfig.whisperSha256)
+        || !verifyPinnedVideoTool(toolConfig.whisperModelPath, toolConfig.whisperModelSha256)) return null;
+      return { executable: toolConfig.whisperPath, args: ['-m', toolConfig.whisperModelPath, '-t', '4',
+        '-ng', '-l', 'auto', '-osrt', '-of', 'captions', '-f', audioFile] };
+    },
     recordTaskArtifact: artifacts.record,
     createPlaybackHandle: media.issue,
     ...(spawnVideoProcess ? { spawnProcess: spawnVideoProcess } : {}),

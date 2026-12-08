@@ -5366,6 +5366,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       />}
       {!needsFullWorkspace && activeTab === 'aiWork' && <AiWorkspacePage rememberedSection={rememberedSettingsSection} releaseOpenRequest={settingsReleaseOpenRequest}
         onReleaseOpenRequestHandled={() => setSettingsReleaseOpenRequest(false)} onReleaseUpdateState={observeReleaseState} releaseDiscovery={releaseDiscovery} globalUpdateDiscovery={automaticDiscovery}
+        onOpenUpdateQueueTask={(task, trigger) => viewOverviewHandoff({ id: task.handoffId, cardId: task.cardId }, { trigger, expectedCardId: task.cardId })}
         adapter={adapter} preview={preview} busy={busy} executionSettings={workspace.executionSettings} onSetExecutionConcurrency={updateExecutionConcurrency}
         executionSaveStatus={scheduleSave?.adapter === adapter ? scheduleSave.status : undefined} onRefreshExecutionSettings={refreshWorkbench}
         executionLimitDraft={scheduleDraft?.adapter === adapter ? scheduleDraft.value : null}

@@ -397,6 +397,7 @@ export async function apply(ctx) {
           renderVideo: (input) => productAction('renderVideoTask', input),
         }),
         readArchiveRecoveryConflict: (input) => productAction('readArchiveRecoveryConflict', input),
+        listArchiveRecoveryEvidence: (input) => productAction('listArchiveRecoveryEvidence', input),
         getArchiveRecoveryState: (input) => productAction('getArchiveRecoveryState', input),
         backupArchiveRecovery: (input) => productAction('backupArchiveRecovery', input),
         setArchiveRecoveryAutoUpdate: (input) => productAction('setArchiveRecoveryAutoUpdate', input),

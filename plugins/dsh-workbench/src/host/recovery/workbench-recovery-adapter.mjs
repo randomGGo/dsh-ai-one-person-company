@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { ACTIVE_PROJECT_NAME } from '../../shared/default-organization.mjs';
 import { GITHUB_UPGRADE_BASELINE, GITHUB_UPGRADE_TAG } from '../../shared/github-upgrade.mjs';
 import { RELEASE_REPOSITORY } from '../../shared/release-source.mjs';
@@ -6,13 +7,16 @@ import { taskIsHidden } from '../task-archive.mjs';
 
 const SCOPE_TYPES = Object.freeze({
   projects: ['project:card', 'project:progress', 'project:link', 'project:metric', 'project:operating-project', 'project:capability', 'project:github-binding', 'project:douyin-setting', 'project:douyin-account', 'project:team-member', 'project:github-release'],
-  tasks: ['task:pending-checkpoint', 'task:github-upgrade', 'task:draft-target'],
+  tasks: ['task:pending-checkpoint', 'task:recovery-evidence', 'task:github-upgrade', 'task:draft-target'],
   preferences: ['preference:attention-visibility', 'preference:setting'],
   agents: ['agent:position', 'agent:skill', 'agent:profile', 'agent:model-selection'],
+  'agent-instructions': ['agent:instruction-draft'],
   'archive-references': ['archive:card-link'],
 });
 
 const json = (value) => JSON.stringify(value);
+const sha256 = (value) => createHash('sha256').update(value, 'utf8').digest('hex');
+const DIGEST = /^[a-f0-9]{64}$/;
 const timestampIsValid = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
 function text(value) { return typeof value === 'string' ? value : ''; }
@@ -46,8 +50,8 @@ function orderRecords(records) {
     ['project:card', 0], ['project:progress', 1], ['project:github-release', 2], ['project:link', 3], ['project:metric', 4],
     ['project:operating-project', 5], ['project:capability', 6], ['project:github-binding', 7],
     ['project:douyin-setting', 7], ['project:douyin-account', 7], ['preference:attention-visibility', 7], ['preference:setting', 7],
-    ['agent:position', 8], ['agent:skill', 9], ['agent:profile', 10], ['project:team-member', 11],
-    ['agent:model-selection', 12], ['archive:card-link', 13], ['task:github-upgrade', 14], ['task:draft-target', 14], ['task:pending-checkpoint', 15],
+    ['agent:position', 8], ['agent:skill', 9], ['agent:profile', 10], ['agent:instruction-draft', 11], ['project:team-member', 11],
+    ['agent:model-selection', 12], ['archive:card-link', 13], ['task:github-upgrade', 14], ['task:draft-target', 14], ['task:recovery-evidence', 15], ['task:pending-checkpoint', 16],
   ]);
   const agents = new Map(records.filter((item) => item.type === 'agent:profile').map((item) => [item.id, item]));
   const depthCache = new Map();
@@ -105,9 +109,14 @@ function payloadIdentity(item) {
     case 'preference:setting': return value.setting ?? null;
     case 'agent:position': case 'agent:skill': case 'agent:profile': return value.id ?? null;
     case 'agent:model-selection': return value.agent_id ?? null;
+    case 'agent:instruction-draft': return typeof value.agentId === 'string' && typeof value.sourceVersionId === 'string' && DIGEST.test(value.instructionsDigest ?? '')
+      ? json([value.agentId, value.sourceVersionId, value.instructionsDigest]) : null;
     case 'archive:card-link': return tuple('card_id', 'rel_path');
     case 'task:github-upgrade': return value.handoff?.id ?? null;
     case 'task:draft-target': return value.id ?? null;
+    case 'task:recovery-evidence': return typeof value.sourceBindingId === 'string' && typeof value.sourceManifestDigest === 'string'
+      && DIGEST.test(value.sourceManifestDigest) && typeof value.originalTaskId === 'string'
+      ? json([value.sourceBindingId, value.sourceManifestDigest, value.originalTaskId]) : null;
     case 'task:pending-checkpoint': return value.originalTaskId ?? null;
     default: return null;
   }
@@ -127,6 +136,33 @@ export class WorkbenchRecoveryAdapter {
     if (!store?.db || typeof store.transaction !== 'function') throw new Error('recovery-workbench-store-required');
     this.store = store;
     this.archiveWorkspace = archiveWorkspace;
+    store.db.exec(`CREATE TABLE IF NOT EXISTS workbench_archive_recovery_pending_tasks (
+      recovered_into_binding_id TEXT NOT NULL,
+      source_binding_id TEXT NOT NULL,
+      source_manifest_digest TEXT NOT NULL CHECK (length(source_manifest_digest)=64),
+      source_task_id TEXT NOT NULL,
+      source_status TEXT NOT NULL,
+      goal TEXT NOT NULL,
+      card_id TEXT,
+      source_created_at TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      imported_at TEXT NOT NULL,
+      PRIMARY KEY(recovered_into_binding_id,source_binding_id,source_manifest_digest,source_task_id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS workbench_archive_recovery_pending_agent_instructions (
+      recovered_into_binding_id TEXT NOT NULL,
+      source_binding_id TEXT NOT NULL,
+      source_manifest_digest TEXT NOT NULL CHECK (length(source_manifest_digest)=64),
+      agent_id TEXT NOT NULL,
+      source_agent_name TEXT NOT NULL,
+      source_version_id TEXT NOT NULL,
+      source_version_number INTEGER NOT NULL CHECK (source_version_number > 0),
+      instructions_digest TEXT NOT NULL CHECK (length(instructions_digest)=64),
+      instructions TEXT NOT NULL,
+      source_created_at TEXT NOT NULL,
+      imported_at TEXT NOT NULL,
+      PRIMARY KEY(recovered_into_binding_id,source_binding_id,source_manifest_digest,agent_id,source_version_id)
+    ) STRICT;`);
   }
 
   listRecordsSync(scopes) {
@@ -198,6 +234,32 @@ export class WorkbenchRecoveryAdapter {
       for (const row of readRows(db, 'workbench_agent_model_selections')) records.push(record('agent:model-selection', row.agent_id, row.updated_at,
         rowValue(row, ['agent_id', 'provider_id', 'model_id', 'updated_at'])));
     }
+    if (selected.has('agent-instructions')) {
+      for (const agent of readRows(db, 'agents')) {
+        if (typeof this.store.listAgentProfileVersions !== 'function' || typeof this.store.getAgentProfileVersion !== 'function') continue;
+        try {
+          const latest = this.store.listAgentProfileVersions(agent.id)[0];
+          if (!latest) continue;
+          const version = this.store.getAgentProfileVersion(agent.id, latest.versionId);
+          if (!version.instructions || version.instructions.length > 20000 || hasCredentialSignal(version.instructions)) continue;
+          records.push(record('agent:instruction-draft', json([agent.id, version.versionId, version.instructionsDigest]), version.createdAt, {
+            agentId: agent.id, sourceAgentName: agent.name, sourceVersionId: version.versionId,
+            sourceVersionNumber: version.versionNumber, instructionsDigest: version.instructionsDigest,
+            instructions: version.instructions, sourceCreatedAt: version.createdAt,
+          }));
+        } catch { /* Unreadable or unverifiable profile history is deliberately not portable. */ }
+      }
+      for (const row of readRows(db, 'workbench_archive_recovery_pending_agent_instructions')) {
+        const id = json([row.agent_id, row.source_version_id, row.instructions_digest]);
+        if (records.some((item) => item.type === 'agent:instruction-draft' && item.id === id)) continue;
+        records.push(record('agent:instruction-draft', id, row.imported_at, {
+          agentId: row.agent_id, sourceAgentName: row.source_agent_name, sourceVersionId: row.source_version_id,
+          sourceVersionNumber: row.source_version_number, instructionsDigest: row.instructions_digest,
+          instructions: row.instructions, sourceCreatedAt: row.source_created_at,
+          sourceBindingId: row.source_binding_id, sourceManifestDigest: row.source_manifest_digest,
+        }));
+      }
+    }
     if (selected.has('tasks')) {
       const githubHandoffs = new Set();
       for (const row of readRows(db, 'workbench_github_upgrade_tasks')) {
@@ -226,13 +288,13 @@ export class WorkbenchRecoveryAdapter {
         if (handoff.execution_status === 'completed' && completeCheckHistory && timestampIsValid(changedAt)
           && validGithubUpgrade(value) && !hasCredentialSignal(value.upgrade.decision_reason ?? '')) records.push(record('task:github-upgrade', handoff.id, changedAt, value));
         else records.push(record('task:pending-checkpoint', handoff.id, '', { originalTaskId: handoff.id, goal: handoff.goal,
-          cardId: handoff.card_id, createdAt: handoff.created_at, state: '待核对', reason: completeCheckHistory
+          cardId: handoff.card_id, createdAt: handoff.created_at, sourceStatus: handoff.execution_status, state: '待核对', reason: completeCheckHistory
             ? 'GitHub 升级验收任务状态不完整，需人工核对' : '检查项有无时间戳的变更，需人工核对' }));
       }
       for (const row of readRows(db, 'workbench_handoffs')) {
         if (githubHandoffs.has(row.id)) continue;
         records.push(record('task:pending-checkpoint', row.id, '', {
-          originalTaskId: row.id, goal: row.goal, cardId: row.card_id, createdAt: row.created_at,
+          originalTaskId: row.id, goal: row.goal, cardId: row.card_id, createdAt: row.created_at, sourceStatus: row.execution_status,
           state: '待核对', reason: row.execution_status === 'completed'
             ? '原工作台签收不能由清单摘要证明，需在本机原任务重新确认'
             : '原任务执行结果需在原环境核实',
@@ -247,9 +309,16 @@ export class WorkbenchRecoveryAdapter {
         } else {
           records.push(record('task:pending-checkpoint', row.id, '', {
             originalTaskId: row.id, goal: row.goal, cardId: row.card_id, createdAt: row.created_at,
-            state: '待核对', reason: '待归属任务需要负责人确认，不会自动分派',
+            sourceStatus: row.status, state: '待核对', reason: '待归属任务需要负责人确认，不会自动分派',
           }));
         }
+      }
+      for (const row of readRows(db, 'workbench_archive_recovery_pending_tasks')) {
+        records.push(record('task:recovery-evidence', json([row.source_binding_id, row.source_manifest_digest, row.source_task_id]), row.imported_at, {
+          sourceBindingId: row.source_binding_id, sourceManifestDigest: row.source_manifest_digest,
+          originalTaskId: row.source_task_id, sourceStatus: row.source_status, goal: row.goal, cardId: row.card_id,
+          createdAt: row.source_created_at, reason: row.reason,
+        }));
       }
     }
     return records.filter(item => !hasCredentialSignal(item.value));
@@ -257,7 +326,7 @@ export class WorkbenchRecoveryAdapter {
 
   async listRecords(scopes) { return this.listRecordsSync(scopes); }
 
-  async applyRecords({ mode, scopes, records, expectedLocal = [], confirmed, archiveBindingConfirmed = false, archiveBindingId = null }) {
+  async applyRecords({ mode, scopes, records, expectedLocal = [], confirmed, archiveBindingConfirmed = false, archiveBindingId = null, sourceManifestDigest = null, sourceArchiveId = null }) {
     if (mode === 'overwrite' && confirmed !== true) throw new Error('recovery-overwrite-confirmation-required');
     const selected = new Set(scopes);
     const imported = [];
@@ -285,7 +354,42 @@ export class WorkbenchRecoveryAdapter {
             conflicts.push({ ...item, reason: '原任务稳定编号缺失/不匹配或清单编号重复，保留待核对' });
             continue;
           }
-          conflicts.push({ ...item, reason: item.value.reason ?? '原任务状态需核对，未恢复到执行队列' });
+          if (confirmed !== true || typeof archiveBindingId !== 'string' || !archiveBindingId || !DIGEST.test(sourceManifestDigest ?? '')) {
+            conflicts.push({ ...item, reason: '缺少绑定确认或清单摘要，未保存待核对任务证据' });
+            continue;
+          }
+          try {
+            const value = item.value;
+            if (typeof value.goal !== 'string' || !value.goal.trim() || value.goal.length > 2000 || hasCredentialSignal(value)
+              || (value.createdAt !== undefined && typeof value.createdAt !== 'string')) throw new Error('任务摘要无法安全保存');
+            const originBinding = typeof value.sourceBindingId === 'string' && value.sourceBindingId
+              ? value.sourceBindingId : (sourceArchiveId ?? archiveBindingId);
+            const originDigest = DIGEST.test(value.sourceManifestDigest ?? '') ? value.sourceManifestDigest : sourceManifestDigest;
+            this.saveRecoveryTaskEvidence(db,
+              record('task:recovery-evidence', json([originBinding, originDigest, value.originalTaskId]), new Date().toISOString(),
+                { ...value, sourceBindingId: originBinding, sourceManifestDigest: originDigest }), archiveBindingId);
+            imported.push(item);
+            conflicts.push({ ...item, reason: item.value.reason ?? '旧任务状态已保存为只读待核对证据；未进入执行队列' });
+          } catch (error) {
+            conflicts.push({ ...item, reason: error instanceof Error ? error.message : '任务证据保存失败' });
+          }
+          continue;
+        }
+        if (item.type === 'task:recovery-evidence' || item.type === 'agent:instruction-draft') {
+          if (confirmed !== true || typeof archiveBindingId !== 'string' || !archiveBindingId || !DIGEST.test(sourceManifestDigest ?? '')) {
+            conflicts.push({ ...item, reason: '缺少绑定确认或清单摘要，未保存待采用证据' });
+            continue;
+          }
+          try {
+            if (item.type === 'task:recovery-evidence') this.saveRecoveryTaskEvidence(db, item, archiveBindingId);
+            else this.saveAgentInstructionDraft(db, item, archiveBindingId, sourceManifestDigest, sourceArchiveId);
+            imported.push(item);
+            conflicts.push({ ...item, reason: item.type === 'agent:instruction-draft'
+              ? 'Agent 自定义指令已保存为待采用草稿；不会写入或启用当前配置'
+              : '普通任务证据已保存为只读待核对记录；未进入执行队列' });
+          } catch (error) {
+            conflicts.push({ ...item, reason: error instanceof Error ? error.message : '待采用证据保存失败' });
+          }
           continue;
         }
         const key = `${item.type}\0${item.id}`;
@@ -462,6 +566,67 @@ export class WorkbenchRecoveryAdapter {
       checks_version=excluded.checks_version,decision=NULL,decided_at=NULL,decision_reason=NULL`)
       .run(upgrade.handoff_id,upgrade.project_name,upgrade.repository,upgrade.change_id,upgrade.is_primary,json(GITHUB_UPGRADE_CHECKLIST),
         '{}',0);
+  }
+
+  saveRecoveryTaskEvidence(db, item, recoveredIntoBindingId) {
+    const value = item.value;
+    if (!identityMatches(item) || !timestampIsValid(item.updatedAt) || !DIGEST.test(value.sourceManifestDigest ?? '')
+      || typeof value.sourceBindingId !== 'string' || !value.sourceBindingId || typeof value.originalTaskId !== 'string'
+      || typeof value.goal !== 'string' || !value.goal.trim() || value.goal.length > 2000 || hasCredentialSignal(value)) {
+      throw new Error('普通任务证据格式无效');
+    }
+    const sourceStatus = ['starting','running','interrupted','completed','failed','cancelled','pending_attribution','unknown'].includes(value.sourceStatus)
+      ? value.sourceStatus : 'unknown';
+    const row = { recovered_into_binding_id: recoveredIntoBindingId, source_binding_id: value.sourceBindingId,
+      source_manifest_digest: value.sourceManifestDigest, source_task_id: value.originalTaskId, source_status: sourceStatus,
+      goal: value.goal, card_id: typeof value.cardId === 'string' ? value.cardId : null,
+      source_created_at: typeof value.createdAt === 'string' ? value.createdAt : '',
+      reason: typeof value.reason === 'string' ? value.reason.slice(0, 500) : '原任务状态需核对', imported_at: new Date().toISOString() };
+    db.prepare(`INSERT OR IGNORE INTO workbench_archive_recovery_pending_tasks
+      (recovered_into_binding_id,source_binding_id,source_manifest_digest,source_task_id,source_status,goal,card_id,source_created_at,reason,imported_at)
+      VALUES(@recovered_into_binding_id,@source_binding_id,@source_manifest_digest,@source_task_id,@source_status,@goal,@card_id,@source_created_at,@reason,@imported_at)`).run(row);
+    const saved = db.prepare(`SELECT source_status,goal,card_id,source_created_at,reason FROM workbench_archive_recovery_pending_tasks
+      WHERE recovered_into_binding_id=? AND source_binding_id=? AND source_manifest_digest=? AND source_task_id=?`)
+      .get(row.recovered_into_binding_id,row.source_binding_id,row.source_manifest_digest,row.source_task_id);
+    if (!saved || saved.source_status !== row.source_status || saved.goal !== row.goal || saved.card_id !== row.card_id
+      || saved.source_created_at !== row.source_created_at || saved.reason !== row.reason) throw new Error('已有不同任务证据，保留本机记录');
+  }
+
+  saveAgentInstructionDraft(db, item, recoveredIntoBindingId, manifestDigest, sourceArchiveId) {
+    const value = item.value;
+    if (!identityMatches(item) || !timestampIsValid(item.updatedAt) || typeof value.agentId !== 'string' || !value.agentId
+      || typeof value.sourceVersionId !== 'string' || !value.sourceVersionId || !Number.isSafeInteger(value.sourceVersionNumber)
+      || value.sourceVersionNumber < 1 || !DIGEST.test(value.instructionsDigest ?? '') || typeof value.instructions !== 'string'
+      || value.instructions.length > 20000 || Buffer.byteLength(value.instructions, 'utf8') > 80000
+      || sha256(value.instructions) !== value.instructionsDigest || hasCredentialSignal(value.instructions)) throw new Error('Agent 指令草稿格式或摘要无效');
+    const sourceBinding = typeof value.sourceBindingId === 'string' && value.sourceBindingId
+      ? value.sourceBindingId : (sourceArchiveId ?? recoveredIntoBindingId);
+    const sourceManifest = DIGEST.test(value.sourceManifestDigest ?? '') ? value.sourceManifestDigest : manifestDigest;
+    const row = { recovered_into_binding_id: recoveredIntoBindingId, source_binding_id: sourceBinding,
+      source_manifest_digest: sourceManifest, agent_id: value.agentId,
+      source_agent_name: typeof value.sourceAgentName === 'string' ? value.sourceAgentName.slice(0, 120) : value.agentId,
+      source_version_id: value.sourceVersionId, source_version_number: value.sourceVersionNumber,
+      instructions_digest: value.instructionsDigest, instructions: value.instructions,
+      source_created_at: typeof value.sourceCreatedAt === 'string' ? value.sourceCreatedAt : item.updatedAt,
+      imported_at: new Date().toISOString() };
+    db.prepare(`INSERT OR IGNORE INTO workbench_archive_recovery_pending_agent_instructions
+      (recovered_into_binding_id,source_binding_id,source_manifest_digest,agent_id,source_agent_name,source_version_id,source_version_number,instructions_digest,instructions,source_created_at,imported_at)
+      VALUES(@recovered_into_binding_id,@source_binding_id,@source_manifest_digest,@agent_id,@source_agent_name,@source_version_id,@source_version_number,@instructions_digest,@instructions,@source_created_at,@imported_at)`).run(row);
+    const saved = db.prepare(`SELECT instructions_digest,instructions FROM workbench_archive_recovery_pending_agent_instructions
+      WHERE recovered_into_binding_id=? AND source_binding_id=? AND source_manifest_digest=? AND agent_id=? AND source_version_id=?`)
+      .get(row.recovered_into_binding_id,row.source_binding_id,row.source_manifest_digest,row.agent_id,row.source_version_id);
+    if (!saved || saved.instructions_digest !== row.instructions_digest || saved.instructions !== row.instructions) throw new Error('已有不同 Agent 草稿，保留本机记录');
+  }
+
+  listRecoveryEvidence(recoveredIntoBindingId) {
+    if (typeof recoveredIntoBindingId !== 'string' || !recoveredIntoBindingId || recoveredIntoBindingId.length > 150) throw new Error('recovery-binding-invalid');
+    const { db } = this.store;
+    return {
+      tasks: db.prepare(`SELECT source_task_id AS id,source_status AS sourceStatus,goal,card_id AS cardId,source_created_at AS createdAt,reason,source_binding_id AS sourceBindingId,source_manifest_digest AS sourceManifestDigest,imported_at AS importedAt
+        FROM workbench_archive_recovery_pending_tasks WHERE recovered_into_binding_id=? ORDER BY imported_at DESC`).all(recoveredIntoBindingId),
+      agentInstructions: db.prepare(`SELECT agent_id AS agentId,source_agent_name AS sourceAgentName,source_version_id AS sourceVersionId,source_version_number AS sourceVersionNumber,instructions_digest AS instructionsDigest,instructions,source_created_at AS createdAt,source_binding_id AS sourceBindingId,source_manifest_digest AS sourceManifestDigest,imported_at AS importedAt
+        FROM workbench_archive_recovery_pending_agent_instructions WHERE recovered_into_binding_id=? ORDER BY imported_at DESC`).all(recoveredIntoBindingId),
+    };
   }
 }
 

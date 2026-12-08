@@ -3,7 +3,7 @@ import { formatLocalDateTime } from '../shared/local-dates.mjs';
 
 const labels = {
   projects: '项目、模块与进展', tasks: '任务与检查点', preferences: '个人设置与提醒',
-  agents: 'Agent 与配置', 'archive-references': '档案与成果引用',
+  agents: 'Agent 与岗位配置', 'agent-instructions': 'Agent 自定义指令草稿', 'archive-references': '档案与成果引用',
 };
 
 const errors = {
@@ -13,13 +13,14 @@ const errors = {
 
 export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored }) {
   const [state, setState] = useState(null);
-  const [scopes, setScopes] = useState(Object.keys(labels));
+  const [scopes, setScopes] = useState(() => Object.keys(labels).filter(scope => scope !== 'agent-instructions'));
   const [mode, setMode] = useState('incremental');
   const [confirmRestore, setConfirmRestore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [summary, setSummary] = useState(null);
   const [conflictPreview, setConflictPreview] = useState(null);
+  const [evidence, setEvidence] = useState(null);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -51,6 +52,7 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored }) {
     {state?.pending && <p role="status">后台更新待补写。上一份有效清单可继续使用。</p>}
     <fieldset disabled={busy || !state || Boolean(state.error)}>
       <legend>选择范围</legend>
+      {scopes.includes('agent-instructions') && <p>备份包含已验证版本的指令正文。恢复后请在 Agent 设置中核对并决定是否采用。</p>}
       {Object.entries(labels).map(([scope, label]) => <label key={scope}>
         <input type="checkbox" checked={scopes.includes(scope)} onChange={event => {
           setConfirmRestore(false);
@@ -83,6 +85,26 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored }) {
     </fieldset>
     <button className="text-link" type="button" disabled={busy} onClick={() =>
       run(async () => { setState(await adapter.getArchiveRecoveryState({ bindingId })); setConfirmRestore(false); })}>重新读取清单</button>
+    {typeof adapter.listArchiveRecoveryEvidence === 'function' && <button className="text-link" type="button" disabled={busy}
+      onClick={() => run(async () => setEvidence(await adapter.listArchiveRecoveryEvidence({ bindingId })))}>查看本机已保存的待核对证据</button>}
+    {evidence && <section className="archive-recovery-evidence" aria-label="本机恢复待核对证据">
+      <h4>本机保存的待核对证据</h4>
+      <p>以下内容不会进入执行队列，也不会修改 Agent 当前配置。</p>
+      {evidence.tasks.length > 0 && <details open><summary>普通任务摘要（{evidence.tasks.length}）</summary><ul>
+        {evidence.tasks.map(item => <li key={`${item.sourceBindingId}:${item.sourceManifestDigest}:${item.id}`}>
+          <b>{item.goal}</b><p>来源任务 {item.id} · 状态 {item.sourceStatus} · {item.reason}</p>
+        </li>)}
+      </ul></details>}
+      {evidence.agentInstructions.length > 0 && <details><summary>Agent 待采用指令草稿（{evidence.agentInstructions.length}）</summary><ul>
+        {evidence.agentInstructions.map(item => <li key={`${item.sourceBindingId}:${item.sourceManifestDigest}:${item.agentId}:${item.sourceVersionId}`}>
+          <details><summary>{item.sourceAgentName} · 版本 {item.sourceVersionNumber} · {item.instructionsDigest.slice(0, 12)}</summary>
+            <p>这是不可变版本的待采用副本。请先人工核对，再自行决定是否在 Agent 配置中采用。</p>
+            <pre className="operation-import-record">{item.instructions}</pre>
+          </details>
+        </li>)}
+      </ul></details>}
+      {evidence.tasks.length === 0 && evidence.agentInstructions.length === 0 && <p>当前绑定下没有已保存的待核对证据。</p>}
+    </section>}
     {summary && <>
       <p role="status">已导入 {summary.imported} 条 · 保留本机 {summary.keptLocal} 条 · 待核对 {summary.conflicts.length} 条</p>
       {summary.conflicts.length > 0 && <details><summary>待核对记录</summary><ul>{summary.conflicts.map((item, index) =>

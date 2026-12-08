@@ -3,6 +3,7 @@ export const RECOVERY_SCOPES = [
   'tasks',
   'preferences',
   'agents',
+  'agent-instructions',
   'archive-references',
 ] as const;
 
@@ -46,5 +47,7 @@ export interface RecoveryDataAdapter {
     confirmed: boolean;
     archiveBindingConfirmed?: boolean;
     archiveBindingId?: string;
+    sourceManifestDigest?: string;
+    sourceArchiveId?: string;
   }): Promise<RecoverySummary>;
 }

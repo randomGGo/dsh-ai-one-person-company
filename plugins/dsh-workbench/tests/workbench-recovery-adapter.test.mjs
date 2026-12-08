@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { createArchiveWorkspace } from '../src/host/archive-workspace.mjs';
@@ -94,6 +94,82 @@ describe('WorkbenchRecoveryAdapter', () => {
     expect(target.getUnassignedTarget(draft.id)).toEqual(draft);
     expect((await adapter.applyRecords({ ...input, expectedLocal: records })).imported).toBe(0);
     expect(target.db.prepare("SELECT COUNT(*) AS n FROM workbench_execution_queue").get().n).toBe(0);
+  });
+
+  it('stores unresolved ordinary-task evidence by archive binding without recreating a handoff or queue row', async () => {
+    const source = fixture();
+    const target = fixture();
+    const at = '2026-12-01T00:00:00.000Z';
+    source.db.prepare("INSERT INTO agents(id,name,description,created_at,updated_at,status) VALUES('agent-pending','待核对测试','',?,?, 'disabled')").run(at, at);
+    source.db.prepare(`INSERT INTO workbench_handoffs(id,request_id,request_signature,goal,card_id,agent_id,snapshot_json,status,execution_status,created_at)
+      VALUES('handoff-pending','request-pending','sig','合成来源任务',NULL,'agent-pending','{}','pending_execution_adapter','running',?)`).run(at);
+    const pending = (await new WorkbenchRecoveryAdapter(source).listRecords(['tasks']))[0];
+    const adapter = new WorkbenchRecoveryAdapter(target);
+    const first = await adapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [pending], confirmed: true,
+      archiveBindingId: 'binding-one', sourceManifestDigest: '1'.repeat(64) });
+    expect(first).toMatchObject({ imported: 1, conflicts: [expect.objectContaining({ type: 'task:pending-checkpoint' })] });
+    expect(target.db.prepare("SELECT COUNT(*) AS n FROM workbench_handoffs WHERE id='handoff-pending'").get().n).toBe(0);
+    expect(target.db.prepare('SELECT COUNT(*) AS n FROM workbench_execution_queue').get().n).toBe(0);
+    expect(adapter.listRecoveryEvidence('binding-one').tasks).toEqual([expect.objectContaining({
+      id: 'handoff-pending', sourceStatus: 'running', goal: '合成来源任务', sourceBindingId: 'binding-one', sourceManifestDigest: '1'.repeat(64),
+    })]);
+    const portable = (await adapter.listRecords(['tasks'])).find((item) => item.type === 'task:recovery-evidence');
+    const secondTarget = fixture();
+    const secondAdapter = new WorkbenchRecoveryAdapter(secondTarget);
+    await secondAdapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [portable], confirmed: true,
+      archiveBindingId: 'binding-two', sourceManifestDigest: '2'.repeat(64) });
+    expect(secondAdapter.listRecoveryEvidence('binding-two').tasks[0]).toMatchObject({
+      id: 'handoff-pending', sourceBindingId: 'binding-one', sourceManifestDigest: '1'.repeat(64),
+    });
+  });
+
+  it('imports versioned Agent instructions only into an inactive review draft', async () => {
+    const source = fixture();
+    const target = fixture();
+    const at = '2026-12-01T00:00:00.000Z';
+    const agentId = 'agent-instructions';
+    const addVersion = (store, name, instructions, versionId) => {
+      store.db.prepare('INSERT INTO agents(id,name,description,created_at,updated_at,status) VALUES(?,?,?,?,?,?)')
+        .run(agentId, name, '合成描述', at, at, 'disabled');
+      const versionPath = `agent-profiles/${agentId}/${versionId}.md`;
+      const profileDir = path.join(path.dirname(store.databasePath), 'agent-profiles', agentId);
+      fs.mkdirSync(profileDir, { recursive: true });
+      fs.writeFileSync(path.join(profileDir, `${versionId}.md`), instructions, 'utf8');
+      store.db.prepare(`INSERT INTO workbench_agent_profile_versions(version_id,agent_id,version_number,config_json,instructions_relative_path,instructions_sha256,owner_source,created_at)
+        VALUES(?,?,1,?,?,?,'owner-create-update',?)`).run(versionId, agentId,
+        JSON.stringify({ name, description: '合成描述', deliverables: '', color: null, positionId: null, skillIds: [] }),
+        versionPath, createHash('sha256').update(instructions).digest('hex'), at);
+    };
+    const sourceVersionId = randomUUID();
+    const targetVersionId = randomUUID();
+    const sourceText = '仅提供建议，需要用户逐项确认。';
+    const targetText = '本机当前配置文本。';
+    addVersion(source, '合成 Agent', sourceText, sourceVersionId);
+    addVersion(target, '合成 Agent', targetText, targetVersionId);
+    const sourceAdapter = new WorkbenchRecoveryAdapter(source);
+    expect((await sourceAdapter.listRecords(['agents'])).some(item => item.type === 'agent:instruction-draft')).toBe(false);
+    const draft = (await sourceAdapter.listRecords(['agent-instructions'])).find((item) => item.type === 'agent:instruction-draft');
+    expect(draft.value.instructions).toBe(sourceText);
+    const targetAdapter = new WorkbenchRecoveryAdapter(target);
+    const result = await targetAdapter.applyRecords({ mode: 'incremental', scopes: ['agent-instructions'], records: [draft], confirmed: true,
+      archiveBindingId: 'binding-agent', sourceManifestDigest: 'a'.repeat(64) });
+    expect(result).toMatchObject({ imported: 1, conflicts: [expect.objectContaining({ type: 'agent:instruction-draft' })] });
+    expect(result.conflicts[0].reason).toContain('不会写入或启用');
+    expect(target.getAgentProfileVersion(agentId, targetVersionId).instructions).toBe(targetText);
+    expect(target.db.prepare('SELECT COUNT(*) AS n FROM workbench_agent_profile_versions WHERE agent_id=?').get(agentId).n).toBe(1);
+    expect(targetAdapter.listRecoveryEvidence('binding-agent').agentInstructions).toEqual([expect.objectContaining({
+      agentId, sourceAgentName: '合成 Agent', instructions: sourceText,
+    })]);
+    const unsafeText = 'password=synthetic-placeholder';
+    const unsafeVersionId = randomUUID();
+    const unsafe = { type: 'agent:instruction-draft', id: JSON.stringify([agentId, unsafeVersionId, createHash('sha256').update(unsafeText).digest('hex')]),
+      updatedAt: at, value: { agentId, sourceAgentName: '合成 Agent', sourceVersionId: unsafeVersionId, sourceVersionNumber: 2,
+        instructionsDigest: createHash('sha256').update(unsafeText).digest('hex'), instructions: unsafeText, sourceCreatedAt: at } };
+    const rejected = await targetAdapter.applyRecords({ mode: 'incremental', scopes: ['agent-instructions'], records: [unsafe], confirmed: true,
+      archiveBindingId: 'binding-agent', sourceManifestDigest: 'b'.repeat(64) });
+    expect(rejected.imported).toBe(0);
+    expect(targetAdapter.listRecoveryEvidence('binding-agent').agentInstructions).toHaveLength(1);
+    expect(targetAdapter.listRecoveryEvidence('another-binding').agentInstructions).toHaveLength(0);
   });
 
   it('exports nonterminal work as a pending-checkpoint and never inserts it into the execution queue', async () => {
