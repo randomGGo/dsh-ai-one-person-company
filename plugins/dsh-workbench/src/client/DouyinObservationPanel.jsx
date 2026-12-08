@@ -25,6 +25,7 @@ const STATUS_TEXT = {
   audience_metrics_missing: '统计项缺失',
   observation_time_invalid: '观察时间无效',
   work_coverage_unknown: '作品覆盖范围未确认',
+  publication_order_unconfirmed: '同日作品发布顺序未确认',
   already_attempted_today: '今天已自动同步',
   backoff: '同步暂缓',
   automatic_paused: '自动观察已暂停，请完成登录并手动核对',

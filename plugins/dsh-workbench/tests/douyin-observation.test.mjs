@@ -285,6 +285,7 @@ describe('Douyin observation service', () => {
     let clock = new Date('2026-12-09T04:00:00.000Z');
     let accountIdentity = 'synthetic-account-a';
     let failure = null;
+    let suppliedWorks = null;
     const reads = [];
     const reader = {
       async read(input = {}) {
@@ -293,7 +294,7 @@ describe('Douyin observation service', () => {
         return {
           status: 'ok', accountIdentity, observedAt: clock.toISOString(),
           worksCoverage: input.latestThree ? 'latest_three_published_visible' : 'currently_rendered_cards_only',
-          works: [1, 2, 3, 4, 5].map(day => ({
+          works: suppliedWorks ?? [1, 2, 3, 4, 5].map(day => ({
             workId: `work-${day}`, title: `合成作品 ${day}`, releaseDate: `2026-12-0${day}`, visibility: 'published',
             metrics: { playCount: String(day * 10), followersGained: String(day), favoriteCount: String(day + 1), shareCount: String(day + 2), commentCount: String(day + 3), likeCount: '99' },
           })),
@@ -369,6 +370,25 @@ describe('Douyin observation service', () => {
     expect(project.history.filter(item => item.accountIdentity === 'synthetic-account-b')).toHaveLength(1);
     expect(project.history.find(item => item.accountIdentity === 'synthetic-account-a').works[0].metrics)
       .toEqual({ playCount: '50', followersGained: '5', favoriteCount: '6', shareCount: '7', commentCount: '8' });
+
+    const sameDay = [
+      { workId: 'early', releaseTime: '08:25' },
+      { workId: 'late', releaseTime: '16:20' },
+      { workId: 'noon', releaseTime: '12:20' },
+      { workId: 'morning', releaseTime: '10:15' },
+    ].map(work => ({ ...work, title: work.workId, releaseDate: '2026-12-10', visibility: 'published', metrics: { playCount: '0' } }));
+    clock = new Date('2026-12-10T10:00:00.000Z');
+    suppliedWorks = sameDay.map(({ releaseTime, ...work }, index) => index === 0 ? work : { ...work, releaseTime });
+    expect((await service.refreshProjectDouyin(card.id)).status).toBe('publication_order_unconfirmed');
+    expect(service.getProjectDouyin(card.id).history.filter(item => item.accountIdentity === 'synthetic-account-b').map(item => item.id))
+      .toEqual([replacementRead.snapshot.id]);
+    expect(attention().find(item => item.reason === 'publication_order_unconfirmed')).toMatchObject({ severity: 'yellow', cardId: card.id });
+
+    clock = new Date('2026-12-10T10:10:00.000Z');
+    suppliedWorks = sameDay;
+    const confirmedWorks = await service.refreshProjectDouyin(card.id);
+    expect(confirmedWorks.snapshot.works.map(({ workId, releaseTime }) => [workId, releaseTime]))
+      .toEqual([['late', '16:20'], ['noon', '12:20'], ['morning', '10:15']]);
   });
 
   it('migrates and reopens a legacy singleton once, preserving selection, history, snapshots, drafts, and attempts', async () => {

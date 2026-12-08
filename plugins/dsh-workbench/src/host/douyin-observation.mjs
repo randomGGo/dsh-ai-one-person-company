@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { DOUYIN_AUDIENCE_METRICS, DOUYIN_PROJECT_METRICS, DOUYIN_WORK_METRICS, latestThreeDouyinWorks, sameObservedWork } from '../shared/douyin-observation.mjs';
+import { DOUYIN_AUDIENCE_METRICS, DOUYIN_PROJECT_METRICS, DOUYIN_WORK_METRICS, isDouyinReleaseTime, latestThreeDouyinWorks, sameObservedWork, verifiedLatestThreeDouyinWorks } from '../shared/douyin-observation.mjs';
 import { ensureIndexDefinition } from './sqlite-schema-batch.mjs';
 
 const AUTO_DAY_INDEX = "CREATE UNIQUE INDEX idx_workbench_preview_douyin_auto_day ON workbench_preview_douyin_sync_attempts(attempt_day,account_identity) WHERE attempt_kind='auto'";
@@ -480,7 +480,8 @@ export function createDouyinObservationService({ store, reader, now = () => new 
       if (!Array.isArray(result.works)) throw new Error('works-invalid');
       const works = result.works.filter((work) => work?.visibility === 'published').map(sanitizeWork);
       if (latestThree) {
-        const observedWorks = latestThreeDouyinWorks(works);
+        const observedWorks = verifiedLatestThreeDouyinWorks(works);
+        if (!observedWorks) return syncResult('publication_order_unconfirmed', attempt.attemptId, attempt.binding.accountIdentity);
         const quality = observedWorks.every(work => Object.keys(DOUYIN_PROJECT_METRICS).every(key => Object.hasOwn(work.metrics, key))) ? 'complete' : 'partial';
         const snapshot = { id: randomUUID(), accountIdentity: attempt.binding.accountIdentity, observedAt, audiencePeriod: '',
           worksCoverage: coverage, audience: {}, works: observedWorks, quality };
@@ -900,7 +901,9 @@ function sanitizeWork(work) {
   const title = requiredText(work.title, 1, 300, 'work-title');
   const releaseDate = normalizeDate(work.releaseDate);
   if (!releaseDate) throw new Error('douyin-work-date-invalid');
-  return { ...(workId ? { workId } : {}), title, releaseDate, visibility: 'published', metrics: sanitizeMetrics(work.metrics, WORK_KEYS) };
+  const releaseTime = work.releaseTime;
+  return { ...(workId ? { workId } : {}), title, releaseDate, ...(isDouyinReleaseTime(releaseTime) && { releaseTime }),
+    visibility: 'published', metrics: sanitizeMetrics(work.metrics, WORK_KEYS) };
 }
 
 function isLocalScope(scope) {
@@ -980,7 +983,7 @@ function validIso(value) {
 }
 
 function safeStatus(status) {
-  const allowed = new Set(['login_required', 'verification_required', 'unknown_page', 'layout_changed', 'account_changed', 'account_identity_unknown', 'selected_work_not_found', 'selected_work_ambiguous', 'audience_period_unconfirmed', 'read_error', 'login_window_open', 'audience_metrics_missing']);
+  const allowed = new Set(['login_required', 'verification_required', 'unknown_page', 'layout_changed', 'account_changed', 'account_identity_unknown', 'selected_work_not_found', 'selected_work_ambiguous', 'audience_period_unconfirmed', 'read_error', 'login_window_open', 'audience_metrics_missing', 'publication_order_unconfirmed']);
   return allowed.has(status) ? status : 'read_error';
 }
 

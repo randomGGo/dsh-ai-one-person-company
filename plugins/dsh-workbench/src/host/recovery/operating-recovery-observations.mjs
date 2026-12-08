@@ -1,3 +1,5 @@
+import { isDouyinReleaseTime } from '../../shared/douyin-observation.mjs';
+
 const TYPES = new Set(['project:github-observation', 'project:douyin-binding', 'project:douyin-snapshot']);
 const METRICS = new Set(['releases', 'stars', 'feedback', 'traffic']);
 const HEX = /^[a-f0-9]{64}$/;
@@ -119,11 +121,12 @@ function snapshotParts(row) {
       }
       return unit === '' && Number.isSafeInteger(number);
     });
+  const workKeys = new Set(['workId', 'title', 'releaseDate', 'releaseTime', 'visibility', 'metrics']);
   if (!safeNumberMap(audience, audienceKeys) || !Array.isArray(works) || works.length > 100
-    || !works.every(work => exactKeys(work, ['workId', 'title', 'releaseDate', 'visibility', 'metrics'])
-      || exactKeys(work, ['title', 'releaseDate', 'visibility', 'metrics']))
-    || !works.every(work => (work.workId === undefined || validText(work.workId, 160))
+    || !works.every(work => work && Object.keys(work).every(key => workKeys.has(key))
+      && (work.workId === undefined || validText(work.workId, 160))
       && validText(work.title, 500) && /^\d{4}-\d{2}-\d{2}$/.test(work.releaseDate)
+      && (work.releaseTime === undefined || isDouyinReleaseTime(work.releaseTime))
       && work.visibility === 'published' && safeNumberMap(work.metrics, workMetricKeys))) {
     throw new Error('recovery-douyin-snapshot-invalid');
   }

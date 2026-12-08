@@ -43,6 +43,26 @@ describe('read-only Douyin browser reader', () => {
     expect(shanghaiBoundary.works.map((work) => work.workId)).toEqual(['boundary']);
   });
 
+  it('uses visible publication times to select the latest three and refuses an ambiguous cutoff', () => {
+    const work = (workId, time = '') => ({ workId, title: workId, releaseDate: ('2026年11月08日 ' + time).trim(),
+      text: '已发布', metricsText: '播放 0' });
+    const cards = [work('early', '8:35'), work('latest', '17:10'), work('noon', '12:00'), work('morning', '10:05')];
+    const result = parseDouyinWorks(cards, { latestThree: true });
+    expect(result.status).toBe('ok');
+    expect(result.works.map(({ workId, releaseTime }) => [workId, releaseTime]))
+      .toEqual([['latest', '17:10'], ['noon', '12:00'], ['morning', '10:05']]);
+    expect(result.works[0].metrics).toEqual({ playCount: '0' });
+
+    expect(parseDouyinWorks([...cards.slice(1), work('unknown')], { latestThree: true }))
+      .toEqual({ status: 'publication_order_unconfirmed', works: [] });
+    expect(parseDouyinWorks([...cards.slice(1), work('tied', '10:05')], { latestThree: true }))
+      .toEqual({ status: 'publication_order_unconfirmed', works: [] });
+    const safeMembership = parseDouyinWorks([work('unknown'), ...cards.slice(1, 3)], { latestThree: true });
+    expect(safeMembership.status).toBe('ok');
+    expect(safeMembership.works.map(item => item.workId)).toEqual(['unknown', 'latest', 'noon']);
+    expect(safeMembership.works[0]).not.toHaveProperty('releaseTime');
+  });
+
   it('distinguishes login, verification, changed routes, unconfirmed audience periods and account identity', () => {
     expect(classifyDouyinPage({ url: DOUYIN_CREATOR_MANAGE_URL, text: '请登录抖音', expectedPath: '/creator-micro/content/manage' })).toBe('login_required');
     expect(classifyDouyinPage({ url: DOUYIN_CREATOR_MANAGE_URL, text: '请完成安全验证', expectedPath: '/creator-micro/content/manage' })).toBe('verification_required');

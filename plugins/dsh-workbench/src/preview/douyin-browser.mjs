@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { latestThreeDouyinWorks, sameObservedWork } from '../shared/douyin-observation.mjs';
+import { isDouyinReleaseTime, sameObservedWork, verifiedLatestThreeDouyinWorks } from '../shared/douyin-observation.mjs';
 
 export const DOUYIN_CREATOR_MANAGE_URL = 'https://creator.douyin.com/creator-micro/content/manage';
 export const DOUYIN_CREATOR_DATA_URL = 'https://creator.douyin.com/creator-micro/data-center/operation';
@@ -10,6 +10,7 @@ const MANAGE_PATH = new URL(DOUYIN_CREATOR_MANAGE_URL).pathname;
 const DATA_PATH = new URL(DOUYIN_CREATOR_DATA_URL).pathname;
 const WORK_CARD = '.video-card-content-Xt386b';
 const WORK_METRICS = '.metric-container-bHCadN';
+const DOUYIN_PUBLICATION_TEXT = /(\d{4})(?:年|[-/])\s*(\d{1,2})(?:月|[-/])\s*(\d{1,2})日?(?:[T\s]+(\d{1,2})[:：](\d{2})(?!\d))?/;
 const WORK_FIELDS = {
   播放: 'playCount',
   点赞: 'likeCount',
@@ -49,17 +50,21 @@ export function parseDouyinWorks(cards, { now = new Date(), selectedWork = null,
     if (visibility === 'private') continue;
     if (visibility !== 'published') return { status: 'layout_changed', works: [] };
     const title = clean(card.title);
-    const releaseDate = normalizeDouyinDate(card.releaseDate || card.text);
+    const { releaseDate, releaseTime } = parseDouyinPublication(card.releaseDate || card.text);
     if (!title || !releaseDate) return { status: 'layout_changed', works: [] };
     parsed.push({
       workId: clean(card.workId) || undefined,
       title,
       releaseDate,
+      ...(releaseTime && { releaseTime }),
       visibility,
       metrics: parseDouyinMetricText(card.metricsText, WORK_FIELDS),
     });
   }
-  if (latestThree) return { status: 'ok', works: latestThreeDouyinWorks(parsed) };
+  if (latestThree) {
+    const works = verifiedLatestThreeDouyinWorks(parsed);
+    return works ? { status: 'ok', works } : { status: 'publication_order_unconfirmed', works: [] };
+  }
   let selected = null;
   if (selectedWork) {
     const matches = parsed.filter((work) => matchesSelectedWork(work, selectedWork));
@@ -217,14 +222,15 @@ async function readVisibleAccount(page) {
 }
 
 async function extractWorkCards(page) {
-  const cards = await page.locator(WORK_CARD).evaluateAll((nodes) => nodes.map((node) => {
+  const cards = await page.locator(WORK_CARD).evaluateAll((nodes, publicationPattern) => nodes.map((node) => {
     const text = node.innerText ?? '';
     const title = node.querySelector('.info-title-text-Zob9RV')?.innerText?.trim() ?? '';
     const metricsText = node.querySelector('.metric-container-bHCadN')?.innerText ?? '';
     const id = node.getAttribute('data-id') || node.getAttribute('data-item-id') || node.querySelector('a[href*="/video/"]')?.getAttribute('href')?.match(/\/video\/(\d+)/)?.[1] || '';
-    const date = text.match(/\d{4}(?:年|[-/])\s*\d{1,2}(?:月|[-/])\s*\d{1,2}日?(?:\s+\d{1,2}:\d{2})?/)?.[0] ?? '';
-    return { workId: id, title, text, metricsText, releaseDate: date };
-  }));
+    const details = title ? text.replace(title, '') : text;
+    const date = details.match(new RegExp(publicationPattern))?.[0] ?? '';
+    return { workId: id, title, text: details, metricsText, releaseDate: date };
+  }), DOUYIN_PUBLICATION_TEXT.source);
   const text = await visibleText(page);
   return { cards, empty: /暂无作品|暂无内容/.test(text) };
 }
@@ -250,7 +256,7 @@ async function extractAudience(page) {
 function matchesSelectedWork(work, selected) {
   if (selected.workId && work.workId) return selected.workId === work.workId;
   return Boolean(selected.title && selected.releaseDate
-    && work.title === selected.title && work.releaseDate === normalizeDouyinDate(selected.releaseDate));
+    && work.title === selected.title && work.releaseDate === parseDouyinPublication(selected.releaseDate).releaseDate);
 }
 
 function isRecent(releaseDate, now) {
@@ -262,13 +268,15 @@ function isRecent(releaseDate, now) {
   return Number.isFinite(date) && days >= 0 && days <= 30;
 }
 
-function normalizeDouyinDate(value) {
-  const match = String(value ?? '').match(/(\d{4})(?:年|[-/])\s*(\d{1,2})(?:月|[-/])\s*(\d{1,2})日?/);
-  if (!match) return null;
-  const [, year, month, day] = match;
+function parseDouyinPublication(value) {
+  const match = String(value ?? '').match(DOUYIN_PUBLICATION_TEXT);
+  if (!match) return {};
+  const [, year, month, day, hours, minutes] = match;
   const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-  if (date.getUTCFullYear() !== Number(year) || date.getUTCMonth() !== Number(month) - 1 || date.getUTCDate() !== Number(day)) return null;
-  return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+  if (date.getUTCFullYear() !== Number(year) || date.getUTCMonth() !== Number(month) - 1 || date.getUTCDate() !== Number(day)) return {};
+  const releaseDate = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+  const releaseTime = hours && hours.padStart(2, '0') + ':' + minutes;
+  return { releaseDate, ...(isDouyinReleaseTime(releaseTime) && { releaseTime }) };
 }
 
 function safeUrl(value) {

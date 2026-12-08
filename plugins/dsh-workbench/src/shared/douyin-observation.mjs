@@ -20,10 +20,28 @@ export const DOUYIN_PROJECT_METRICS = {
   playCount: '播放量', followersGained: '作品带来关注', favoriteCount: '收藏', shareCount: '转发', commentCount: '评论',
 };
 
+export function isDouyinReleaseTime(value) {
+  return typeof value === 'string' && value.length === 5 && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
 export function latestThreeDouyinWorks(works) {
-  return [...works].sort((left, right) => right.releaseDate.localeCompare(left.releaseDate)).slice(0, 3)
-    .map(work => ({ ...work, metrics: Object.fromEntries(Object.entries(work.metrics)
+  const datesWithoutTime = new Set(works.filter(work => !isDouyinReleaseTime(work.releaseTime)).map(work => work.releaseDate));
+  return [...works].sort((left, right) => right.releaseDate.localeCompare(left.releaseDate)
+    || (datesWithoutTime.has(left.releaseDate) ? 0 : right.releaseTime.localeCompare(left.releaseTime)))
+    .slice(0, 3).map(work => ({ ...work, metrics: Object.fromEntries(Object.entries(work.metrics)
       .filter(([key]) => Object.hasOwn(DOUYIN_PROJECT_METRICS, key))) }));
+}
+
+export function verifiedLatestThreeDouyinWorks(works) {
+  const selected = latestThreeDouyinWorks(works);
+  if (works.length <= selected.length) return selected;
+  const boundary = selected.at(-1);
+  const sameDay = works.filter(work => work.releaseDate === boundary.releaseDate);
+  const kept = selected.filter(work => work.releaseDate === boundary.releaseDate).length;
+  if (sameDay.length === kept) return selected;
+  if (!sameDay.every(work => isDouyinReleaseTime(work.releaseTime))
+    || sameDay.filter(work => work.releaseTime >= boundary.releaseTime).length !== kept) return null;
+  return selected;
 }
 
 export function douyinSourceKind(source) {
