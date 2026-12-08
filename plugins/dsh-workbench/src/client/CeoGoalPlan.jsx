@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { canRetryCeoBusiness, CEO_DECISION_LABELS, ceoBusinessChoiceNames, normalizeCeoGoalPlan } from '../shared/ceo-goal-plan.mjs';
 import { businessWorkflowTemplateForGoal } from '../shared/business-workflow-templates.mjs';
 import { canAssignCardAgent } from '../shared/saved-goal.mjs';
@@ -10,6 +10,7 @@ import { nativeTextAuthorizationStatus } from './actions.mjs';
 
 export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDraft, onDraftChange, onStaffing, onStaffingApproved, onApplied, openWorkspaceOnNeeded = false, children }) {
   const { id: targetId } = target;
+  const automaticScopeId = useId();
   const [planState, setPlanState] = useState(target.ceoGoalProgress ?? null);
   const [scopePreview, setScopePreview] = useState(null);
   const [clarification, setClarification] = useState('');
@@ -130,6 +131,15 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     workspaceOpenAttempted.current = true;
     void operate(() => onApplied(receipt, planHeading.current, true));
   }, [openWorkspaceOnNeeded, busy, working, planState, phase, targetId, onApplied]);
+
+  async function beginAutomaticArrangement() {
+    try {
+      publishPlan(await readWithDeadline(() => adapter.beginCeoGoal({ targetId })));
+    } catch (cause) {
+      const current = await check().catch(() => null);
+      if (!current || current.status === 'idle') throw cause;
+    }
+  }
 
   async function prepare(retry = false, confirmedRewriteDigest = null) {
     setScopePreview(null);
@@ -277,7 +287,13 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
     </section>}
     {!planState && !error && <p role="status">正在读取方案…</p>}
     {!planState && error && button('重新读取方案', () => operate(check))}
-    {(planState?.status === 'idle' || planState?.status === 'prepared' && !scopePreview
+    {planState?.status === 'idle' && typeof adapter.beginCeoGoal === 'function' && <>
+      <p id={automaticScopeId}>目标已保存。请 CEO 自动安排即允许 CEO、人事、执行及复核使用当前 CEO 模型，合计最多 10 次请求，可能按 DSH 账户计费。文件仅在已有授权的工作区内处理。</p>
+      <button type="button" className="button button-primary" aria-describedby={automaticScopeId} disabled={blocked}
+        onClick={() => operate(beginAutomaticArrangement)}>请 CEO 自动安排</button>
+      <button type="button" className="button" disabled={blocked} onClick={() => operate(() => prepare())}>先核对拟案范围</button>
+    </>}
+    {(planState?.status === 'idle' && typeof adapter.beginCeoGoal !== 'function' || planState?.status === 'prepared' && !scopePreview
       && !['planning', 'staffing'].includes(planState.automation?.status)) && <>
       <p>先核对拟案范围。CEO 会建议归属、负责人和验收步骤。</p>
       {button('请 CEO 拟方案', () => operate(() => prepare()))}
@@ -576,6 +592,7 @@ function message(cause) {
   if (code === 'ceo-plan-execution-boundary') return '本次执行超出当前授权，方案已保留，等待你决定。';
   if (code === 'ceo-plan-card-changed' || code === 'ceo-plan-stale' || code === 'ceo-plan-card-owner-changed') return '方案或卡片已变化，请刷新核对，或手动安排。';
   if (code === 'ceo-plan-authorization-changed') return '已有授权与本次范围不同，请核对此任务的授权记录。';
+  if (code === 'native-not-ready') return 'CEO 的 DSH 模型尚未就绪。目标已保存，模型可用后可以继续原交办。';
   if (/route|model|模型|ceo/i.test(code) && /unavailable|unsupported|未就绪|不可用/i.test(code)) return '拟案条件尚未就绪，请核对 CEO 的 DSH 模型，或手动安排。';
   if (cause?.name === 'TimeoutError') return '本次操作还没有确认。可重试核对，原目标仍保留。';
   return code || '操作暂未确认，可刷新核对或手动安排。';
