@@ -39,12 +39,13 @@ const softwareFault = /(?:修复|修一下)[^：:]{0,18}(?:登录|启动|运行|
 const videoPlanning = /(?:写|做|制作|编排|设计|画).{0,20}(?:(?:视频|短片|宣传片|口播).{0,6}脚本|分镜)|脚本与分镜/u;
 const videoOutput = /(?:做|制作|拍摄|生成|剪(?:辑|出)?|渲染|输出|导出).{0,24}(?:短视频|宣传视频|宣传片|短片|成片|视频文件|MP4)|剪成片/iu;
 
-const inlineCodeOnly = /^(?:(?:最终|最后)\s*)?(?:(?:只|仅)(?:需|要)?(?:交(?:付)?|给(?:我)?|贴(?:出)?|输出|提供)|直接贴(?:出)?)\s*(?:完整(?:的)?\s*)?(?:函数(?:的)?\s*)?(?:源代码|源码|代码)(?:\s*(?:正文|文本))?$/u;
+const inlineCodeOnly = /^(?:(?:最终|最后)\s*)?(?:(?:只|仅)(?:需|要)?(?:交(?:付)?|给(?:我)?|贴(?:出)?|输出|提供)|直接贴(?:出)?)\s*(?:完整(?:的)?\s*)?(?:函数(?:的)?\s*)?(?:源代码|源码|代码(?:片段|示例)?|示例代码)(?:\s*(?:正文|文本))?$/u;
 const codeWorkspaceAction = /(?:读(?:取)?|查看|检查|修改|编辑|写入|保存到|落盘到).{0,24}(?:工作区|仓库|目录|文件|[\\/]|\.[a-z0-9]{1,8}\b)/iu;
+const requestedToolAction = /^(?:(?:请|但(?:是)?|先|并|再|然后|随后|实际)\s*)*(?:(?:在|从)\s*(?:工作区|仓库|本地|终端)(?:里|中)?\s*)?(?:联网|搜索|查阅|查询|读取|查看|运行|执行|测试|调用.{0,15}工具)/u;
 
 export function ceoGoalRequestsToolFreeOutput(goal) {
   const clauses = goal.split(/[，,。！？；;\n]/u).map(clause => clause.trim());
-  if (clauses.some(clause => /^(?:请\s*)?(?:(?:先|并|再)\s*)?(?:联网|搜索|查阅|查询|读取|调用.{0,15}工具)/u.test(clause))) {
+  if (clauses.some(clause => requestedToolAction.test(clause))) {
     return false;
   }
   if (clauses.some(clause => /^(?:不(?:用|使用|调用)|无需(?:使用|调用)|禁止(?:使用|调用))(?:任何)?工具$/u.test(clause))) {
@@ -52,8 +53,11 @@ export function ceoGoalRequestsToolFreeOutput(goal) {
   }
   const noFileIO = clauses.includes('不读写文件')
     || clauses.includes('不读取文件') && clauses.includes('不写入文件');
-  return clauses.some(clause => inlineCodeOnly.test(clause)) && noFileIO
-    && clauses.some(clause => /^(?:不|无需|禁止)(?:运行|执行)(?:代码|脚本)?$/u.test(clause));
+  const noExecution = clauses.some(clause => /^(?:不(?:用|要|必)?|无需|禁止)(?:运行|执行)(?:代码|脚本)?$/u.test(clause));
+  if (!noExecution || !clauses.some(clause => inlineCodeOnly.test(clause))) return false;
+  if (noFileIO) return true;
+  return clauses.some(clause => /^(?:不(?:用|要|必)?|无需|禁止)(?:落盘|写入文件)$/u.test(clause))
+    && !clauses.some(clause => !negated.test(clause) && (codeWorkspaceAction.test(clause) || codeFileDeliverable.test(clause)));
 }
 
 export function ceoGoalRouting(goal) {
