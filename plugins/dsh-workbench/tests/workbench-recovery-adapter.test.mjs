@@ -30,6 +30,15 @@ function pendingReviewRecord(id, status = 'pending_review', { complete = true, r
     },
   } };
 }
+function stoppedCheckpointRecord(id, cardId, { status = 'interrupted', references = [], createdAt = '2026-12-01T00:00:00.000Z' } = {}) {
+  return { type: 'task:pending-checkpoint', id, updatedAt: '', value: {
+    originalTaskId: id, goal: '合成断点续作任务', cardId, createdAt, sourceStatus: status,
+    sourceBindingId: 'source-binding', sourceManifestDigest: 'a'.repeat(64), reason: '档案来源断点待核对',
+    sourceEvidence: { sourceState: { kind: 'checkpoint', status: 'in_progress' },
+      execution: { status }, checkpoint: { stage: '已保存到阶段二', progress: '已完成两个合成步骤', nextStep: '继续第三个合成步骤', evidenceRefs: references.map(item => item.path) },
+      deliverables: references },
+  } };
+}
 afterEach(() => {
   for (const { dir, store } of resources.splice(0)) {
     store?.close();
@@ -332,6 +341,86 @@ describe('WorkbenchRecoveryAdapter', () => {
     expect(retry.localReview.reviewDecision.decidedAt).toBe(first.localReview.reviewDecision.decidedAt);
     expect(store.db.prepare('SELECT COUNT(*) AS n FROM workbench_review_requests').get().n).toBe(0);
     expect(store.db.prepare('SELECT COUNT(*) AS n FROM workbench_execution_queue').get().n).toBe(0);
+    await workspace.close();
+  });
+
+  it('creates only a stopped, verified recovery handoff and reopens the same source on retry', async () => {
+    const store = fixture();
+    const at = '2026-12-01T00:00:00.000Z';
+    const taskId = randomUUID();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'synthetic-recovery-continuation-archive-'));
+    resources.push({ dir: root });
+    const relativePath = '成果/阶段结果.md';
+    fs.mkdirSync(path.dirname(path.join(root, relativePath)), { recursive: true });
+    fs.writeFileSync(path.join(root, relativePath), '合成阶段结果', 'utf8');
+    const fileDigest = createHash('sha256').update('合成阶段结果').digest('hex');
+    const archiveWorkspace = createArchiveWorkspace({ store, stateDir: path.dirname(store.databasePath) });
+    const binding = await archiveWorkspace.bindArchiveLocation(root);
+    const workspace = createArchiveRecoveryWorkspace({ store, archiveWorkspace, autoUpdate: false, requireOwner() {} });
+    store.db.prepare("INSERT INTO agents(id,name,description,project_name,position_id,manager_id,role_label,status,created_at,updated_at) VALUES('recovery-owner','合成负责人','合成','合成项目',NULL,NULL,NULL,'enabled',?,?)").run(at, at);
+    store.db.prepare("INSERT INTO workbench_cards(id,title,project_name,group_name,responsible_agent_id,description,created_at,updated_at,deleted_at,archived_at) VALUES('recovery-card','合成项目卡','合成项目',NULL,'recovery-owner','',?,?,NULL,NULL)").run(at, at);
+    const source = stoppedCheckpointRecord(taskId, 'recovery-card', { references: [{ path: relativePath, digest: fileDigest, status: 'verified' }] });
+    await new WorkbenchRecoveryAdapter(store).applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [source], confirmed: true,
+      archiveBindingId: binding.bindingId, sourceManifestDigest: 'f'.repeat(64) });
+    const input = { bindingId: binding.bindingId, taskId, sourceBindingId: 'source-binding', sourceManifestDigest: 'a'.repeat(64) };
+    const detail = await workspace.actions.readArchiveRecoveryEvidenceTask(input);
+    expect(detail).toMatchObject({ continuationReady: true, sourceStatus: 'interrupted' });
+    await expect(workspace.actions.prepareArchiveRecoveryTaskContinuation({ bindingId: binding.bindingId, taskId,
+      expectedEvidenceDigest: detail.evidenceDigest, sourceStoppedConfirmed: true }))
+      .rejects.toThrow('recovery-task-continuation-input-invalid');
+    await expect(workspace.actions.prepareArchiveRecoveryTaskContinuation({ ...input, expectedEvidenceDigest: detail.evidenceDigest,
+      sourceStoppedConfirmed: false })).rejects.toThrow('recovery-task-continuation-confirmation-required');
+    const recovered = await workspace.actions.prepareArchiveRecoveryTaskContinuation({ ...input, expectedEvidenceDigest: detail.evidenceDigest,
+      sourceStoppedConfirmed: true });
+    expect(recovered).toMatchObject({ id: taskId, cardId: 'recovery-card', agentId: 'recovery-owner', execution: { status: 'pending' },
+      snapshot: { archiveRecovery: { sourceBindingId: 'source-binding', sourceManifestDigest: 'a'.repeat(64), evidenceDigest: detail.evidenceDigest,
+        checkpoint: { stage: '已保存到阶段二', progress: '已完成两个合成步骤', nextStep: '继续第三个合成步骤' } } } });
+    expect(store.db.prepare('SELECT COUNT(*) AS n FROM workbench_execution_queue').get().n).toBe(0);
+    expect(store.getNativeTextAuthorization(taskId)).toBeNull();
+
+    store.db.prepare("UPDATE workbench_cards SET responsible_agent_id='changed-owner' WHERE id='recovery-card'").run();
+    const retry = await workspace.actions.prepareArchiveRecoveryTaskContinuation({ ...input, expectedEvidenceDigest: detail.evidenceDigest,
+      sourceStoppedConfirmed: true });
+    expect(retry.id).toBe(taskId);
+    expect(store.db.prepare('SELECT COUNT(*) AS n FROM workbench_handoffs WHERE id=?').get(taskId).n).toBe(1);
+
+    fs.writeFileSync(path.join(root, relativePath), '被替换的合成结果', 'utf8');
+    const changedArchive = await workspace.actions.readArchiveRecoveryEvidenceTask(input);
+    expect(changedArchive.continuationReady).toBe(false);
+    await expect(workspace.actions.prepareArchiveRecoveryTaskContinuation({ ...input, expectedEvidenceDigest: detail.evidenceDigest,
+      sourceStoppedConfirmed: true })).rejects.toThrow('recovery-task-continuation-evidence-incomplete');
+    await workspace.close();
+  });
+
+  it('keeps ambiguous, running, signed-off, or incomplete checkpoints evidence-only', async () => {
+    const store = fixture();
+    const at = '2026-12-01T00:00:00.000Z';
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'synthetic-recovery-continuation-gates-'));
+    resources.push({ dir: root });
+    const archiveWorkspace = createArchiveWorkspace({ store, stateDir: path.dirname(store.databasePath) });
+    const binding = await archiveWorkspace.bindArchiveLocation(root);
+    const workspace = createArchiveRecoveryWorkspace({ store, archiveWorkspace, autoUpdate: false, requireOwner() {} });
+    store.db.prepare("INSERT INTO agents(id,name,description,project_name,position_id,manager_id,role_label,status,created_at,updated_at) VALUES('recovery-owner','合成负责人','合成','合成项目',NULL,NULL,NULL,'enabled',?,?)").run(at, at);
+    store.db.prepare("INSERT INTO workbench_cards(id,title,project_name,group_name,responsible_agent_id,description,created_at,updated_at,deleted_at,archived_at) VALUES('recovery-card','合成项目卡','合成项目',NULL,'recovery-owner','',?,?,NULL,NULL)").run(at, at);
+    const running = stoppedCheckpointRecord(randomUUID(), 'recovery-card', { status: 'running' });
+    const incomplete = stoppedCheckpointRecord(randomUUID(), 'recovery-card');
+    incomplete.value.sourceEvidence.checkpoint.nextStep = '';
+    const signedOff = stoppedCheckpointRecord(randomUUID(), 'recovery-card');
+    signedOff.value.sourceEvidence.review = { status: 'accepted' };
+    const invalidDate = stoppedCheckpointRecord(randomUUID(), 'recovery-card', { createdAt: 'unknown-time' });
+    const awaitingReview = stoppedCheckpointRecord(randomUUID(), 'recovery-card');
+    awaitingReview.value.sourceEvidence.review = { status: 'pending_review' };
+    const sources = [running, incomplete, signedOff, invalidDate, awaitingReview];
+    await new WorkbenchRecoveryAdapter(store).applyRecords({ mode: 'incremental', scopes: ['tasks'], records: sources, confirmed: true,
+      archiveBindingId: binding.bindingId, sourceManifestDigest: 'f'.repeat(64) });
+    for (const source of sources) {
+      const input = { bindingId: binding.bindingId, taskId: source.id, sourceBindingId: 'source-binding', sourceManifestDigest: 'a'.repeat(64) };
+      const detail = await workspace.actions.readArchiveRecoveryEvidenceTask(input);
+      expect(detail.continuationReady).toBe(false);
+      await expect(workspace.actions.prepareArchiveRecoveryTaskContinuation({ ...input, expectedEvidenceDigest: detail.evidenceDigest,
+        sourceStoppedConfirmed: true })).rejects.toThrow('recovery-task-continuation-evidence-incomplete');
+    }
+    expect(store.db.prepare('SELECT COUNT(*) AS n FROM workbench_handoffs').get().n).toBe(0);
     await workspace.close();
   });
 

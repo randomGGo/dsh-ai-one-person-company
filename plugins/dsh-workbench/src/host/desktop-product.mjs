@@ -1333,7 +1333,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       if (allowDshFileTools && !dshFileToolsAvailable) throw new Error('native-dsh-file-tools-unavailable');
       const routeDigest = modelRouteDigest(route.provider, route.model);
       const { previewDigest: _previewDigest, ...previewDto } = preview;
-      const archiveExcerptsAvailable = Boolean(archiveBindingId && handoff.cardId
+      const archiveExcerptsAvailable = Boolean(archiveBindingId && handoff.cardId && !handoff.snapshot?.archiveRecovery
         && !workflowRecovery?.binding?.fileTools && (!preview.preserveDshFileTools || preview.fileContinuationArchiveAvailable));
       const archiveDocumentPreview = archiveExcerptsAvailable && taskMemoryService && !workflowRecovery?.binding?.controlledWait
         ? await taskMemoryService.previewAllowedDocuments({ handoffId, archiveBindingId, forContinuation })

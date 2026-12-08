@@ -118,7 +118,7 @@ function ArchiveStructureCheck({ adapter, bindingId, disabled }) {
   </details>;
 }
 
-export function ArchiveWorkspace({ active = true, adapter, cards = [], onBindingChanged = () => {}, onCardsSynced = async () => {}, canSyncArchiveCards = true, openRequest = null, onOpenRequestHandled = () => {}, onPathDirtyChange, onPassageSaved, archiveReturn }) {
+export function ArchiveWorkspace({ active = true, adapter, cards = [], onBindingChanged = () => {}, onCardsSynced = async () => {}, canSyncArchiveCards = true, openRequest = null, onOpenRequestHandled = () => {}, onPathDirtyChange, onPassageSaved, archiveReturn, onOpenRecoveredTask }) {
   const [location, setLocation] = useState(null);
   const [overview, setOverview] = useState({ suggestedLocation: null, sections: [] });
   const [pathDraft, setPathDraft] = useState('');
@@ -958,7 +958,7 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     </details>}
     {active && location?.bindingId && location.identityValid === true && !accessDenied
       && typeof adapter.getArchiveRecoveryState === 'function' &&
-      <ArchiveRecoveryWorkspace key={`recovery:${location.bindingId}`} adapter={adapter} bindingId={location.bindingId} onRestored={onCardsSynced} />}
+      <ArchiveRecoveryWorkspace key={`recovery:${location.bindingId}`} adapter={adapter} bindingId={location.bindingId} onRestored={onCardsSynced} onOpenRecoveredTask={onOpenRecoveredTask} />}
     {active && location?.bindingId && location.identityValid === true && !accessDenied
       && typeof adapter.checkArchiveStructure === 'function'
       && <ArchiveStructureCheck key={`${location.bindingId}:${location.root}`} adapter={adapter} bindingId={location.bindingId}

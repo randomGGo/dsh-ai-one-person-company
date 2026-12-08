@@ -4705,7 +4705,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   [deliveryPlanningAvailable, savedAssignmentIds, statusForCardTask, workspace.cards, unconfirmedNativeStarts, queueCancellation,
     workspace.nativeTextAuthorizations, workspace.executionPermissionRequests, workspace.osActionProposals]);
   const selectedWorkflowChild = workflowChildren?.adapter === adapter ? workflowChildren.tasks.get(selectedTask?.id) : null;
-  const selectedTaskWorkflowAvailable = Boolean(selectedTask && !selectedWorkflowChild && selectedTask.snapshot?.purpose !== 'query' && deliveryPlanningAvailable);
+  const selectedTaskWorkflowAvailable = Boolean(selectedTask && !selectedWorkflowChild && selectedTask.snapshot?.purpose !== 'query'
+    && !selectedTask.snapshot?.archiveRecovery && deliveryPlanningAvailable);
   const selectedTaskReviews = (workspace.reviewRequests ?? []).filter((request) => request.handoffId === selectedTask?.id);
   const selectedTaskReview = selectedTaskReviews.find((request) => request.resultBinding !== 'stale');
   const selectedTaskDecision = selectedTask && pendingWorkflowDecisions(workspace.workflowDecisions ?? [])
@@ -5413,6 +5414,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {!needsFullWorkspace && activeTab === 'aiWork' && <AiWorkspacePage rememberedSection={rememberedSettingsSection} releaseOpenRequest={settingsReleaseOpenRequest}
         onReleaseOpenRequestHandled={() => setSettingsReleaseOpenRequest(false)} onReleaseUpdateState={observeReleaseState} releaseDiscovery={releaseDiscovery} globalUpdateDiscovery={automaticDiscovery}
         onOpenUpdateQueueTask={(task, trigger) => viewOverviewHandoff({ id: task.handoffId, cardId: task.cardId }, { trigger, expectedCardId: task.cardId })}
+        onOpenRecoveredTask={(task, trigger) => viewOverviewHandoff(task, { trigger, expectedCardId: task.cardId })}
         adapter={adapter} preview={preview} busy={busy} executionSettings={workspace.executionSettings} onSetExecutionConcurrency={updateExecutionConcurrency}
         executionSaveStatus={scheduleSave?.adapter === adapter ? scheduleSave.status : undefined} onRefreshExecutionSettings={refreshWorkbench}
         executionLimitDraft={scheduleDraft?.adapter === adapter ? scheduleDraft.value : null}
@@ -5728,6 +5730,20 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </button>
         </div>}</div>
         {taskReadFromDetail && taskReadNotice}
+        {todoTaskHeading && selectedTask?.snapshot?.archiveRecovery && <section aria-label="档案恢复断点" className="task-first-actions">
+          <strong>从协作档案恢复</strong>
+          <p>上次阶段 {selectedTask.snapshot.archiveRecovery.checkpoint.stage} · 下一步 {selectedTask.snapshot.archiveRecovery.checkpoint.nextStep}</p>
+          {selectedTask.snapshot.archiveRecovery.checkpoint.progress && <p>{selectedTask.snapshot.archiveRecovery.checkpoint.progress}</p>}
+          <small>从已核对的断点做文字续作。选择模型并重新授权后，可手动开始新的会话。</small>
+          {selectedTask.execution?.status === 'pending' && <button type="button" className="button" disabled={todoBusy || hasUnsavedDraft} onClick={() => {
+            const agent = workspace.agents.find(item => item.id === selectedTask.agentId && item.status === 'enabled');
+            if (!agent) { setError('当前负责人不可用，请先核对项目配置。'); return; }
+            if (changeTab('agentSettings')) {
+              setWorkflowAgentReturn({ adapter, task: selectedTask });
+              startAgentManagementDraft(agent);
+            }
+          }}>设置当前续作模型</button>}
+        </section>}
         {todoTaskHeading && selectedTask && <TaskAttentionHistory adapter={adapter} handoffId={selectedTask.id} formatDate={formatDate} />}
         {todoTaskHeading && selectedTask?.snapshot?.card?.projectName && selectedTask.snapshot.purpose !== 'query'
           && typeof adapter.videoEditing?.getTaskState === 'function' && /(MP4|成片|剪辑|视频)/i.test(selectedTask.goal) &&
@@ -6084,7 +6100,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               });
               const preparationStart = launchInSession ? <>{nativeLaunchAction}{launchFeedback}</> : null;
               const showEvidenceHeading = hasFirstActions && isTask;
-              const workflowAvailable = isTask && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
+              const workflowAvailable = isTask && !item.snapshot?.archiveRecovery && workspace.goalWorkflowCapability === true && typeof adapter.getGoalWorkflow === 'function';
               const showDirectStartGuidance = !workflowAvailable || !['planned', 'rework'].includes(activeStep?.status)
                 || Boolean(nativeAuthorization || item.snapshot?.temporaryAssignment || osActionProposalFor(item) || isProjectPilotHandoff(item));
               const progressAvailable = isTask && workspace.contextGovernanceCapability === true && typeof adapter.getContextGovernance === 'function';
@@ -6221,7 +6237,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               </details>
               {item.snapshot?.purpose !== 'query' && workspace.douyinObservationCapability === true && typeof adapter.getDouyinHandoffEvidence === 'function' && <DouyinHandoffEvidence key={item.id} adapter={adapter} handoffId={item.id} />}
               {archiveMaintenanceAvailable && <ArchiveMaintenanceProposalPanel adapter={adapter} sourceHandoff={item} handoffs={relatedHandoffs} agents={workspace.agents} reviewRequests={workspace.reviewRequests ?? []} onViewHandoff={viewOverviewHandoff} archiveWriteCapability={workspace.archiveWriteCapability} refreshToken={goalWorkflowRefreshNonce} />}
-              {item.snapshot?.purpose !== 'query' && workspace.localTextExecutionCapability === true && typeof adapter.getLocalTextExecutionInfo === 'function' && <LocalTextExecutionPanel adapter={adapter} handoff={item} busy={busy} onAction={runLocalTextAction} />}
+              {item.snapshot?.purpose !== 'query' && !item.snapshot?.archiveRecovery && workspace.localTextExecutionCapability === true && typeof adapter.getLocalTextExecutionInfo === 'function' && <LocalTextExecutionPanel adapter={adapter} handoff={item} busy={busy} onAction={runLocalTextAction} />}
               {!item.snapshot.card && <small>冻结于 {formatDate(item.snapshot.capturedAt)}</small>}
               {!hasFirstActions && (() => {
                 const result = completedResultForHandoff(item);
@@ -6232,7 +6248,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               })()}
               {!hasFirstActions && renderQueryConversation(item)}
               {item.snapshot?.purpose === 'query' ? <p className="execution-isolation-note">{item.snapshot.card ? '直接回答只使用这张卡片的冻结说明与指标，以及下方另行明确授权的档案片段；' : '无卡查询只使用本问题及冻结岗位配置，不读卡片、指标或档案；'}不会写入指标、派发子任务或调用业务工具。撤回授权只阻止后续请求，不会撤销已发生的动作。</p>
-                : <ExecutionPermissionPanel handoff={item} allowNewPermissions={!workflowProgress} requests={workspace.executionPermissionRequests ?? []} preflight={executionPreflights[item.id] ?? null} busy={busy} formatDate={formatDate}
+                : <ExecutionPermissionPanel handoff={item} allowNewPermissions={!workflowProgress && !item.snapshot?.archiveRecovery} requests={workspace.executionPermissionRequests ?? []} preflight={executionPreflights[item.id] ?? null} busy={busy} formatDate={formatDate}
                   onSubmit={createExecutionPermissionRequest} onChooseRoot={chooseExecutionProjectRoot} onPreviewApproval={previewExecutionPermissionApproval} onApprove={approveExecutionPermissionRequest}
                   onRevoke={revokeExecutionPermissionGrant} onRefreshRequest={refreshExecutionPermissionRequest} onDraftDirtyChange={(dirty) => updateExecutionPermissionDraftDirty(item.id, dirty)} />}
               {<OsActionProposalPanel adapter={adapter} handoff={item} proposals={workspace.osActionProposals ?? []}

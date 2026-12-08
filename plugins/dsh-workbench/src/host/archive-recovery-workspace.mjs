@@ -161,6 +161,17 @@ export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requir
       const binding = await requireBinding(bindingId);
       return records.readRecoveryTaskEvidence(binding.bindingId, { taskId, sourceBindingId, sourceManifestDigest });
     },
+    async prepareArchiveRecoveryTaskContinuation(input = {}) {
+      requireOwner();
+      const fields = ['bindingId','taskId','sourceBindingId','sourceManifestDigest','expectedEvidenceDigest','sourceStoppedConfirmed'];
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !fields.includes(key))) {
+        throw new Error('recovery-task-continuation-input-invalid');
+      }
+      return archiveWorkspace.withArchiveMutation(async () => {
+        const binding = await requireBinding(input.bindingId);
+        return records.prepareArchiveRecoveryTaskContinuation({ ...input, recoveredIntoBindingId: binding.bindingId });
+      });
+    },
     async reviewArchiveRecoveryTaskEvidence(input = {}) {
       requireOwner();
       const fields = ['bindingId','sourceBindingId','sourceManifestDigest','taskId','expectedEvidenceDigest','decision','reason','confirmed'];

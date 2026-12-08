@@ -13,9 +13,17 @@ const errors = {
   'recovery-task-evidence-incomplete': '完整成果或可验证引用不足，不能通过或签收。',
   'recovery-task-review-stage-changed': '来源审核阶段已有变化，请重新读取任务详情。',
   'recovery-task-owner-stage-required': '任务尚未到本机 Owner 签收阶段。',
+  'recovery-task-continuation-confirmation-required': '请确认来源任务已在记录的断点停止。',
+  'recovery-task-continuation-evidence-incomplete': '来源断点或成果引用尚不足以恢复任务。',
+  'recovery-task-card-unavailable': '原项目卡在本机不存在、已迁移或不可用，不能恢复续作。',
+  'recovery-task-card-owner-unavailable': '原项目卡当前没有可用负责人，不能恢复续作。',
+  'recovery-task-local-conflict': '本机已有不同来源的同编号任务，保留冲突并停止恢复。',
+  'recovery-task-continuation-unavailable': '当前工作台版本不支持恢复任务续作。',
+  'card-archived': '原项目卡已归档，不能用于恢复续作。',
+  'agent-unavailable': '当前项目卡负责人不可用，不能恢复续作。',
 };
 
-export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored }) {
+export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpenRecoveredTask }) {
   const [state, setState] = useState(null);
   const [scopes, setScopes] = useState(() => Object.keys(labels).filter(scope => scope !== 'agent-instructions'));
   const [mode, setMode] = useState('incremental');
@@ -28,6 +36,7 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored }) {
   const [taskEvidenceDetail, setTaskEvidenceDetail] = useState(null);
   const [taskReviewReason, setTaskReviewReason] = useState('');
   const [taskReviewConfirmed, setTaskReviewConfirmed] = useState(false);
+  const [sourceStoppedConfirmed, setSourceStoppedConfirmed] = useState(false);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -107,8 +116,8 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored }) {
         {evidence.tasks.map(item => <li key={`${item.sourceBindingId}:${item.sourceManifestDigest}:${item.id}`}>
           <b>{item.goal}</b><p>档案来源任务编号 <input aria-label="原任务编号" readOnly value={item.id} onClick={event => event.currentTarget.select()} /> · 来源状态 {item.sourceEvidence?.sourceState?.status ?? item.sourceStatus} · {item.reason}</p>
           <button className="button" type="button" disabled={busy || typeof adapter.readArchiveRecoveryEvidenceTask !== 'function'}
-            onClick={() => run(async () => setTaskEvidenceDetail(await adapter.readArchiveRecoveryEvidenceTask({ bindingId, taskId: item.id,
-              sourceBindingId: item.sourceBindingId, sourceManifestDigest: item.sourceManifestDigest })))}>
+            onClick={() => run(async () => { setSourceStoppedConfirmed(false); setTaskEvidenceDetail(await adapter.readArchiveRecoveryEvidenceTask({ bindingId, taskId: item.id,
+              sourceBindingId: item.sourceBindingId, sourceManifestDigest: item.sourceManifestDigest })); })}>
             按原任务编号回查</button>
         </li>)}
       </ul></details>}
@@ -138,6 +147,23 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored }) {
           {taskEvidenceDetail.sourceEvidence.deliverables.map(file => <li key={`${file.path}:${file.digest}`}><code>{file.path}</code> · 来源状态 {file.status} · SHA-256 {file.digest}
             · 当前档案核验 {taskEvidenceDetail.referenceChecks?.find(item => item.path === file.path)?.verified ? '匹配' : '未匹配'}</li>)}
         </ul></>}
+        <section aria-label="恢复原任务手动续作">
+          <h5>按原任务编号恢复手动续作</h5>
+          <p>这只会在本机建立待启动任务，不会排队、授权或执行。之后仍需在原任务详情中重新选择当前模型与权限范围，并由 Owner 明确授权后手动启动。</p>
+          {taskEvidenceDetail.continuationReady
+            ? <p>原任务编号、创建时间、项目卡、停止状态、检查点及当前档案成果引用均可核对。</p>
+            : <><p>当前证据不足，不能创建续作任务：</p><ul>{(taskEvidenceDetail.continuationBlockers ?? ['尚未获得可靠恢复断点']).map((reason, index) => <li key={index}>{reason}</li>)}</ul></>}
+          <label><input type="checkbox" checked={sourceStoppedConfirmed} onChange={event => setSourceStoppedConfirmed(event.target.checked)} />我已确认来源任务已停止在上述断点；此确认不恢复来源设备上的权限或执行状态</label>
+          <button className="button button-primary" type="button" disabled={busy || !taskEvidenceDetail.continuationReady || !sourceStoppedConfirmed
+            || typeof adapter.prepareArchiveRecoveryTaskContinuation !== 'function' || typeof onOpenRecoveredTask !== 'function'}
+            onClick={() => run(async () => {
+              const handoff = await adapter.prepareArchiveRecoveryTaskContinuation({ bindingId, taskId: taskEvidenceDetail.id,
+                sourceBindingId: taskEvidenceDetail.sourceBindingId, sourceManifestDigest: taskEvidenceDetail.sourceManifestDigest,
+                expectedEvidenceDigest: taskEvidenceDetail.evidenceDigest, sourceStoppedConfirmed: true });
+              onOpenRecoveredTask(handoff);
+              setMessage(`已打开原任务 ${handoff.id}。`);
+            })}>恢复为原编号待启动任务</button>
+        </section>
         {localReview?.reviewDecision && <p role="status">本机恢复复核回执：{localReview.reviewDecision.status === 'passed' ? '复核通过，待 Owner 签收' : '复核退回'} · {localReview.reviewDecision.decidedAt} · {localReview.reviewDecision.reason}</p>}
         {localReview?.ownerDecision && <p role="status">本机 Owner 决定：{localReview.ownerDecision.status === 'accepted' ? '确认来源证据' : '退回待核对'} · {localReview.ownerDecision.decidedAt} · {localReview.ownerDecision.reason}</p>}
         {taskEvidenceDetail.importedHistory?.length > 0 && <details><summary>档案中的历史恢复回执（只读来源记录）</summary><ul>

@@ -234,7 +234,8 @@ export function createManagedSessionChoiceService({ store, agentRegistry, getHis
     const target = store.getHandoff(handoffId);
     if (!target || (allowRunningOwnedTask ? !['starting', 'running'].includes(target.execution.status) : target.execution.status !== 'pending')
       || (target.execution.queue && !(allowRunningOwnedTask && target.execution.queue.state === 'claimed'))
-      || target.snapshot?.purpose === 'query' || target.snapshot?.temporaryAssignment) throw new Error('managed-session-reuse-target-ineligible');
+      || target.snapshot?.purpose === 'query' || target.snapshot?.temporaryAssignment
+      || target.snapshot?.archiveRecovery) throw new Error('managed-session-reuse-target-ineligible');
     if (target.execution.status === 'pending' && store.hasUndispatchedRetryReceipt(handoffId)) {
       throw new Error('native-retry-new-session-choice-required');
     }
@@ -335,7 +336,8 @@ export function createManagedSessionChoiceService({ store, agentRegistry, getHis
       owner();
       const target = store.getHandoff(handoffId);
       nativeGrant(handoffId);
-      if (!target || target.execution.status !== 'pending' || target.execution.queue || target.snapshot?.purpose === 'query') return [];
+      if (!target || target.execution.status !== 'pending' || target.execution.queue
+        || target.snapshot?.purpose === 'query' || target.snapshot?.archiveRecovery) return [];
       if (store.hasUndispatchedRetryReceipt(handoffId)) return [];
       const rows = store.db.prepare(`SELECT r.session_id AS sessionId,r.employee_id AS employeeId,r.task_id AS taskId,
         c.project_name AS projectName,c.title AS cardTitle FROM workbench_agent_session_records r

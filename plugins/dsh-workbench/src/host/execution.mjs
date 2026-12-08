@@ -47,6 +47,10 @@ export function buildExecutionPrompt(snapshot, instructions = '') {
       : '请根据下列冻结上下文完成任务。只在冻结目标范围内工作，并遵循 DSH 当前配置与权限；不得声称未实际读取或验证的数据。',
     '工作台 Agent 名称和职责标识本任务岗位；模型以本次执行选择为准，工具权限不因岗位说明扩大。',
     `任务目标：${snapshot.goal}`,
+    ...(snapshot.archiveRecovery ? [
+      '这是从协作档案恢复的原任务。以下为用户确认的接续依据。请从注明的下一步开始，避免重新执行已记录的步骤。仅交付文字，metrics 必须为空。',
+      JSON.stringify(snapshot.archiveRecovery.checkpoint),
+    ] : []),
     ...(query && snapshot.queryThread ? [`这是同一问答线程第 ${snapshot.queryThread.turnNumber} 轮；历史记录仅向模型提供最近 ${history.length} 轮问题和回答摘要。${snapshot.queryHistoryOmitted ? `更早 ${snapshot.queryHistoryOmitted} 轮未载入。` : ''}`] : []),
     ...(query ? history.flatMap((turn, index) => [`此前问题 ${index + 1}：${turn.question}`, `此前回答摘要 ${index + 1}：${turn.summary}`]) : []),
     ...(intent ? [`意图辅助说明：${intent.value} · ${intent.source === 'owner' ? 'Owner确认' : '规则建议'}；仅供理解目标，不扩大权限或自动启动。`] : []),
@@ -103,6 +107,7 @@ export function parseExecutionOutput(text, snapshot, summaryLimit = null) {
   }
   const metrics = new Map((snapshot.card?.metrics ?? []).map((metric) => [metric.id, metric]));
   if (snapshot.purpose === 'query' && value.metrics.length !== 0) throw new Error('直接查询任务不得回写指标');
+  if (snapshot.archiveRecovery && value.metrics.length !== 0) throw new Error('档案恢复的文字续作不回写指标');
   const seen = new Set();
   for (const metric of value.metrics) {
     if (!metric || typeof metric.id !== 'string' || !metrics.has(metric.id) || seen.has(metric.id)) throw new Error('Agent 返回了未知或重复的指标 ID');
@@ -1062,7 +1067,7 @@ export class HandoffExecutor {
         && authorization?.allowDshFileTools === false && authorization.allowArchiveExcerpts === false;
       const textRework = authorization?.goalWorkflowStage?.recoveredTextRework === true;
       const toolFree = authorization?.goalWorkflowStage?.finalTextReview === true
-        || authorization?.goalWorkflowStage?.toolFreeExecutor === true || planningQuery;
+        || authorization?.goalWorkflowStage?.toolFreeExecutor === true || planningQuery || Boolean(nativeText && snapshot?.archiveRecovery);
       if ((toolFree || textRework) && typeof agent.ctx.tools?.restrict !== 'function') {
         throw new Error('native-text-tool-restriction-unavailable');
       }

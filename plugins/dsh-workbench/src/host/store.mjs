@@ -2966,7 +2966,36 @@ export class WorkbenchStore {
     });
   }
 
-  createHandoff(input, onCreated = null, { requireNew = false, ceoPlanScope = null, ceoStaffingScope = null, workflowContext = null } = {}) {
+  restoreArchiveHandoff({ originalTaskId, cardId, agentId, goal, sourceBindingId, sourceManifestDigest, evidenceDigest, createdAt, checkpoint } = {}) {
+    if (typeof originalTaskId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(originalTaskId)
+      || typeof sourceBindingId !== 'string' || !sourceBindingId.trim() || sourceBindingId.length > 120
+      || ![sourceManifestDigest, evidenceDigest].every(value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value))
+      || typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))
+      || !checkpoint || Object.keys(checkpoint).some(key => !['stage', 'nextStep', 'progress'].includes(key))) {
+      throw new Error('archive-recovery-continuation-invalid');
+    }
+    const taskGoal = requiredText(goal, 'goal', 500);
+    const recovery = { sourceBindingId, sourceManifestDigest, evidenceDigest,
+      checkpoint: { stage: requiredText(checkpoint.stage, 'recovery-stage', 4000),
+        progress: typeof checkpoint.progress === 'string' ? checkpoint.progress.slice(0, 4000) : '',
+        nextStep: requiredText(checkpoint.nextStep, 'recovery-next-step', 1000) } };
+    return this.transaction(() => {
+      if (taskIsHidden(this.db, 'handoff', originalTaskId) || taskIsHidden(this.db, 'target', originalTaskId)
+        || this.db.prepare('SELECT 1 FROM workbench_unassigned_targets WHERE id=?').get(originalTaskId)) {
+        throw new Error('archive-recovery-local-task-conflict');
+      }
+      const current = this.getHandoff(originalTaskId);
+      if (current) {
+        if (current.cardId !== cardId || current.goal !== taskGoal || current.createdAt !== createdAt
+          || JSON.stringify(current.snapshot.archiveRecovery) !== JSON.stringify(recovery)) throw new Error('archive-recovery-local-task-conflict');
+        return current;
+      }
+      return this.createHandoff({ requestId: randomUUID(), cardId, agentId, goal: taskGoal, requireCardAssignee: true },
+        null, { archiveRecovery: { id: originalTaskId, createdAt, recovery } });
+    });
+  }
+
+  createHandoff(input, onCreated = null, { requireNew = false, ceoPlanScope = null, ceoStaffingScope = null, workflowContext = null, archiveRecovery = null } = {}) {
     if (typeof requireNew !== 'boolean') throw new Error('invalid-handoff-require-new');
     if (onCreated !== null && typeof onCreated !== 'function') throw new Error('invalid-handoff-callback');
     if (workflowContext !== null && (!workflowContext || workflowContext.version !== 1
@@ -3044,6 +3073,7 @@ export class WorkbenchStore {
         ...(ceoPlanScope && { ceoPlanScope }),
         ...(ceoStaffingScope && { ceoStaffingScope }),
         ...(workflowContext ? { workflowContext: structuredClone(workflowContext) } : {}),
+        ...(archiveRecovery ? { archiveRecovery: archiveRecovery.recovery } : {}),
         ...(query ? { queryThread: { threadId: queryThreadId, turnNumber: 1 }, queryHistory: [] } : {}),
         ...(intent ? { intent } : {}),
         agent: {
@@ -3057,8 +3087,8 @@ export class WorkbenchStore {
         },
         ...(isTemporary ? { temporaryAssignment: { reason: temporaryReason, scope: 'this_handoff_only' } } : {}),
       };
-      const id = randomUUID();
-      const createdAt = new Date().toISOString();
+      const id = archiveRecovery?.id ?? randomUUID();
+      const createdAt = archiveRecovery?.createdAt ?? new Date().toISOString();
       this.db.prepare(`INSERT INTO workbench_handoffs (id,request_id,request_signature,goal,card_id,agent_id,snapshot_json,status,created_at)
         VALUES (?,?,?,?,?,?,?,?,?)`).run(id, requestId, signature, goal, cardId, agentId, JSON.stringify(snapshot), HANDOFF_STATUS, createdAt);
       if (query) {
@@ -3967,6 +3997,7 @@ export class WorkbenchStore {
     const fileContinuationScope = continuationEligible && !goalWorkflowRecovery && !isWorkflowContinuationTask && !isControlledTask
       ? this.getNativeFileContinuationScope(handoff) : null;
     const dshFileToolsAvailable = Boolean(handoff.cardId && handoff.snapshot?.purpose !== 'query' && !handoff.snapshot.temporaryAssignment
+      && !handoff.snapshot.archiveRecovery
       && !isControlledTask && (fileRecoverySelection || fileContinuationScope
         || !forContinuation && !goalWorkflowRecovery && (!isWorkflowContinuationTask || workflowStageFileTools)));
     if (allowDshFileTools && !dshFileToolsAvailable) throw new Error('native-dsh-file-tools-unavailable');
@@ -4105,6 +4136,9 @@ export class WorkbenchStore {
       const targetAttributionScope = input.targetAttributionScope ?? null;
       const targetAttributionScopeDigest = input.targetAttributionScopeDigest ?? null;
       const allowDshFileTools = input.allowDshFileTools === true;
+      if (handoff?.snapshot?.archiveRecovery && (input.allowArchiveExcerpts || allowDshFileTools || workflowStage || workflowRecovery)) {
+        throw new Error('archive-recovery-text-scope-required');
+      }
       const previousAuthorization = this.getNativeTextAuthorization(handoffId);
       const fileRecoverySelection = workflowRecovery?.fileTools && input.forContinuation === true && previousAuthorization?.allowDshFileTools
         ? this.getWorkflowFileRecoverySelection(handoffId, workflowRecovery, previousAuthorization.authorizationId) : null;
@@ -6433,6 +6467,7 @@ export class WorkbenchStore {
       ?? handoffResultSummaryLimit(handoff.snapshot));
     if (!Array.isArray(result.metrics)) throw new Error('invalid-result-metrics');
     if (handoff.snapshot?.purpose === 'query' && result.metrics.length > 0) throw new Error('query-metric-write-forbidden');
+    if (handoff.snapshot?.archiveRecovery && result.metrics.length > 0) throw new Error('archive-recovery-metric-write-forbidden');
     const workflowContinuationSchema = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuation_tasks'").get();
     if (workflowContinuationSchema && this.db.prepare('SELECT 1 FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(id)
       && result.metrics.length > 0) throw new Error('goal-workflow-continuation-metric-write-forbidden');
@@ -6500,6 +6535,7 @@ export class WorkbenchStore {
         return currentHandoff;
       }
       if (currentHandoff.snapshot?.purpose === 'query' && result.metrics.length > 0) throw new Error('query-metric-write-forbidden');
+      if (currentHandoff.snapshot?.archiveRecovery && result.metrics.length > 0) throw new Error('archive-recovery-metric-write-forbidden');
       if (workflowContinuationSchema && this.db.prepare('SELECT 1 FROM workbench_goal_workflow_continuation_tasks WHERE handoff_id=?').get(id)
         && result.metrics.length > 0) throw new Error('goal-workflow-continuation-metric-write-forbidden');
       const pendingGovernance = this.db.prepare(`SELECT 1 FROM workbench_agent_session_governance_events
@@ -7110,6 +7146,9 @@ export class WorkbenchStore {
     const osGrantRow = this.db.prepare(`SELECT g.* FROM workbench_execution_permission_grants g
       WHERE g.handoff_id=? AND g.status IN ('active','consumed') ORDER BY g.created_at DESC LIMIT 1`).get(context.handoffId);
     const native = this.getNativeTextAuthorizationRow(context.handoffId);
+    if (handoff.snapshot?.archiveRecovery && (!native || native.allow_archive_excerpts || native.allow_dsh_file_tools || assignmentBinding || osGrantRow)) {
+      throw new Error('archive-recovery-text-scope-required');
+    }
     const currentNative = native && !assignmentBinding
       && this.getNativeTextAuthorizationPreflight(context.handoffId)?.current === true;
     if (osGrantRow && currentNative) throw new Error('os-execution-native-authorization-conflict');
@@ -7137,6 +7176,7 @@ export class WorkbenchStore {
           ...(native.allow_dsh_file_tools === 1 ? { allowDshFileTools: true } : {}),
           maxModelRequests: native.max_model_requests, expiresAt: native.expires_at };
         const managedChoice = this.managedSessionChoiceExecutionProof(handoff, this.getNativeTextAuthorization(handoff.id), context);
+        if (handoff.snapshot?.archiveRecovery && managedChoice?.managedSessionReuseDigest) throw new Error('archive-recovery-new-session-required');
         if (managedChoice) Object.assign(proof, managedChoice);
         const queue = this.db.prepare('SELECT state,scope_binding_sha256 FROM workbench_execution_queue WHERE handoff_id=?').get(handoff.id);
         const executionRow = this.db.prepare('SELECT execution_status,execution_request_id,execution_session_id FROM workbench_handoffs WHERE id=?').get(handoff.id);

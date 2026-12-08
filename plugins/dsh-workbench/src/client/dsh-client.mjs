@@ -403,6 +403,7 @@ export async function apply(ctx) {
         readArchiveRecoveryEvidenceTask: (input) => productAction('readArchiveRecoveryEvidenceTask', input),
         reviewArchiveRecoveryTaskEvidence: (input) => productAction('reviewArchiveRecoveryTaskEvidence', input),
         decideArchiveRecoveryTaskEvidence: (input) => productAction('decideArchiveRecoveryTaskEvidence', input),
+        prepareArchiveRecoveryTaskContinuation: (input) => productAction('prepareArchiveRecoveryTaskContinuation', input),
         getArchiveRecoveryState: (input) => productAction('getArchiveRecoveryState', input),
         backupArchiveRecovery: (input) => productAction('backupArchiveRecovery', input),
         setArchiveRecoveryAutoUpdate: (input) => productAction('setArchiveRecoveryAutoUpdate', input),

@@ -21,6 +21,7 @@ const SCOPE_TYPES = Object.freeze({
 const json = (value) => JSON.stringify(value);
 const sha256 = (value) => createHash('sha256').update(value, 'utf8').digest('hex');
 const DIGEST = /^[a-f0-9]{64}$/;
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const timestampIsValid = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
 function text(value) { return typeof value === 'string' ? value : ''; }
@@ -186,6 +187,34 @@ function taskEvidenceIsComplete(item, referenceChecks) {
     && typeof execution.summary === 'string' && execution.summary.trim().length > 0
     && typeof review?.resultSummary === 'string' && review.resultSummary.trim().length > 0
     && DIGEST.test(review.resultDigest ?? '') && referenceChecks.every(reference => reference.verified === true);
+}
+
+function recoveryContinuationBlockers(item, referenceChecks) {
+  const blockers = [];
+  const checkpoint = item.sourceEvidence?.checkpoint;
+  if (!UUID.test(item.id ?? '')) blockers.push('原任务编号不是可信 UUID');
+  if (!['failed', 'interrupted'].includes(item.sourceStatus)
+    || item.sourceEvidence?.execution?.status !== item.sourceStatus) blockers.push('来源任务没有明确停止状态');
+  const reviewStates = ['pending_review', 'pending_user', 'accepted', 'rejected'];
+  if (reviewStates.includes(item.sourceEvidence?.review?.status)
+    || reviewStates.includes(item.sourceEvidence?.sourceState?.status)) blockers.push('来源已进入审核或签收流程');
+  if (!item.goal?.trim() || item.goal.trim().length > 500) blockers.push('来源任务目标不符合当前交办长度限制');
+  if (!timestampIsValid(item.createdAt)) blockers.push('来源创建时间无效');
+  if (typeof checkpoint?.stage !== 'string' || !checkpoint.stage.trim()
+    || typeof checkpoint?.nextStep !== 'string' || !checkpoint.nextStep.trim()) blockers.push('来源检查点缺少阶段或下一步');
+  if (referenceChecks.some(reference => reference.verified !== true)) blockers.push('来源成果引用无法在当前绑定档案中核实');
+  return blockers;
+}
+
+function sameArchiveRecoveryHandoff(handoff, item, evidenceDigest) {
+  const saved = handoff?.snapshot?.archiveRecovery;
+  const checkpoint = item.sourceEvidence?.checkpoint ?? {};
+  return handoff?.id === item.id && handoff.cardId === item.cardId && handoff.goal === item.goal.trim() && handoff.createdAt === item.createdAt
+    && saved?.sourceBindingId === item.sourceBindingId
+    && saved?.sourceManifestDigest === item.sourceManifestDigest && saved?.evidenceDigest === evidenceDigest
+    && JSON.stringify(saved.checkpoint) === JSON.stringify({
+      stage: checkpoint.stage?.trim(), progress: checkpoint.progress ?? '', nextStep: checkpoint.nextStep?.trim(),
+    });
 }
 
 function sourceEvidenceForHandoff(db, row) {
@@ -885,10 +914,15 @@ export class WorkbenchRecoveryAdapter {
   }
 
   async readRecoveryTaskEvidence(recoveredIntoBindingId, { taskId, sourceBindingId, sourceManifestDigest } = {}) {
-    if (typeof taskId !== 'string' || !taskId || taskId.length > 150 || typeof sourceBindingId !== 'string' || !sourceBindingId
-      || !DIGEST.test(sourceManifestDigest ?? '')) throw new Error('recovery-task-id-invalid');
-    const item = this.listRecoveryEvidence(recoveredIntoBindingId).tasks.find(task => task.id === taskId
-      && task.sourceBindingId === sourceBindingId && task.sourceManifestDigest === sourceManifestDigest);
+    if (typeof taskId !== 'string' || !taskId || taskId.length > 150) throw new Error('recovery-task-id-invalid');
+    const hasSourceTuple = sourceBindingId !== undefined || sourceManifestDigest !== undefined;
+    if (hasSourceTuple && (typeof sourceBindingId !== 'string' || !sourceBindingId || !DIGEST.test(sourceManifestDigest ?? ''))) {
+      throw new Error('recovery-task-id-invalid');
+    }
+    const matches = this.listRecoveryEvidence(recoveredIntoBindingId).tasks.filter(task => task.id === taskId
+      && (!hasSourceTuple || task.sourceBindingId === sourceBindingId && task.sourceManifestDigest === sourceManifestDigest));
+    if (matches.length > 1) throw new Error('recovery-task-evidence-ambiguous');
+    const item = matches[0] ?? null;
     if (!item) return null;
     const references = recoveryEvidenceReferences(item.sourceEvidence);
     const referenceChecks = await Promise.all(references.map(async reference => {
@@ -905,7 +939,45 @@ export class WorkbenchRecoveryAdapter {
         return { ...reference, verified: typeof document?.text === 'string' && sha256(document.text) === reference.digest };
       } catch { return { ...reference, verified: false }; }
     }));
-    return { ...item, referenceChecks, evidenceReady: taskEvidenceIsComplete(item, referenceChecks), sourceOnly: true };
+    const continuationBlockers = recoveryContinuationBlockers(item, referenceChecks);
+    return { ...item, referenceChecks, evidenceReady: taskEvidenceIsComplete(item, referenceChecks),
+      continuationReady: continuationBlockers.length === 0, continuationBlockers, sourceOnly: true };
+  }
+
+  async prepareArchiveRecoveryTaskContinuation({ recoveredIntoBindingId, taskId, sourceBindingId, sourceManifestDigest,
+    expectedEvidenceDigest, sourceStoppedConfirmed } = {}) {
+    if (typeof sourceBindingId !== 'string' || !sourceBindingId.trim() || sourceBindingId.length > 120
+      || !DIGEST.test(sourceManifestDigest ?? '') || !DIGEST.test(expectedEvidenceDigest ?? '')) {
+      throw new Error('recovery-task-continuation-input-invalid');
+    }
+    if (sourceStoppedConfirmed !== true) {
+      throw new Error('recovery-task-continuation-confirmation-required');
+    }
+    const current = await this.readRecoveryTaskEvidence(recoveredIntoBindingId, { taskId, sourceBindingId, sourceManifestDigest });
+    if (!current || current.evidenceDigest !== expectedEvidenceDigest) throw new Error('recovery-task-evidence-changed');
+    const blockers = recoveryContinuationBlockers(current, current.referenceChecks ?? []);
+    if (blockers.length) throw new Error('recovery-task-continuation-evidence-incomplete');
+
+    const existing = this.store.getHandoff?.(taskId);
+    if (existing) {
+      if (!sameArchiveRecoveryHandoff(existing, current, expectedEvidenceDigest)) throw new Error('recovery-task-local-conflict');
+      return existing;
+    }
+
+    const card = this.store.getCard?.(current.cardId);
+    if (!card) throw new Error('recovery-task-card-unavailable');
+    this.store.requireActiveCard(current.cardId);
+    const agentId = card.responsibleAgentId;
+    if (typeof agentId !== 'string' || !agentId) throw new Error('recovery-task-card-owner-unavailable');
+    this.store.requireEligibleAgent(agentId, card.projectName ?? null);
+    if (typeof this.store.restoreArchiveHandoff !== 'function') throw new Error('recovery-task-continuation-unavailable');
+
+    const checkpoint = current.sourceEvidence.checkpoint;
+    const handoff = this.store.restoreArchiveHandoff({ originalTaskId: taskId, cardId: current.cardId, agentId,
+      goal: current.goal, sourceBindingId, sourceManifestDigest, evidenceDigest: expectedEvidenceDigest,
+      createdAt: current.createdAt, checkpoint: { stage: checkpoint.stage, progress: checkpoint.progress ?? '', nextStep: checkpoint.nextStep } });
+    if (!sameArchiveRecoveryHandoff(handoff, current, expectedEvidenceDigest)) throw new Error('recovery-task-local-conflict');
+    return handoff;
   }
 
   async recordRecoveryTaskReview({ recoveredIntoBindingId, sourceBindingId, sourceManifestDigest, taskId,
