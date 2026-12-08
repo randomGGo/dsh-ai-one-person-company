@@ -1,6 +1,7 @@
 import { createOperatingSourceAttention } from './operating-source-attention.mjs';
 import { createOperatingVideoTeam } from './operating-video-team.mjs';
 import { DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../shared/default-organization.mjs';
+import { DOUYIN_PROJECT_METRICS, latestThreeDouyinWorks } from '../shared/douyin-observation.mjs';
 import { VIDEO_EDITING_ROLE_KEYS } from '../shared/video-editing-readiness.mjs';
 import { CAPABILITY_VERSIONS, OWNER_ATTENTION_ACTIONS, PROJECT_CAPABILITIES, PROJECT_PRESETS, latestCapabilityVersion } from '../shared/operations-workspace.mjs';
 
@@ -84,16 +85,30 @@ export function registerOperatingProjectForCard(store, cardId, preset = 'general
   });
 }
 
-function douyinProjectSourceEvidence(db, accountIdentity, snapshotId) {
+function douyinProjectSourceEvidence(db, accountIdentity, snapshotId, includeWorks = false) {
   if (!snapshotId) return null;
   const row = db.prepare(`SELECT snapshot_id AS id,observed_at AS capturedAt,works_coverage AS coverage,
-    json_extract(source_json,'$.kind') AS sourceKind FROM workbench_preview_douyin_snapshots
-    WHERE account_identity=? AND snapshot_id=? AND json_array_length(works_json)>0`).get(accountIdentity, snapshotId);
+    json_extract(source_json,'$.kind') AS sourceKind, CASE WHEN ? THEN works_json END AS worksJson,
+    CASE WHEN ? THEN json_extract(source_json,'$.label') END AS sourceLabel FROM workbench_preview_douyin_snapshots
+    WHERE account_identity=? AND snapshot_id=? AND json_array_length(works_json)>0`)
+    .get(Number(includeWorks), Number(includeWorks), accountIdentity, snapshotId);
   if (!row) return null;
   const { id, capturedAt, coverage, sourceKind } = row;
   const kind = sourceKind === 'manual' && coverage === 'imported_rows_only' ? 'manual'
     : !sourceKind && coverage === 'latest_three_published_visible' ? 'observed' : null;
-  return kind ? { id, capturedAt, kind } : null;
+  if (!kind) return null;
+  const evidence = { id, capturedAt, kind };
+  if (includeWorks) {
+    const savedWorks = JSON.parse(row.worksJson);
+    const works = kind === 'observed' ? latestThreeDouyinWorks(savedWorks) : savedWorks;
+    evidence.coverage = coverage;
+    if (row.sourceLabel) evidence.sourceLabel = row.sourceLabel;
+    evidence.works = works.map(({ workId, title, releaseDate, releaseTime, metrics }) => ({
+      ...(workId ? { workId } : {}), title, releaseDate, ...(releaseTime ? { releaseTime } : {}),
+      metrics: Object.fromEntries(Object.entries(DOUYIN_PROJECT_METRICS).map(([key, label]) => [label, metrics[key] ?? null])),
+    }));
+  }
+  return evidence;
 }
 
 export function captureOperatingTaskScope(store, { cardId, capability, sourceSnapshotId }) {
@@ -121,7 +136,8 @@ export function captureOperatingTaskScope(store, { cardId, capability, sourceSna
     const binding = db.prepare('SELECT account_identity,last_snapshot_id FROM workbench_preview_douyin_accounts WHERE card_id=?').get(cardId);
     if (binding?.account_identity) {
       scope.source = binding.account_identity;
-      const evidence = douyinProjectSourceEvidence(db, binding.account_identity, sourceSnapshotId ?? binding.last_snapshot_id);
+      const evidence = douyinProjectSourceEvidence(db, binding.account_identity, sourceSnapshotId ?? binding.last_snapshot_id,
+        sourceSnapshotId !== undefined);
       scope.evidence = evidence ? [evidence] : [];
       if (sourceSnapshotId !== undefined && evidence) scope.sourceSnapshotId = sourceSnapshotId;
     }

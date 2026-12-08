@@ -403,6 +403,14 @@ describe('Douyin observation service', () => {
     const supplemented = service.getProjectDouyin(card.id);
     expect(supplemented.observedSnapshot.id).toBe(confirmedWorks.snapshot.id);
     expect(supplemented.observedSnapshot.works[0].metrics).toEqual({ playCount: '0' });
+    const observed = captureOperatingTaskScope(store, { cardId: card.id, capability: 'douyin', sourceSnapshotId: confirmedWorks.snapshot.id });
+    expect(observed.evidence[0]).toMatchObject({ kind: 'observed', coverage: 'latest_three_published_visible',
+      works: [
+        { workId: 'late', releaseTime: '16:20', metrics: { 播放量: '0', 作品带来关注: null, 收藏: null, 转发: null, 评论: null } },
+        { workId: 'noon', releaseTime: '12:20' },
+        { workId: 'morning', releaseTime: '10:15' },
+      ] });
+    expect(captureOperatingTaskScope(store, { cardId: card.id, capability: 'douyin' }).evidence[0]).not.toHaveProperty('works');
     expect(supplemented.history[0]).toMatchObject({ id: imported.snapshot.id, audience: { netFollowerChange: '0' },
       works: [{ workId: 'late', metrics: { followersGained: '0', completionRate: '25%' } }] });
     const selected = captureOperatingTaskScope(store, { cardId: card.id, capability: 'douyin', sourceSnapshotId: imported.snapshot.id });

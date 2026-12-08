@@ -229,7 +229,7 @@ export function createCeoGoalAutomation({
         cardId: null, agentId: hr.id, query: true, queryScope: { version: 1, kind: 'question-only' } }, null, {
         ceoStaffingScope: { targetId: row.target_id, planHandoffId: row.plan_handoff_id, projectName,
           goal, role: ceoStaffingRole(state.scope.routing, state.proposal.missingRole) ?? '项目执行', candidates,
-          ...(state.scope.operating && { operating: state.scope.operating, capability: operatingCapability(state.scope.operating) }) },
+          ...(state.scope.operating && { capability: operatingCapability(state.scope.operating) }) },
       });
       store.db.prepare('UPDATE workbench_ceo_goal_automation SET staff_handoff_id=? WHERE target_id=?').run(task.id, row.target_id);
       return task.id;
