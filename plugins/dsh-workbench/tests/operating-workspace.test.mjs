@@ -3,11 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
 import { assertOperatingSchemaReadyForLiveUpdate } from '../src/host/update-maintenance.mjs';
-import { createOperationsWorkspaceActions } from '../src/host/operations-workspace.mjs';
+import { createOperationsWorkspaceActions, registerOperatingProjectForCard } from '../src/host/operations-workspace.mjs';
 import { groupCardsByProject } from '../src/client/overview.mjs';
 import { latestThreeDouyinWorks } from '../src/shared/douyin-observation.mjs';
 
@@ -40,18 +40,48 @@ test('live update preflight requires the archive recovery pending drafts tables'
     'workbench_github_project_bindings', 'workbench_github_project_observations',
     'workbench_project_douyin_settings', 'workbench_project_douyin_accounts',
     'workbench_archive_recovery_pending_tasks', 'workbench_archive_recovery_pending_agent_instructions',
+    'workbench_operating_source_attention', 'operations_source_active',
+    'idx_workbench_github_project_observations_source',
+    'workbench_task_attention_records', 'idx_task_attention_handoff',
   ]);
   const db = { prepare(sql) {
     if (sql.includes('sqlite_master')) return { all: () => [...names].map(name => ({ name })) };
     if (sql.includes('table_info(workbench_operating_capabilities)')) return { all: () => [{ name: 'updated_at' }] };
+    if (sql.includes('table_info(workbench_archive_recovery_pending_tasks)')) return { all: () => [{ name: 'source_evidence_json' }] };
     throw new Error('unexpected-preflight-query');
   } };
   assert.doesNotThrow(() => assertOperatingSchemaReadyForLiveUpdate(db));
-  for (const name of ['workbench_archive_recovery_pending_tasks', 'workbench_archive_recovery_pending_agent_instructions']) {
+  const columns = ['updated_at', 'source_evidence_json'];
+  for (const column of columns) {
+    const missingColumnDb = { prepare(sql) {
+      if (sql.includes('sqlite_master')) return { all: () => [...names].map(name => ({ name })) };
+      if (sql.includes('table_info(workbench_operating_capabilities)')) return { all: () => column === 'updated_at' ? [] : [{ name: 'updated_at' }] };
+      if (sql.includes('table_info(workbench_archive_recovery_pending_tasks)')) return { all: () => column === 'source_evidence_json' ? [] : [{ name: 'source_evidence_json' }] };
+      throw new Error('unexpected-preflight-query');
+    } };
+    assert.throws(() => assertOperatingSchemaReadyForLiveUpdate(missingColumnDb), /live-update-cold-install-required/);
+  }
+  for (const name of ['workbench_archive_recovery_pending_tasks', 'workbench_archive_recovery_pending_agent_instructions',
+    'workbench_task_attention_records', 'idx_task_attention_handoff']) {
     names.delete(name);
     assert.throws(() => assertOperatingSchemaReadyForLiveUpdate(db), /live-update-cold-install-required/);
     names.add(name);
   }
+});
+
+test('registers a CEO-created business card for later project capability setup by stable card ID', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'operating-workspace-ceo-'));
+  const store = new WorkbenchStore(directory);
+  t.onTestFinished(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const api = createOperationsWorkspaceActions({ store, requireOwner() {} });
+  const card = store.saveCard({ title: '合成 CEO 新项目', projectName: '合成 CEO 新项目' });
+  expect(api.listOperatingProjects().some(item => item.cardId === card.id)).toBe(false);
+  expect(registerOperatingProjectForCard(store, card.id)).toEqual({ cardId: card.id, registered: true });
+  expect(registerOperatingProjectForCard(store, card.id)).toEqual({ cardId: card.id, registered: false });
+  await api.addOperatingProjectCapability({ cardId: card.id, capability: 'code' });
+  expect(api.listOperatingProjects()).toContainEqual(expect.objectContaining({ cardId: card.id,
+    capabilities: [{ capability: 'code', version: 1, createdAt: expect.any(String) }] }));
+  expect(store.getCard(card.id)).toMatchObject({ id: card.id, projectName: card.projectName });
 });
 
 test('project Douyin scope keeps the three newest known publications and preserves explicit metric zeros', () => {

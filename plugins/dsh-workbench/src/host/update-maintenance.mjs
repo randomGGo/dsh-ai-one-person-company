@@ -1,7 +1,7 @@
 export const UPDATE_MAINTENANCE_ACTIVE = 'workbench-update-maintenance-active';
 
 export function assertOperatingSchemaReadyForLiveUpdate(db) {
-  const names = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name));
+  const names = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index')").all().map(row => row.name));
   const required = [
     'workbench_github_release_changes', 'workbench_github_upgrade_tasks',
     'workbench_operating_projects', 'workbench_operating_capabilities', 'workbench_operating_capability_history',
@@ -9,9 +9,13 @@ export function assertOperatingSchemaReadyForLiveUpdate(db) {
     'workbench_github_project_bindings', 'workbench_github_project_observations',
     'workbench_project_douyin_settings', 'workbench_project_douyin_accounts',
     'workbench_archive_recovery_pending_tasks', 'workbench_archive_recovery_pending_agent_instructions',
+    'workbench_operating_source_attention', 'operations_source_active',
+    'idx_workbench_github_project_observations_source',
+    'workbench_task_attention_records', 'idx_task_attention_handoff',
   ];
   if (required.some(name => !names.has(name))
-    || !db.prepare('PRAGMA table_info(workbench_operating_capabilities)').all().some(row => row.name === 'updated_at')) {
+    || !db.prepare('PRAGMA table_info(workbench_operating_capabilities)').all().some(row => row.name === 'updated_at')
+    || !db.prepare('PRAGMA table_info(workbench_archive_recovery_pending_tasks)').all().some(row => row.name === 'source_evidence_json')) {
     throw new Error('live-update-cold-install-required');
   }
 }

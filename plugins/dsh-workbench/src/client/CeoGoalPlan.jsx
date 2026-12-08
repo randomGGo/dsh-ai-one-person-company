@@ -589,7 +589,7 @@ function CeoAutomationProgress({ automation, staffing, adapter }) {
     'ceo-plan-business-changed': '原业务卡片已变化。请核对归属后从原交办继续。',
     'video-output-unavailable': '当前 DSH 未连接可用的视频剪辑或渲染工具。原目标和方案已保留，成片任务尚未启动。',
     'video-materials-required': '从原任务授权素材和输出目录后可开始剪辑。',
-    'github-source-required': '请在原项目连接 GitHub 并取回本任务需要的数据。',
+    'github-source-required': '请在原项目检查 GitHub 模块版本、连接与权限，再刷新本任务所需的数据。',
     'douyin-source-required': '请在原项目连接抖音账号并取回本任务需要的数据。',
     'independent-review-did-not-accept': '独立复核尚未通过，请查看原复核会话。',
     'independent-review-result-unknown': '独立复核结果待核实，请查看原复核会话。',

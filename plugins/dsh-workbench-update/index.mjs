@@ -124,21 +124,25 @@ function createSystem(ctx, peer, layout) {
   const invoke = (namespace, method, args = {}) => ctx.typertGateway.invoke({ namespace, method, args, peer });
   const readRuntime = () => invoke('workbench', 'getUpdateState');
 
-  async function inspect(operation, destination) {
+  async function inspect(operation, destination, checkpointId = null) {
     requireFile(helper, 256 * 1024);
     const bundledPython = path.join(path.dirname(process.execPath), 'resources', 'runtime',
       'primary-runtime', 'dependencies', 'python', 'python.exe');
     // DSH on Windows supplies Python even when PATH contains only the Windows Store alias.
     const python = process.platform === 'win32' && fs.existsSync(bundledPython) ? bundledPython : 'python';
-    const args = [helper, operation, path.join(layout.stateDir, 'dsh-workbench.sqlite3'), ...(destination ? [destination] : [])];
+    const args = [helper, operation, path.join(layout.stateDir, 'dsh-workbench.sqlite3'), ...(destination ? [destination] : []),
+      ...(checkpointId ? ['--live-checkpoint', checkpointId] : [])];
     const { stdout } = await exec(python, args, { windowsHide: true, timeout: 180_000, maxBuffer: 64 * 1024 });
     return JSON.parse(stdout);
   }
 
   return {
     checkUpdateEnvironment: () => checkDesktopContext(layout),
-    inspectDatabase: () => inspect('inspect'),
-    backupDatabase: (destination) => inspect('backup', destination),
+    inspectDatabase: (checkpointId) => inspect('inspect', null, checkpointId),
+    backupDatabase: (destination, checkpointId) => inspect('backup', destination, checkpointId),
+    updateQueueCheckpoint: ({ operationId, state, hostInstanceId }) => invoke('workbench', 'pageUpdateQueueCheckpoint', {
+      input: { operationId, state }, hostInstanceId,
+    }),
     readCandidate: (currentVersion) => readAuthenticatedStagedUpdate({ stateDir: layout.stateDir, currentVersion, dshCompatibility: SUPPORTED_DSH }),
     readRuntime,
     async beginMaintenance({ operationId, hostInstanceId }) {

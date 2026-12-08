@@ -18,6 +18,18 @@ function fixture() {
   resources.push({ dir, store });
   return store;
 }
+function pendingReviewRecord(id, status = 'pending_review', { complete = true, references = [] } = {}) {
+  return { type: 'task:pending-checkpoint', id, updatedAt: '', value: {
+    originalTaskId: id, goal: '合成审核任务', cardId: null, createdAt: '2026-12-01T00:00:00.000Z',
+    sourceStatus: 'completed', sourceBindingId: 'source-binding', sourceManifestDigest: 'a'.repeat(64),
+    reason: '档案来源待本机审核', sourceEvidence: {
+      sourceState: { kind: 'review', status }, execution: { status: complete ? 'completed' : 'failed',
+        summary: complete ? '成果摘要' : '', result: complete ? { summary: '成果摘要', metrics: [{ id: 'metric', value: 42 }] } : null },
+      review: { status, resultSummary: '审核摘要', resultDigest: 'b'.repeat(64), risk: status === 'pending_review' ? 'ordinary' : 'important', rationale: '复核合成输入' },
+      checkpoint: { evidenceRefs: references.map(item => item.path) }, deliverables: references,
+    },
+  } };
+}
 afterEach(() => {
   for (const { dir, store } of resources.splice(0)) {
     store?.close();
@@ -123,6 +135,206 @@ describe('WorkbenchRecoveryAdapter', () => {
     });
   });
 
+  it('preserves source-only review, result, and relative deliverable evidence for lookup by original task ID', async () => {
+    const source = fixture();
+    const target = fixture();
+    const at = '2026-12-01T00:00:00.000Z';
+    source.db.prepare("INSERT INTO agents(id,name,description,created_at,updated_at,status) VALUES('agent-evidence','证据测试','',?,?, 'disabled')").run(at, at);
+    source.db.prepare(`INSERT INTO workbench_handoffs(id,request_id,request_signature,goal,card_id,agent_id,snapshot_json,status,execution_status,execution_result_json,execution_completed_at,created_at)
+      VALUES('handoff-evidence','request-evidence','sig','整理合成验收材料',NULL,'agent-evidence','{}','pending_execution_adapter','completed',?,?,?)`)
+      .run(JSON.stringify({ summary: '原任务最后成果摘要', metrics: [{ id: 'metric-private', value: '不应进入摘要投影' }] }), at, at);
+    source.db.prepare(`INSERT INTO workbench_review_requests(id,handoff_id,session_id,result_digest,result_summary,risk,rationale,authorization_ref,status,created_at,decided_at,decided_by,reason)
+      VALUES('review-evidence','handoff-evidence','secret-session',?,'来源验收摘要','important','来源依据','secret-authorization','accepted',?,?,'owner','来源签收说明')`)
+      .run('a'.repeat(64), at, at);
+    source.db.exec('CREATE TABLE workbench_context_governance(handoff_id TEXT PRIMARY KEY,version INTEGER NOT NULL,checkpoint_json TEXT NOT NULL,updated_at TEXT NOT NULL) STRICT');
+    source.db.prepare('INSERT INTO workbench_context_governance VALUES(?,?,?,?)').run('handoff-evidence', 3, JSON.stringify({
+      stage: '验收复核', progress: '已核对合成成果', nextStep: '人工确认来源证据', blockers: ['缺少本机复核'],
+      evidenceRefs: ['成果/验收.md', 'dsh-session:private-session', 'C:\\Users\\old\\private.txt'],
+      savedBy: { sessionId: 'private-session' }, runtimeSessions: [{ sessionId: 'private-session' }],
+    }), at);
+    source.db.exec(`CREATE TABLE IF NOT EXISTS workbench_workflow_delivery_snapshots(id TEXT PRIMARY KEY,source_handoff_id TEXT NOT NULL,binding_json TEXT NOT NULL,files_json TEXT NOT NULL) STRICT`);
+    source.db.prepare('INSERT INTO workbench_workflow_delivery_snapshots VALUES(?,?,?,?)').run('snapshot-evidence','handoff-evidence',
+      JSON.stringify(['old-session','old-request']), JSON.stringify([{ path: '成果/验收.md', digest: 'b'.repeat(64), status: 'verified', preview: '不得迁移正文' },
+        { path: 'C:\\Users\\old\\secret.txt', digest: 'c'.repeat(64), status: 'verified', preview: 'absolute path' }]));
+
+    const record = (await new WorkbenchRecoveryAdapter(source).listRecords(['tasks']))[0];
+    expect(record.value.sourceEvidence).toMatchObject({
+      execution: { status: 'completed', summary: '原任务最后成果摘要' },
+      sourceState: { kind: 'review', status: 'accepted' },
+      checkpoint: { stage: '验收复核', progress: '已核对合成成果', nextStep: '人工确认来源证据', blockers: ['缺少本机复核'], evidenceRefs: ['成果/验收.md'] },
+      review: { status: 'accepted', resultSummary: '来源验收摘要', risk: 'important', reason: '来源签收说明' },
+      deliverables: [{ path: '成果/验收.md', digest: 'b'.repeat(64), status: 'verified' }],
+    });
+    expect(JSON.stringify(record.value.sourceEvidence)).not.toContain('secret-session');
+    expect(JSON.stringify(record.value.sourceEvidence)).not.toContain('secret-authorization');
+    expect(JSON.stringify(record.value.sourceEvidence)).not.toContain('不得迁移正文');
+    expect(JSON.stringify(record.value.sourceEvidence)).not.toContain('C:\\\\Users');
+    expect(JSON.stringify(record.value.sourceEvidence)).not.toContain('private-session');
+
+    const adapter = new WorkbenchRecoveryAdapter(target);
+    await adapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [record], confirmed: true,
+      archiveBindingId: 'binding-evidence', sourceManifestDigest: 'd'.repeat(64) });
+    const detail = await adapter.readRecoveryTaskEvidence('binding-evidence', { taskId: 'handoff-evidence', sourceBindingId: 'binding-evidence', sourceManifestDigest: 'd'.repeat(64) });
+    expect(detail).toMatchObject({ id: 'handoff-evidence', sourceOnly: true, sourceStatus: 'completed',
+      sourceEvidence: { review: { status: 'accepted' }, execution: { summary: '原任务最后成果摘要' } } });
+    expect(await adapter.readRecoveryTaskEvidence('binding-evidence', { taskId: 'unknown-task', sourceBindingId: 'binding-evidence', sourceManifestDigest: 'd'.repeat(64) })).toBeNull();
+    expect(target.db.prepare('SELECT COUNT(*) AS n FROM workbench_review_requests').get().n).toBe(0);
+    expect(target.db.prepare('SELECT COUNT(*) AS n FROM workbench_execution_queue').get().n).toBe(0);
+  });
+
+  it('adds the source evidence column to an existing recovery table without losing saved task IDs', async () => {
+    const store = fixture();
+    store.db.exec(`CREATE TABLE workbench_archive_recovery_pending_tasks (
+      recovered_into_binding_id TEXT NOT NULL, source_binding_id TEXT NOT NULL,
+      source_manifest_digest TEXT NOT NULL CHECK (length(source_manifest_digest)=64), source_task_id TEXT NOT NULL,
+      source_status TEXT NOT NULL, goal TEXT NOT NULL, card_id TEXT, source_created_at TEXT NOT NULL,
+      reason TEXT NOT NULL, imported_at TEXT NOT NULL,
+      PRIMARY KEY(recovered_into_binding_id,source_binding_id,source_manifest_digest,source_task_id)
+    ) STRICT`);
+    store.db.prepare(`INSERT INTO workbench_archive_recovery_pending_tasks
+      (recovered_into_binding_id,source_binding_id,source_manifest_digest,source_task_id,source_status,goal,card_id,source_created_at,reason,imported_at)
+      VALUES('binding-old','source-old',?,'task-old','unknown','旧版本证据',NULL,'2026-12-01T00:00:00.000Z','需核对','2026-12-01T00:00:00.000Z')`).run('e'.repeat(64));
+
+    const adapter = new WorkbenchRecoveryAdapter(store);
+    expect(store.db.prepare('PRAGMA table_info(workbench_archive_recovery_pending_tasks)').all().map(column => column.name))
+      .toContain('source_evidence_json');
+    expect(await adapter.readRecoveryTaskEvidence('binding-old', { taskId: 'task-old', sourceBindingId: 'source-old', sourceManifestDigest: 'e'.repeat(64) })).toMatchObject({
+      goal: '旧版本证据', sourceOnly: true, sourceEvidence: { execution: {}, review: {}, deliverables: [] },
+    });
+    expect(store.db.prepare('SELECT COUNT(*) AS n FROM workbench_archive_recovery_pending_tasks').get().n).toBe(1);
+  });
+
+  it('uses the original ID for a separate local review and owner signoff without creating Workbench approval or execution state', async () => {
+    const target = fixture();
+    const adapter = new WorkbenchRecoveryAdapter(target);
+    const source = pendingReviewRecord('handoff-local-review');
+    await adapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [source], confirmed: true,
+      archiveBindingId: 'binding-review', sourceManifestDigest: 'c'.repeat(64) });
+    const tuple = { taskId: source.id, sourceBindingId: 'source-binding', sourceManifestDigest: 'a'.repeat(64) };
+    const detail = await adapter.readRecoveryTaskEvidence('binding-review', tuple);
+    expect(detail).toMatchObject({ evidenceReady: true, sourceEvidence: { review: { status: 'pending_review' } } });
+    await expect(adapter.recordRecoveryTaskReview({ recoveredIntoBindingId: 'binding-review', ...tuple,
+      expectedEvidenceDigest: '0'.repeat(64), phase: 'review', decision: 'pass', reason: '合成复核通过', confirmed: true }))
+      .rejects.toThrow('recovery-task-evidence-changed');
+    const reviewed = await adapter.recordRecoveryTaskReview({ recoveredIntoBindingId: 'binding-review', ...tuple,
+      expectedEvidenceDigest: detail.evidenceDigest, phase: 'review', decision: 'pass', reason: '合成复核通过', confirmed: true });
+    expect(reviewed.localReview).toMatchObject({ reviewDecision: { phase: 'review', status: 'passed', reason: '合成复核通过' } });
+    const signed = await adapter.recordRecoveryTaskReview({ recoveredIntoBindingId: 'binding-review', ...tuple,
+      expectedEvidenceDigest: reviewed.evidenceDigest, phase: 'owner', decision: 'accept', reason: '合成 Owner 签收', confirmed: true });
+    expect(signed.localReview).toMatchObject({
+      reviewDecision: { status: 'passed', reason: '合成复核通过' },
+      ownerDecision: { phase: 'owner', status: 'accepted', reason: '合成 Owner 签收' },
+    });
+    expect(await adapter.recordRecoveryTaskReview({ recoveredIntoBindingId: 'binding-review', ...tuple,
+      expectedEvidenceDigest: signed.evidenceDigest, phase: 'owner', decision: 'accept', reason: '合成 Owner 签收', confirmed: true }))
+      .toMatchObject({ localReview: { ownerDecision: { status: 'accepted' } } });
+
+    const portable = (await adapter.listRecords(['tasks'])).find(item => item.type === 'task:recovery-evidence');
+    expect(portable.value.sourceEvidence.review.status).toBe('pending_review');
+    expect(portable.value.localReview).toBeUndefined();
+    expect(portable.value.sourceReceipts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ phase: 'review', status: 'passed', reason: '合成复核通过' }),
+      expect.objectContaining({ phase: 'owner', status: 'accepted', reason: '合成 Owner 签收' }),
+    ]));
+    expect(target.db.prepare('SELECT COUNT(*) AS n FROM workbench_review_requests').get().n).toBe(0);
+    expect(target.db.prepare('SELECT COUNT(*) AS n FROM workbench_handoffs').get().n).toBe(0);
+    expect(target.db.prepare('SELECT COUNT(*) AS n FROM workbench_execution_queue').get().n).toBe(0);
+
+    const nextDevice = fixture();
+    const nextAdapter = new WorkbenchRecoveryAdapter(nextDevice);
+    await nextAdapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [portable], confirmed: true,
+      archiveBindingId: 'binding-next', sourceManifestDigest: 'e'.repeat(64) });
+    const imported = await nextAdapter.readRecoveryTaskEvidence('binding-next', tuple);
+    expect(imported.localReview).toBeNull();
+    expect(imported.importedHistory).toHaveLength(2);
+    expect(imported.importedHistory.map(item => item.status)).toEqual(['passed','accepted']);
+    expect(nextDevice.db.prepare('SELECT COUNT(*) AS n FROM workbench_review_requests').get().n).toBe(0);
+
+    await adapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [source], confirmed: true,
+      archiveBindingId: 'binding-review', sourceManifestDigest: 'c'.repeat(64) });
+    expect((await adapter.readRecoveryTaskEvidence('binding-review', tuple)).localReview.ownerDecision.status).toBe('accepted');
+    expect((await adapter.readRecoveryTaskEvidence('binding-review', tuple)).importedHistory).toHaveLength(0);
+  });
+
+  it('blocks pass and signoff when result content is incomplete or current archive references do not match', async () => {
+    const target = fixture();
+    const adapter = new WorkbenchRecoveryAdapter(target, { archiveWorkspace: {
+      async readArchiveDocument(relativePath, _reader, bindingId) {
+        if (bindingId !== 'binding-evidence') throw new Error('binding-changed');
+        return { text: relativePath === '成果/相符.md' ? '合成文件' : '其他内容' };
+      },
+      async verifyArchiveRecoveryFileDigest(relativePath, bindingId) {
+        if (bindingId !== 'binding-evidence') throw new Error('binding-changed');
+        if (relativePath === '成果/相符.md') return createHash('sha256').update('合成文件').digest('hex');
+        if (relativePath === '成果/二进制.pdf') return createHash('sha256').update('合成 PDF').digest('hex');
+        return null;
+      },
+    } });
+    const incomplete = pendingReviewRecord('handoff-incomplete', 'pending_user', { complete: false });
+    const wrongRef = pendingReviewRecord('handoff-wrong-ref', 'pending_user', { references: [
+      { path: '成果/相符.md', digest: createHash('sha256').update('错误内容').digest('hex'), status: 'verified' },
+    ] });
+    const noDigestRef = pendingReviewRecord('handoff-no-digest', 'pending_user', { references: [
+      { path: '成果/无摘要.md', digest: null, status: 'verified' },
+    ] });
+    const validRef = pendingReviewRecord('handoff-valid-ref', 'pending_user', { references: [
+      { path: '成果/相符.md', digest: createHash('sha256').update('合成文件').digest('hex'), status: 'verified' },
+    ] });
+    const validBinaryRef = pendingReviewRecord('handoff-valid-binary-ref', 'pending_user', { references: [
+      { path: '成果/二进制.pdf', digest: createHash('sha256').update('合成 PDF').digest('hex'), status: 'verified' },
+    ] });
+    await adapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [incomplete, wrongRef, noDigestRef, validRef, validBinaryRef], confirmed: true,
+      archiveBindingId: 'binding-evidence', sourceManifestDigest: 'd'.repeat(64) });
+    for (const source of [incomplete, wrongRef, noDigestRef]) {
+      const tuple = { taskId: source.id, sourceBindingId: 'source-binding', sourceManifestDigest: 'a'.repeat(64) };
+      const detail = await adapter.readRecoveryTaskEvidence('binding-evidence', tuple);
+      expect(detail.evidenceReady).toBe(false);
+      await expect(adapter.recordRecoveryTaskReview({ recoveredIntoBindingId: 'binding-evidence', ...tuple,
+        expectedEvidenceDigest: detail.evidenceDigest, phase: 'owner', decision: 'accept', reason: '不应通过', confirmed: true }))
+        .rejects.toThrow('recovery-task-evidence-incomplete');
+    }
+    const returned = await adapter.recordRecoveryTaskReview({ recoveredIntoBindingId: 'binding-evidence', taskId: incomplete.id,
+      sourceBindingId: 'source-binding', sourceManifestDigest: 'a'.repeat(64),
+      expectedEvidenceDigest: (await adapter.readRecoveryTaskEvidence('binding-evidence', { taskId: incomplete.id,
+        sourceBindingId: 'source-binding', sourceManifestDigest: 'a'.repeat(64) })).evidenceDigest,
+      phase: 'owner', decision: 'reject', reason: '来源结果不完整', confirmed: true });
+    expect(returned.localReview.ownerDecision.status).toBe('rejected');
+    const validTuple = { taskId: validRef.id, sourceBindingId: 'source-binding', sourceManifestDigest: 'a'.repeat(64) };
+    const ready = await adapter.readRecoveryTaskEvidence('binding-evidence', validTuple);
+    expect(ready.evidenceReady).toBe(true);
+    const accepted = await adapter.recordRecoveryTaskReview({ recoveredIntoBindingId: 'binding-evidence', ...validTuple,
+      expectedEvidenceDigest: ready.evidenceDigest, phase: 'owner', decision: 'accept', reason: '当前档案引用摘要匹配', confirmed: true });
+    expect(accepted.localReview.ownerDecision.status).toBe('accepted');
+    const binaryTuple = { taskId: validBinaryRef.id, sourceBindingId: 'source-binding', sourceManifestDigest: 'a'.repeat(64) };
+    expect((await adapter.readRecoveryTaskEvidence('binding-evidence', binaryTuple)).evidenceReady).toBe(true);
+  });
+
+  it('requires the current owner action boundary and keeps review retries idempotent', async () => {
+    const store = fixture();
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'synthetic-recovery-review-archive-'));
+    resources.push({ dir: root });
+    const archiveWorkspace = createArchiveWorkspace({ store, stateDir: path.dirname(store.databasePath) });
+    const binding = await archiveWorkspace.bindArchiveLocation(root);
+    let isOwner = false;
+    const workspace = createArchiveRecoveryWorkspace({ store, archiveWorkspace, autoUpdate: false,
+      requireOwner() { if (!isOwner) throw new Error('owner-required'); } });
+    const source = pendingReviewRecord('handoff-owner-boundary');
+    await new WorkbenchRecoveryAdapter(store).applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [source], confirmed: true,
+      archiveBindingId: binding.bindingId, sourceManifestDigest: 'f'.repeat(64) });
+    const tuple = { bindingId: binding.bindingId, taskId: source.id, sourceBindingId: 'source-binding', sourceManifestDigest: 'a'.repeat(64) };
+    await expect(workspace.actions.readArchiveRecoveryEvidenceTask(tuple)).rejects.toThrow('owner-required');
+    isOwner = true;
+    const detail = await workspace.actions.readArchiveRecoveryEvidenceTask(tuple);
+    const input = { ...tuple, expectedEvidenceDigest: detail.evidenceDigest, decision: 'pass', reason: '合成 owner 核对', confirmed: true };
+    const first = await workspace.actions.reviewArchiveRecoveryTaskEvidence(input);
+    const retry = await workspace.actions.reviewArchiveRecoveryTaskEvidence(input);
+    expect(first.localReview.reviewDecision).toMatchObject({ status: 'passed', reason: '合成 owner 核对' });
+    expect(retry.localReview.reviewDecision.decidedAt).toBe(first.localReview.reviewDecision.decidedAt);
+    expect(store.db.prepare('SELECT COUNT(*) AS n FROM workbench_review_requests').get().n).toBe(0);
+    expect(store.db.prepare('SELECT COUNT(*) AS n FROM workbench_execution_queue').get().n).toBe(0);
+    await workspace.close();
+  });
+
   it('imports versioned Agent instructions only into an inactive review draft', async () => {
     const source = fixture();
     const target = fixture();
@@ -207,11 +419,11 @@ describe('WorkbenchRecoveryAdapter', () => {
     }
     source.db.prepare("INSERT INTO workbench_cards(id,title,project_name,description,created_at,updated_at) VALUES('card-mod','项目卡','示例项目','合成',?,?)").run(at, at);
     source.db.prepare("INSERT INTO workbench_operating_projects VALUES('card-mod','github',1,?,?)").run(at, at);
-    source.db.prepare("INSERT INTO workbench_operating_capabilities VALUES('card-mod','github-observation',1,?,?)").run(at, at);
+    source.db.prepare("INSERT INTO workbench_operating_capabilities VALUES('card-mod','github',1,?,?)").run(at, at);
     source.db.prepare("INSERT INTO workbench_attention_visibility VALUES('issue-mod','hide',?)").run(at);
     source.db.prepare("INSERT INTO workbench_operating_preferences VALUES('overview-view','projects',?)").run(at);
     source.db.prepare("INSERT INTO workbench_operating_preferences VALUES('desk-task-filter','done',?)").run(at);
-    source.db.prepare("INSERT INTO workbench_github_project_bindings VALUES('binding-mod','project-mod','card-mod','owner','repo','active',1,?,NULL,?,?)").run(at, at, at);
+    source.db.prepare("INSERT INTO workbench_github_project_bindings VALUES('binding-mod','card-mod','card-mod','owner','repo','active',1,?,NULL,?,?)").run(at, at, at);
     source.db.prepare("INSERT INTO workbench_project_douyin_settings VALUES('card-mod',1,?)").run(at);
     source.db.prepare("INSERT INTO workbench_project_douyin_accounts VALUES('card-mod','synthetic-account')").run();
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { groupCardsByProject, operatingProjectCard } from './overview.mjs';
 import { CAPABILITY_VERSIONS, PROJECT_CAPABILITIES, PROJECT_PRESETS, latestCapabilityVersion } from '../shared/operations-workspace.mjs';
 
 const handoffGoals = {
@@ -19,8 +20,8 @@ export function useOperatingProjects(adapter) {
   return { profiles, refresh: () => setRevision(old => old + 1) };
 }
 
-export function ProjectChooser({ adapter, busy, onSaved }) {
-  const [preset, setPreset] = useState('general');
+export function ProjectChooser({ adapter, busy, onSaved, initialPreset = 'general' }) {
+  const [preset, setPreset] = useState(initialPreset);
   const [name, setName] = useState('');
   const [working, setWorking] = useState(false);
   const [error, setError] = useState(false);
@@ -38,7 +39,7 @@ export function ProjectChooser({ adapter, busy, onSaved }) {
       const saved = await adapter.createOperatingProject({ requestId: attempt.current.requestId, name, preset });
       attempt.current = null;
       setName('');
-      setPreset('general');
+      setPreset(initialPreset);
       form.current.open = false;
       onSaved(saved);
     } catch {
@@ -60,14 +61,55 @@ export function ProjectChooser({ adapter, busy, onSaved }) {
   </details>;
 }
 
-export function ProjectCapabilityControls({ adapter, card, profile, builtinGitHub, busy, onChange, onHandoff }) {
+const directionGoals = {
+  video: handoffGoals.video,
+  office: handoffGoals.office,
+  code: handoffGoals.code,
+};
+
+export function OperatingDirectionEntry({ adapter, cards = [], capability, busy, onHandoff, onProjectCreated, tasks = [], onOpenTask }) {
+  const operating = useOperatingProjects(adapter);
+  const profiles = new Map(operating.profiles.map(profile => [profile.cardId, profile]));
+  const anchors = new Set(operating.profiles.filter(profile => profile.registered).map(profile => profile.cardId));
+  const candidates = groupCardsByProject(cards.filter(card => !card.archivedAt && !card.deletedAt), [], [], undefined, anchors)
+    .filter(project => project.name).map(project => {
+      const card = operatingProjectCard(project);
+      return { card, profile: profiles.get(card.id) };
+    });
+  const [selectedCardId, setSelectedCardId] = useState('');
+  const selected = candidates.find(item => item.card.id === selectedCardId) ?? candidates[0];
+  const label = PROJECT_CAPABILITIES[capability];
+  return <section className="operating-direction-entry" aria-label={`${label}项目与任务`}>
+    <header><h2>{label}</h2><p>选择现有项目，或新建项目后使用工作台交办。</p></header>
+    <ProjectChooser adapter={adapter} busy={busy} initialPreset={capability === 'video' ? 'video' : 'general'}
+      onSaved={saved => { operating.refresh(); if (saved?.card?.id) setSelectedCardId(saved.card.id); onProjectCreated?.(saved); }} />
+    {candidates.length > 0 ? <>
+      <label>项目<select value={selected?.card.id ?? ''} onChange={event => setSelectedCardId(event.target.value)}>
+        {candidates.map(({ card }) => <option key={card.id} value={card.id}>{card.projectName || card.title}</option>)}
+      </select></label>
+      {selected && <ProjectCapabilityControls adapter={adapter} card={selected.card} profile={selected.profile} busy={busy}
+        builtinGitHub={selected.card.id === 'dsh-workbench-default-card-v1-workbench'} onChange={operating.refresh}
+        capabilityFilter={capability}
+        onHandoff={(card) => onHandoff?.(card, directionGoals[capability])} />}
+    </> : <p role="status">还没有项目。请选择「新建项目」。</p>}
+    {capability === 'video' && tasks.length > 0 && <section aria-label="视频原任务">
+      <h3>打开视频原任务</h3><ul>{tasks.map(task => <li key={task.id}>
+        <button className="button" type="button" disabled={busy} onClick={event => onOpenTask?.(task, event.currentTarget)}>
+          {task.goal || task.title || task.id}
+        </button>
+      </li>)}</ul>
+    </section>}
+  </section>;
+}
+
+export function ProjectCapabilityControls({ adapter, card, profile, builtinGitHub, busy, onChange, onHandoff, capabilityFilter }) {
   const [selected, setSelected] = useState('');
   const [working, setWorking] = useState(false);
   const [error, setError] = useState(false);
   if (!card || typeof adapter?.addOperatingProjectCapability !== 'function') return null;
   const enabled = new Set(profile?.capabilities.map(item => item.capability));
   if (builtinGitHub) enabled.add('github');
-  const options = Object.keys(PROJECT_CAPABILITIES).filter(id => !enabled.has(id));
+  const options = Object.keys(PROJECT_CAPABILITIES).filter(id => (!capabilityFilter || id === capabilityFilter) && !enabled.has(id));
   const team = profile?.videoTeam ?? [];
   const version = profile?.capabilities.find(item => item.capability === 'github')?.version ?? latestCapabilityVersion('github');
   const add = async event => {
@@ -112,7 +154,7 @@ export function ProjectCapabilityControls({ adapter, card, profile, builtinGitHu
         catch { setError(true); }
         finally { setWorking(false); }
       }}>补齐视频团队</button>}
-    {[...enabled].filter(id => handoffGoals[id]).map(id => <button className="button" key={id} type="button" disabled={busy}
+    {[...enabled].filter(id => handoffGoals[id] && (!capabilityFilter || id === capabilityFilter)).map(id => <button className="button" key={id} type="button" disabled={busy}
       onClick={() => onHandoff?.(card, handoffGoals[id])}>交办{PROJECT_CAPABILITIES[id]}</button>)}
     {options.length > 0 && <details className="operations-project-picker">
       <summary>添加能力</summary>

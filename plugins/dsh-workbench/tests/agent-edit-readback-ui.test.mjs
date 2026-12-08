@@ -235,7 +235,7 @@ it('rejects a stale card Agent edit and merges only the draft fields the user ch
 it('protects both model drafts when saving or leaving the Agent editor', () =>
   withAgentEditor({ modelDraft: true }, async ({ page, form, name, submit }) => {
     const nav = page.getByRole('navigation', { name: '工作台主导航' });
-    const todo = nav.getByRole('button', { name: /^待办/ });
+    const todo = nav.getByRole('button', { name: /^任务/ });
     const trigger = form.getByRole('button', { name: /^此 Agent 使用：/ });
     const project = form.getByRole('combobox', { name: '项目', exact: true });
     const localModel = form.getByRole('combobox', { name: '模型', exact: true });

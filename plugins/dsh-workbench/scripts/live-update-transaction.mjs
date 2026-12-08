@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { LIVE_UPDATE_PROTOCOL, liveUpdateHoldPath, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
+import { LIVE_UPDATE_PROTOCOL, LIVE_UPDATE_QUEUE_PROTOCOL, liveUpdateHoldPath, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
 import { verifyReleaseProvenance, verifyReleaseProvenanceBytes } from './release-provenance.mjs';
 import { assetHashes, boundPluginRootContract, hash, INSTALL_ASSETS, installedPluginAssets, requireDirectory, requireFile } from './safe-start-layout.mjs';
 import { cleanDatabase, copyAssets, eligible, exists, hasPendingSafeStart, matches, verifyAssets, withUpdateLock, writeJson } from './safe-start-transaction.mjs';
@@ -12,6 +12,11 @@ const HEX = /^[a-f0-9]{64}$/;
 const BUILD = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const OUTCOMES = ['accepted', 'restored', 'cancelled'];
 const QUIET_COUNTS = ['watches', 'operations', 'preparing', 'launching', 'activeCount'];
+
+function validQueueCheckpoint(checkpoint) {
+  return checkpoint?.version === LIVE_UPDATE_QUEUE_PROTOCOL && Number.isSafeInteger(checkpoint.count)
+    && checkpoint.count > 0 && checkpoint.count <= 100 && HEX.test(checkpoint.digest ?? '');
+}
 
 function readJournal(file, pluginRoot) {
   if (!exists(file)) return null;
@@ -24,6 +29,7 @@ function readJournal(file, pluginRoot) {
     || ![value.previous, value.candidate].every((asset) => BUILD.test(asset?.buildTime ?? '')
       && INSTALL_ASSETS.every((name) => HEX.test(asset?.hashes?.[name] ?? '')))
     || value.previous.buildTime === value.candidate.buildTime
+    || (value.queueCheckpoint !== undefined && !validQueueCheckpoint(value.queueCheckpoint))
     || (['verified', 'finished'].includes(value.phase) && !OUTCOMES.includes(value.outcome))) throw new Error('live-update-journal-invalid');
   return value;
 }
@@ -45,7 +51,8 @@ function snapshotCandidate(candidate) {
     || provenance.source?.dirty !== false || !/^[a-f0-9]{40}$/.test(provenance.source.commit ?? '')) {
     throw new Error('live-update-candidate-source-invalid');
   }
-  return { files, buildTime: buildTime(provenance), hashes: Object.fromEntries([...files].map(([name, bytes]) => [name, hash(bytes)])) };
+  return { files, buildTime: buildTime(provenance), queueProtocol: provenance.build.liveUpdateQueueProtocol,
+    hashes: Object.fromEntries([...files].map(([name, bytes]) => [name, hash(bytes)])) };
 }
 
 function onBuild(runtime, hostPid, target) {
@@ -53,26 +60,27 @@ function onBuild(runtime, hostPid, target) {
     && UUID.test(runtime.hostInstanceId ?? '') && runtime.runningBuildTime === target.buildTime;
 }
 
-function maintenanceActivity(runtime, operationId) {
+function maintenanceActivity(runtime, operationId, checkpointQueue = false) {
   const maintenance = runtime?.maintenance;
   if (maintenance?.active !== true || maintenance.operationId !== operationId) return 'unknown';
   const activity = maintenance.execution;
-  if (activity?.hasQueuedHandoffs === true) return 'queued';
-  if (activity?.hasQueuedHandoffs !== false) return 'unknown';
+  if (activity?.hasQueuedHandoffs === true && !checkpointQueue) return 'queued';
+  if (typeof activity?.hasQueuedHandoffs !== 'boolean') return 'unknown';
   const counts = [maintenance.inFlightActions, ...QUIET_COUNTS.map((key) => activity[key])];
   if (counts.some((count) => !Number.isSafeInteger(count) || count < 0)) return 'unknown';
-  return counts.every((count) => count === 0) ? 'quiet' : 'settling';
+  if (counts.some((count) => count > 0)) return 'settling';
+  return activity.hasQueuedHandoffs ? 'queued' : 'quiet';
 }
 
 function isQuiet(runtime, operationId) {
   return maintenanceActivity(runtime, operationId) === 'quiet';
 }
 
-function drainState(runtime, { hostPid, buildTime, operationId, hostInstanceId, previousInstanceId }) {
+function drainState(runtime, { hostPid, buildTime, operationId, hostInstanceId, previousInstanceId, checkpointQueue }) {
   if (!onBuild(runtime, hostPid, { buildTime })
     || (hostInstanceId && runtime.hostInstanceId !== hostInstanceId)
     || runtime.hostInstanceId === previousInstanceId) return 'unknown';
-  return maintenanceActivity(runtime, operationId);
+  return maintenanceActivity(runtime, operationId, checkpointQueue);
 }
 
 export async function waitForLiveUpdateRuntime(readRuntime, expected) {
@@ -81,8 +89,7 @@ export async function waitForLiveUpdateRuntime(readRuntime, expected) {
   while (Date.now() < deadline) {
     runtime = await readRuntime().catch(() => null);
     const state = drainState(runtime, expected);
-    // The maintenance hold prevents the scheduler from taking more queued tasks.
-    // Keep the existing queue by releasing the hold instead of waiting for it to empty.
+    // The hold stops new scheduling. With checkpoint support, wait for active work to settle first.
     if (state === 'queued' || state === 'quiet') return runtime;
     await delay(150);
   }
@@ -143,7 +150,7 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
         || boundPluginRootContract(layout) !== journal.rootContractHash) throw new Error('live-update-context-changed');
     }
     async function inspect(journal) {
-      const state = await system.inspectDatabase();
+      const state = await system.inspectDatabase(journal.queueCheckpoint ? journal.id : undefined);
       if (!cleanDatabase(state) || state.schemaHash !== journal.schemaHash || !HEX.test(state.liveUpdateDataHash ?? '')) {
         throw new Error('live-update-workspace-not-ready');
       }
@@ -161,6 +168,7 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
       const runtime = await system.waitForRuntime({ hostPid: journal.hostPid, buildTime: target.buildTime,
         operationId: journal.id, previousInstanceId });
       if (!onBuild(runtime, journal.hostPid, target) || !isQuiet(runtime, journal.id)
+        || (journal.queueCheckpoint && runtime.liveUpdateQueueProtocol !== LIVE_UPDATE_QUEUE_PROTOCOL)
         || runtime.hostInstanceId === previousInstanceId) throw new Error('live-update-host-readback-mismatch');
       return runtime;
     }
@@ -185,6 +193,15 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
       const checked = await system.readRuntime();
       if (!onBuild(checked, journal.hostPid, target) || checked.maintenance?.active !== false
         || checked.hostInstanceId !== runtime.hostInstanceId) throw new Error('live-update-release-readback-mismatch');
+      if (journal.queueCheckpoint) {
+        if (checked.liveUpdateQueueProtocol !== LIVE_UPDATE_QUEUE_PROTOCOL || typeof system.updateQueueCheckpoint !== 'function') {
+          throw new Error('live-update-queue-checkpoint-host-unsupported');
+        }
+        // Recovery after a host restart binds the existing verified outcome to this host before asking it to consume the markers.
+        writeJson(file, journal);
+        const resumed = await system.updateQueueCheckpoint({ operationId: journal.id, state: 'resume', hostInstanceId: checked.hostInstanceId });
+        if (resumed?.status !== 'settled') throw new Error('live-update-queue-checkpoint-resume-unverified');
+      }
       const terminal = { ...journal, phase: 'finished', finishedAt: new Date().toISOString() };
       writeJson(file, terminal);
       return { status: journal.outcome, operationId: journal.id,
@@ -267,7 +284,10 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
         || !onBuild(runtime, context.hostPid, previous) || runtime.maintenance?.active !== false) {
         return { status: 'initial-host-unavailable' };
       }
-      const journal = { formatVersion: 1, id: randomUUID(), phase: 'holding', pluginRoot: layout.pluginRoot,
+      const checkpointQueue = typeof system.updateQueueCheckpoint === 'function'
+        && runtime.liveUpdateQueueProtocol === LIVE_UPDATE_QUEUE_PROTOCOL
+        && next.queueProtocol === LIVE_UPDATE_QUEUE_PROTOCOL;
+      let journal = { formatVersion: 1, id: randomUUID(), phase: 'holding', pluginRoot: layout.pluginRoot,
         hostPid: context.hostPid, contextHash: context.hash, rootContractHash, previous,
         candidate: { buildTime: next.buildTime, hashes: next.hashes },
         archiveDigest: candidate.archiveDigest, schemaHash: candidate.manifest.installPolicy.schemaHash };
@@ -280,14 +300,23 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
       try {
         await system.beginMaintenance({ operationId: journal.id, hostInstanceId: runtime.hostInstanceId });
         const waitInput = { hostPid: journal.hostPid, buildTime: previousBuild, operationId: journal.id,
-          hostInstanceId: runtime.hostInstanceId };
+          hostInstanceId: runtime.hostInstanceId, ...(checkpointQueue ? { checkpointQueue: true } : {}) };
         const held = await system.waitForRuntime(waitInput);
         const drain = drainState(held, waitInput);
-        if (drain === 'queued') throw new Error('live-update-queued-handoffs');
         if (drain === 'settling') throw new Error('live-update-settling-tasks');
-        if (drain !== 'quiet') throw new Error('live-update-work-or-host-not-ready');
+        if (drain === 'queued' && checkpointQueue) {
+          const request = { operationId: journal.id, hostInstanceId: runtime.hostInstanceId };
+          const proof = await system.updateQueueCheckpoint({ ...request, state: 'plan' });
+          if (!validQueueCheckpoint(proof)) throw new Error('live-update-queue-checkpoint-unavailable');
+          journal = { ...journal, queueCheckpoint: proof };
+          writeJson(file, journal);
+          const parked = await system.updateQueueCheckpoint({ ...request, state: 'park' });
+          if (!validQueueCheckpoint(parked) || parked.digest !== proof.digest || parked.count !== proof.count
+            || drainState(await system.readRuntime(), waitInput) !== 'quiet') throw new Error('live-update-queue-checkpoint-changed');
+        } else if (drain === 'queued') throw new Error('live-update-queued-handoffs');
+        else if (drain !== 'quiet') throw new Error('live-update-work-or-host-not-ready');
         before = await inspect(journal);
-        const backup = await system.backupDatabase(paths.snapshot);
+        const backup = await system.backupDatabase(paths.snapshot, journal.queueCheckpoint ? journal.id : undefined);
         if (!cleanDatabase(backup) || backup.backupCreated !== true || backup.schemaHash !== journal.schemaHash || backup.dataHash !== before.dataHash) {
           throw new Error('live-update-backup-not-accepted');
         }

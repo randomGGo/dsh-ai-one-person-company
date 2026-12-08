@@ -74,7 +74,7 @@ function dateOrNull(value) {
 }
 
 export function createGitHubProjectObservations({ db, isOwnerAction, validateScope, fetchImpl = globalThis.fetch,
-  credentialProvider, resolveVersion = () => 2, now = () => new Date() }) {
+  credentialProvider, resolveVersion = () => 2, rollBackVersion = () => false, now = () => new Date() }) {
   if (typeof validateScope !== 'function') throw new Error('github-project-scope-validator-required');
   db.exec(GITHUB_PROJECT_OBSERVATIONS_SCHEMA);
   const inFlight = new Map();
@@ -168,9 +168,16 @@ export function createGitHubProjectObservations({ db, isOwnerAction, validateSco
       const signal = AbortSignal.timeout(10_000);
       const get = async (path, extraHeaders = headers) => json(await fetchImpl(`${base}${path}`, { headers: extraHeaders, redirect: 'error', signal }));
       try {
-        const [repoData, releases, issues] = await Promise.all([
-          version >= 2 ? get('') : null, get('/releases?per_page=10'), version >= 2 ? get('/issues?state=all&per_page=20') : [],
+        const [releases, extras] = await Promise.all([
+          get('/releases?per_page=10'),
+          version >= 2 ? Promise.all([get(''), get('/issues?state=all&per_page=20')])
+            .then(value => ({ value }), error => ({ error })) : { value: [] },
         ]);
+        currentBinding();
+        const rolledBack = extras.error && ['github-project-source-not-found', 'github-project-http-error'].includes(extras.error.message)
+          && Array.isArray(releases) && rollBackVersion({ ...target, bindingId, owner: binding.repository_owner, repository: binding.repository_name });
+        if (extras.error && !rolledBack) throw extras.error;
+        const [repoData, issues] = extras.value ?? [];
         const capturedAt = now().toISOString();
         const feedback = Array.isArray(issues) ? issues.filter(item => !item.pull_request).map(item => ({
           id: item.id, number: item.number, title: item.title, state: item.state, url: item.html_url,
@@ -187,12 +194,15 @@ export function createGitHubProjectObservations({ db, isOwnerAction, validateSco
             })).filter(asset => asset.downloadUrl),
           }))],
         ];
-        if (version >= 2) {
+        if (version >= 2 && !rolledBack) {
           const count = Number.isSafeInteger(repoData?.stargazers_count) && repoData.stargazers_count >= 0 ? repoData.stargazers_count : null;
           results.push(['stars', { count, url: repoData?.html_url }], ['feedback', feedback]);
         }
-        currentBinding();
         for (const [metric, payload] of results) record(binding, metric, payload, capturedAt);
+        if (rolledBack) {
+          db.prepare("UPDATE workbench_github_project_bindings SET last_error='github-project-module-rolled-back' WHERE binding_id=?").run(bindingId);
+          return getGitHubProjectObservations({ bindingId });
+        }
         if (includeTraffic) {
           const grant = currentBinding();
           const checkGrant = () => {
@@ -230,14 +240,14 @@ export function createGitHubProjectObservations({ db, isOwnerAction, validateSco
   function getGitHubProjectObservations({ bindingId } = {}) {
     requireOwner();
     const binding = getBinding(bindingId);
-    bindingScope(binding);
+    const target = bindingScope(binding);
     const rows = db.prepare(`SELECT metric,captured_at,payload_json FROM workbench_github_project_observations
       WHERE binding_id=? AND repository_owner=? AND repository_name=? ORDER BY captured_at DESC,rowid DESC`)
       .all(bindingId, binding.repository_owner, binding.repository_name);
     const latest = {};
     for (const row of rows) if (!latest[row.metric]) latest[row.metric] = { capturedAt: row.captured_at, data: JSON.parse(row.payload_json) };
     return { bindingId, projectId: binding.project_id, cardId: binding.project_card_id,
-      repository: `${binding.repository_owner}/${binding.repository_name}`, status: binding.status,
+      repository: `${binding.repository_owner}/${binding.repository_name}`, status: binding.status, moduleVersion: resolveVersion(target),
       trafficPermission: Boolean(binding.traffic_permission), lastSuccessAt: binding.last_success_at,
       lastError: binding.last_error, metrics: latest };
   }

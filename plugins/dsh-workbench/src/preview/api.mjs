@@ -17,11 +17,13 @@ import { createLocalTextExecution } from './local-text-execution.mjs';
 import { createArchiveMaintenanceService } from '../host/archive-maintenance.mjs';
 import { createDouyinObservationService } from '../host/douyin-observation.mjs';
 import { createGitHubProjectObservations } from '../host/github-project-observations.mjs';
-import { createOperationsWorkspaceActions, effectiveOperatingCapabilityVersion, validOperatingProjectScope } from '../host/operations-workspace.mjs';
+import { createOperationsWorkspaceActions, effectiveOperatingCapabilityVersion, rollBackUnverifiedGitHubVersion, validOperatingProjectScope } from '../host/operations-workspace.mjs';
 import { createGitHubUpgradeActions } from '../host/github-upgrade.mjs';
 import { createReferenceSuggestions } from '../host/reference-suggestions.mjs';
 import { createUnassignedTargetHandoffService } from '../host/unassigned-target-handoff.mjs';
 import { createWorkflowExecutionAuthorizer } from '../host/workflow-execution-authorization.mjs';
+import { createAgentTemplateService } from '../host/agent-template-service.mjs';
+import { createTaskAttentionClosureService } from '../host/task-attention-closures.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const SEED_ID = 'fixture-v1';
@@ -88,7 +90,7 @@ function seedPreviewStore(store, fixture) {
   });
 }
 
-export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archiveWorkspaceFactory, stateDir = path.join(root, '.work', 'dsh-web-preview-data'), modelAdapter = null, modelConfigError = null, archiveSummaryRunnerFactory, localTextExecutionEnv = process.env, localTextRequestJson, archiveWriterFactory = null, douyinObservationReader = null, projectPilot = false, githubUpgradeFetch = globalThis.fetch }) {
+export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archiveWorkspaceFactory, stateDir = path.join(root, '.work', 'dsh-web-preview-data'), modelAdapter = null, modelConfigError = null, archiveSummaryRunnerFactory, localTextExecutionEnv = process.env, localTextRequestJson, archiveWriterFactory = null, douyinObservationReader = null, projectPilot = false, operationsTrial = false, githubUpgradeFetch = globalThis.fetch }) {
   if (!path.isAbsolute(stateDir)) throw new Error('preview-state-dir-must-be-absolute');
   fs.mkdirSync(stateDir, { recursive: true });
   let isolationHandoffId = null;
@@ -103,7 +105,8 @@ export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archive
   const operatingActions = projectPilot ? {} : createOperationsWorkspaceActions({ store, requireOwner() {} });
   const githubProjectActions = projectPilot ? {} : createGitHubProjectObservations({ db: store.db, isOwnerAction: () => true,
     validateScope: target => validOperatingProjectScope(store, target), fetchImpl: githubUpgradeFetch,
-    resolveVersion: ({ cardId }) => effectiveOperatingCapabilityVersion(store, cardId, 'github') });
+    resolveVersion: ({ cardId }) => effectiveOperatingCapabilityVersion(store, cardId, 'github'),
+    rollBackVersion: input => rollBackUnverifiedGitHubVersion(store, input) });
   const referenceSuggestions = projectPilot ? null : createReferenceSuggestions({ store, archiveWorkspace, isOwnerAction: () => true });
   const referenceActions = new Map([
     ['listReferenceSuggestions', referenceSuggestions?.list],
@@ -221,10 +224,20 @@ export async function createPreviewApi({ WorkbenchStore, fixtureFactory, archive
       WHERE id=? AND request_id=? AND execution_status IN ('starting','running','interrupted')`).run(interruptedFixture.id, interruptedFixture.requestId);
     store.db.prepare("DELETE FROM workbench_execution_queue WHERE handoff_id=? AND state='claimed'").run(interruptedFixture.id);
   });
+  const trialActions = operationsTrial && !projectPilot ? {
+    ...createAgentTemplateService({ db: store.db, getSkills: () => store.org.listSkillCatalog(), isOwnerAction: () => true }),
+    ...createTaskAttentionClosureService({ store, getWorkflow: handoffId => goalWorkflow?.get(handoffId) }),
+    listAgentProfileVersions: agentId => store.listAgentProfileVersions(agentId),
+    getAgentProfileVersion: ({ agentId, versionId } = {}) => store.getAgentProfileVersion(agentId, versionId),
+  } : {};
   const allowed = new Set(['getWorkspace', 'getCard', 'listCardLinks', 'listMetricHistory', 'saveCard', 'saveMetric', 'deleteCard', 'createAgent', 'updateAgent', 'deleteAgent', 'saveProjectProgress', 'createHandoff', 'getHandoffCreateReceipt', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'addCardLink', 'removeCardLink', 'createReviewRequest', 'decideReviewRequest', 'createExecutionPermissionRequest']);
 
   async function call(method, args, invocation = null) {
     if (!Array.isArray(args)) throw new Error('preview-api-arguments-invalid');
+    if (Object.hasOwn(trialActions, method)) {
+      if (invocation !== sameOriginPreviewInvocation || args.length !== 1) throw new Error('same-origin-preview-required');
+      return trialActions[method](args[0]);
+    }
     if (Object.hasOwn(operatingActions, method)) {
       const needsInput = !['listOperatingProjects', 'listOperationsAttentionVisibility', 'listOperatingSourceAttention', 'getOperatingPreferences'].includes(method);
       if (invocation !== sameOriginPreviewInvocation || args.length !== Number(needsInput)

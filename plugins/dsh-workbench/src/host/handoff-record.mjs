@@ -103,7 +103,8 @@ export function toHandoff(row, compactResult) {
     state: row.queue_state,
     seq: Number(row.queue_seq),
     requestedAt: row.queue_requested_at,
-    pauseReason: row.queue_pause_reason ?? null,
+    pauseReason: row.queue_pause_reason?.startsWith('workbench-live-update:')
+      ? '工作台升级期间保留该任务；在原任务核对进度' : row.queue_pause_reason ?? null,
     slotParkStatus: slotPark?.status === 'parked' ? 'parked-awaiting-governance' : null,
   } : null;
   const savedTelemetry = row.execution_telemetry_json ? JSON.parse(row.execution_telemetry_json) : null;

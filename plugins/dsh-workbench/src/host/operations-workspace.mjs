@@ -52,17 +52,52 @@ export function effectiveOperatingCapabilityVersion(store, cardId, capability) {
     .get(cardId, capability)?.version ?? latestCapabilityVersion(capability);
 }
 
+export function rollBackUnverifiedGitHubVersion(store, { cardId, bindingId, owner, repository }) {
+  return store.transaction(() => {
+    const current = store.db.prepare("SELECT version,updated_at FROM workbench_operating_capabilities WHERE card_id=? AND capability='github'").get(cardId);
+    const change = store.db.prepare(`SELECT old_version,new_version,changed_at FROM workbench_operating_capability_history
+      WHERE card_id=? AND capability='github' ORDER BY row_id DESC LIMIT 1`).get(cardId);
+    if (current?.version !== 2 || change?.new_version !== 2 || change.old_version !== 1 || current.updated_at !== change.changed_at) return false;
+    const verified = store.db.prepare(`SELECT 1 FROM workbench_github_project_observations WHERE binding_id=?
+      AND repository_owner=? AND repository_name=? AND metric IN ('stars','feedback') AND captured_at>=? LIMIT 1`)
+      .get(bindingId, owner, repository, change.changed_at);
+    if (verified) return false;
+    const at = new Date().toISOString();
+    store.db.prepare("UPDATE workbench_operating_capabilities SET version=1,updated_at=? WHERE card_id=? AND capability='github'").run(at, cardId);
+    store.db.prepare(`INSERT INTO workbench_operating_capability_history(card_id,capability,old_version,new_version,changed_at)
+      VALUES(?,'github',2,1,?)`).run(cardId, at);
+    return true;
+  });
+}
+
+export function registerOperatingProjectForCard(store, cardId, preset = 'general') {
+  if (typeof cardId !== 'string' || !Object.hasOwn(PROJECT_PRESETS, preset)) throw new Error('operations-project-invalid');
+  const card = store.getCard(cardId);
+  if (!card?.projectName || card.deletedAt || card.archivedAt) throw new Error('operations-project-unavailable');
+  return store.transaction(() => {
+    const existing = store.db.prepare('SELECT preset FROM workbench_operating_projects WHERE card_id=?').get(cardId);
+    if (existing) return { cardId, registered: false };
+    const at = new Date().toISOString();
+    store.db.prepare('INSERT INTO workbench_operating_projects VALUES(?,?,1,?,?)').run(cardId, preset, at, at);
+    return { cardId, registered: true };
+  });
+}
+
 export function operatingSourceBlocker(store, { cardId, goal } = {}) {
   if (!cardId || typeof goal !== 'string' || !/读取|查看|核对|观察|统计|取数|复盘|比较|分析|汇总/.test(goal)) return null;
   const db = store.db;
-  if (/GitHub/i.test(goal) && /发布|发行|星标|反馈|流量/.test(goal)) {
+  const githubMetrics = /GitHub/i.test(goal) && [
+    ['releases', /发布|发行/], ['stars', /星标/], ['feedback', /反馈/], ['traffic', /流量/],
+  ].filter(([, words]) => words.test(goal)).map(([metric]) => metric);
+  if (githubMetrics?.length) {
     const binding = db.prepare(`SELECT * FROM workbench_github_project_bindings WHERE project_card_id=? AND project_id=?`).get(cardId, cardId);
     if (!binding || binding.status !== 'active' || !binding.last_success_at) return 'github-source-required';
-    if (/流量/.test(goal)) {
-      const traffic = db.prepare(`SELECT 1 FROM workbench_github_project_observations WHERE binding_id=? AND repository_owner=?
-        AND repository_name=? AND metric='traffic' LIMIT 1`).get(binding.binding_id, binding.repository_owner, binding.repository_name);
-      if (!binding.traffic_permission || !traffic) return 'github-source-required';
-    }
+    const version = effectiveOperatingCapabilityVersion(store, cardId, 'github');
+    const available = new Set(db.prepare(`SELECT DISTINCT metric FROM workbench_github_project_observations
+      WHERE binding_id=? AND repository_owner=? AND repository_name=?`).all(
+      binding.binding_id, binding.repository_owner, binding.repository_name).map(row => row.metric));
+    if (githubMetrics.some(metric => !available.has(metric) || (metric !== 'releases' && version < 2)
+      || (metric === 'traffic' && !binding.traffic_permission))) return 'github-source-required';
   }
   if (/抖音/.test(goal) && /作品|账号|播放|关注|收藏|转发|评论/.test(goal)) {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_preview_douyin_accounts'").get()) return 'douyin-source-required';

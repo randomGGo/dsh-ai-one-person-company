@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import time
@@ -23,6 +24,25 @@ CEO_STORAGE_TABLES = {
     "workbench_ceo_project_workspaces",
     "workbench_workflow_delivery_snapshots",
 }
+OPERATIONS_STORAGE_TABLES = {
+    "workbench_archive_recovery_policy",
+    "workbench_archive_recovery_pending_tasks",
+    "workbench_archive_recovery_pending_agent_instructions",
+    "workbench_attention_visibility",
+    "workbench_github_project_bindings",
+    "workbench_github_project_observations",
+    "workbench_github_release_changes",
+    "workbench_github_upgrade_tasks",
+    "workbench_operating_capabilities",
+    "workbench_operating_capability_history",
+    "workbench_operating_preferences",
+    "workbench_operating_projects",
+    "workbench_operating_source_attention",
+    "workbench_operating_team",
+    "workbench_project_douyin_accounts",
+    "workbench_project_douyin_settings",
+    "workbench_task_attention_records",
+}
 
 
 def digest(value):
@@ -40,7 +60,7 @@ def readonly(database):
     return connection
 
 
-def gate(connection):
+def gate(connection, checkpoint_id=None):
     blockers = []
     try:
         for table, column, allowed in SAFE_STATES:
@@ -57,11 +77,27 @@ def gate(connection):
         if connection.execute("SELECT 1 FROM workbench_ceo_schedule_occurrences WHERE admission_unknown IS NOT 0 LIMIT 1").fetchone():
             blockers.append("ceo_schedule_admission_unknown")
         now = time.time_ns() // 1_000_000
-        for table in ("workbench_native_text_authorizations", "workbench_ceo_controlled_grants"):
-            if connection.execute(
-                f'SELECT 1 FROM "{table}" WHERE revoked_at IS NULL AND expires_at>? AND model_requests<max_model_requests LIMIT 1', (now,),
-            ).fetchone():
-                blockers.append(table)
+        native_checkpoint_exception = """
+            AND NOT (n.model_requests=0 AND n.allow_archive_excerpts=0 AND n.allow_dsh_file_tools=0
+              AND EXISTS(SELECT 1 FROM workbench_execution_queue q
+                JOIN workbench_handoffs h ON h.id=q.handoff_id
+                WHERE q.handoff_id=n.handoff_id AND q.state='queued_paused' AND q.pause_reason=?
+                  AND length(q.scope_binding_sha256)=64 AND h.execution_status='pending'
+                  AND h.execution_request_id IS NULL AND h.execution_session_id IS NULL
+                  AND h.execution_source_id IS NULL AND h.execution_prompt_intent_at IS NULL))
+        """ if checkpoint_id else ""
+        native_params = (now, "workbench-live-update:" + checkpoint_id) if checkpoint_id else (now,)
+        if connection.execute(
+            """SELECT 1 FROM workbench_native_text_authorizations n WHERE n.revoked_at IS NULL
+               AND n.expires_at>? AND n.model_requests<n.max_model_requests """ + native_checkpoint_exception + " LIMIT 1",
+            native_params,
+        ).fetchone():
+            blockers.append("workbench_native_text_authorizations")
+        if connection.execute(
+            """SELECT 1 FROM workbench_ceo_controlled_grants WHERE revoked_at IS NULL AND expires_at>?
+               AND model_requests<max_model_requests LIMIT 1""", (now,),
+        ).fetchone():
+            blockers.append("workbench_ceo_controlled_grants")
         if connection.execute(
             """SELECT 1 FROM workbench_goal_workflow_continuations WHERE status='active' AND expires_at>?
                AND dispatches<max_dispatches AND model_requests<max_model_requests LIMIT 1""", (now,),
@@ -72,7 +108,7 @@ def gate(connection):
     return sorted(set(blockers))
 
 
-def inspect_database(database):
+def inspect_database(database, checkpoint_id=None):
     connection = readonly(database)
     try:
         connection.execute("BEGIN")
@@ -104,6 +140,10 @@ def inspect_database(database):
                     live_patrol_summary = [name, len(live_hashes), digest(live_hashes)]
         baseline_schema = [row for row in schema if row[0] != "table" or row[1] not in CEO_STORAGE_TABLES]
         baseline_summaries = [summary for summary in table_summaries if summary[0] not in CEO_STORAGE_TABLES]
+        # A new index on an added table cannot modify a previous table. The exact target schema
+        # (including these indexes) must still equal the reviewed migratedSchemaHash.
+        operations_base_schema = [row for row in schema
+                                  if not (row[0] in ("table", "index") and row[2] in OPERATIONS_STORAGE_TABLES)]
         live_summaries = [live_patrol_summary if live_patrol_summary and summary[0] == PATROL_TABLE else summary
                           for summary in table_summaries]
         return {
@@ -116,18 +156,22 @@ def inspect_database(database):
             "ceoStorageBaselineDataHash": digest(baseline_summaries),
             "ceoStorageBaselineLiveDataHash": digest([summary for summary in live_summaries if summary[0] not in CEO_STORAGE_TABLES]),
             "liveUpdateDataHash": digest(live_summaries),
+            "operationsStorageTables": sum(kind == "table" and name in OPERATIONS_STORAGE_TABLES for kind, name, _, _ in schema),
+            "operationsStorageBaselineSchemaHash": digest([user_version, operations_base_schema]),
+            "operationsStorageBaselineDataHash": digest([summary for summary in table_summaries if summary[0] not in OPERATIONS_STORAGE_TABLES]),
+            "operationsStorageBaselineLiveDataHash": digest([summary for summary in live_summaries if summary[0] not in OPERATIONS_STORAGE_TABLES]),
             "rowCount": sum(table[1] for table in table_summaries),
             "tables": len(table_summaries),
-            "blockers": gate(connection),
+            "blockers": gate(connection, checkpoint_id),
         }
     finally:
         connection.close()
 
 
-def backup_database(database, snapshot):
+def backup_database(database, snapshot, checkpoint_id=None):
     if not snapshot.is_absolute() or snapshot.parent.resolve(strict=True) != snapshot.parent:
         raise RuntimeError("safe-start-snapshot-path-invalid")
-    before = inspect_database(database)
+    before = inspect_database(database, checkpoint_id)
     if before["blockers"]:
         return before
     deadline = time.monotonic() + 60
@@ -148,8 +192,8 @@ def backup_database(database, snapshot):
                 target.close()
         finally:
             source.close()
-        saved = inspect_database(snapshot)
-        after = inspect_database(database)
+        saved = inspect_database(snapshot, checkpoint_id)
+        after = inspect_database(database, checkpoint_id)
         if any(row != before for row in (saved, after)):
             raise RuntimeError("safe-start-backup-readback-mismatch")
         return {**saved, "backupCreated": True}
@@ -161,12 +205,19 @@ def backup_database(database, snapshot):
 def main():
     parser = argparse.ArgumentParser()
     subcommands = parser.add_subparsers(dest="operation", required=True)
-    subcommands.add_parser("inspect").add_argument("database", type=Path)
+    inspect = subcommands.add_parser("inspect")
+    inspect.add_argument("database", type=Path)
+    inspect.add_argument("--live-checkpoint")
     backup = subcommands.add_parser("backup")
     backup.add_argument("database", type=Path)
     backup.add_argument("snapshot", type=Path)
+    backup.add_argument("--live-checkpoint")
     args = parser.parse_args()
-    report = inspect_database(args.database) if args.operation == "inspect" else backup_database(args.database, args.snapshot)
+    checkpoint_id = args.live_checkpoint
+    if checkpoint_id is not None and not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", checkpoint_id):
+        raise RuntimeError("safe-start-live-checkpoint-invalid")
+    report = (inspect_database(args.database, checkpoint_id) if args.operation == "inspect"
+              else backup_database(args.database, args.snapshot, checkpoint_id))
     print(json.dumps(report, separators=(",", ":")))
 
 

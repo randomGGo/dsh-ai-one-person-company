@@ -37,7 +37,8 @@ function namedBusinessCards(cards, goal, chosenCardId, clarification) {
   return choice.length === 1 ? choice : matches;
 }
 
-export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff, isOwnerAction, automationDependencies = null }) {
+export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff, isOwnerAction, automationDependencies = null,
+  registerOperatingProject = null }) {
   const find = store.db.prepare('SELECT * FROM workbench_ceo_goal_plans WHERE target_id=?');
   const targetRow = store.db.prepare('SELECT revision,card_id FROM workbench_unassigned_targets WHERE id=?');
   const findLegacyStaffing = store.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workbench_ceo_plan_staffing'").get()
@@ -204,6 +205,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
         store.requireEligibleAgent(plan.ownerId, plan.projectName);
         card = store.saveCard({ id: randomUUID(), createOnly: true, title: plan.title,
           projectName: plan.projectName, responsibleAgentId: plan.ownerId, description: '' });
+        registerOperatingProject?.({ cardId: card.id, preset: 'general' });
       }
       store.updateUnassignedTargetCard({ targetId, cardId: card.id, expectedCardId: expected.card_id });
       const root = unassignedTargetHandoff.create(targetId);

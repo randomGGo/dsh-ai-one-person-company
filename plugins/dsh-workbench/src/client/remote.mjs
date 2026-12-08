@@ -38,6 +38,12 @@ const workbenchMethods = Object.fromEntries([
       const codec = objectArg('UpdateMaintenanceInput', updateMaintenanceInput);
       return [name, [{ name: 'input', source: 'json', codec, strictCodec: codec }], 'UpdateMaintenanceState'];
     }),
+    ['updateQueueCheckpoint', (() => {
+      const codec = objectArg('UpdateQueueCheckpointInput', () => z.object({
+        operationId: z.string().uuid(), state: z.enum(['plan', 'park', 'resume']),
+      }).strict());
+      return [{ name: 'input', source: 'json', codec, strictCodec: codec }];
+    })(), 'UpdateQueueCheckpoint'],
     ['setUpdateChannel', [{ name: 'input', source: 'json', codec: objectArg('UpdateChannelInput', updateChannelInput), strictCodec: objectArg('UpdateChannelInput', updateChannelInput) }], 'UpdateState'],
     ['checkForUpdateMetadata', [], 'UpdateState'],
     ['refreshUpdateMetadata', [], 'UpdateState'],

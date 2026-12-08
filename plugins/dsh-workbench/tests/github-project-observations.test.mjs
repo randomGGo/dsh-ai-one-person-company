@@ -6,6 +6,7 @@ import { test } from 'vitest';
 
 import { createGitHubProjectObservations } from '../src/host/github-project-observations.mjs';
 import { WorkbenchStore } from '../src/host/store.mjs';
+import { createOperationsWorkspaceActions, effectiveOperatingCapabilityVersion, operatingSourceBlocker, rollBackUnverifiedGitHubVersion } from '../src/host/operations-workspace.mjs';
 
 const projectId = '11111111-1111-4111-8111-111111111111';
 const cardId = '22222222-2222-4222-8222-222222222222';
@@ -103,6 +104,77 @@ test('traffic requires an explicit permission and transient credential; credenti
   assert.equal(requests.filter(item => item.url.includes('/traffic/')).length, 2);
   assert.ok(requests.filter(item => item.url.includes('/traffic/')).every(item => item.headers.authorization === 'Bearer synthetic-private-token'));
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM workbench_github_project_observations WHERE payload_json LIKE '%synthetic-private-token%'").get().n, 0);
+});
+
+test('checks the module version and observed metrics without losing history on rollback', async t => {
+  const { store, requests } = setup(t);
+  const card = store.saveCard({ title: '合成模块版本', projectName: '合成模块版本' });
+  const operations = createOperationsWorkspaceActions({ store, requireOwner() {} });
+  await operations.addOperatingProjectCapability({ cardId: card.id, capability: 'github' });
+  const actions = createGitHubProjectObservations({ db: store.db, isOwnerAction: () => true, validateScope: () => true,
+    resolveVersion: ({ cardId }) => effectiveOperatingCapabilityVersion(store, cardId, 'github'),
+    fetchImpl: async url => {
+      requests.push(url);
+      return url.includes('/releases') || url.includes('/issues') ? response([]) : response(repoFixture('synthetic', 'repo'));
+    } });
+  const binding = actions.bindGitHubProject({ projectId: card.id, cardId: card.id, owner: 'synthetic', repository: 'repo' });
+  const change = (expectedVersion, version) => operations.setOperatingCapabilityVersion({ cardId: card.id, capability: 'github', expectedVersion, version });
+  const blocker = goal => operatingSourceBlocker(store, { cardId: card.id, goal });
+  assert.throws(() => change(2, 9), /version-invalid/);
+  assert.equal(effectiveOperatingCapabilityVersion(store, card.id, 'github'), 2);
+  change(2, 1);
+  await actions.refreshGitHubProject({ bindingId: binding.binding_id });
+  assert.equal(requests.length, 1);
+  assert.equal(blocker('核对 GitHub 发行'), null);
+  assert.equal(blocker('读取 GitHub 星标和反馈'), 'github-source-required');
+  change(1, 2);
+  assert.equal(blocker('读取 GitHub 星标和反馈'), 'github-source-required');
+  await actions.refreshGitHubProject({ bindingId: binding.binding_id });
+  assert.equal(requests.length, 4);
+  assert.equal(blocker('读取 GitHub 星标和反馈'), null);
+  change(2, 1);
+  assert.equal(blocker('读取 GitHub 星标和反馈'), 'github-source-required');
+  assert.deepEqual(actions.listGitHubProjectHistory({ projectId: card.id, cardId: card.id, owner: 'synthetic', repository: 'repo', metric: 'stars' })
+    .map(item => item.data.count), [37]);
+  assert.equal(actions.getGitHubProjectBinding({ projectId: card.id, cardId: card.id }).binding_id, binding.binding_id);
+});
+
+test('automatically rolls back only an unverified GitHub upgrade when the release endpoint still works', async t => {
+  const { store } = setup(t);
+  const card = store.saveCard({ title: '合成回退', projectName: '合成回退' });
+  const operations = createOperationsWorkspaceActions({ store, requireOwner() {} });
+  await operations.addOperatingProjectCapability({ cardId: card.id, capability: 'github' });
+  const change = (expectedVersion, version) => operations.setOperatingCapabilityVersion({ cardId: card.id, capability: 'github', expectedVersion, version });
+  const resolveVersion = ({ cardId }) => effectiveOperatingCapabilityVersion(store, cardId, 'github');
+  let extrasStatus = 200;
+  const actions = createGitHubProjectObservations({ db: store.db, isOwnerAction: () => true, validateScope: () => true, resolveVersion,
+    rollBackVersion: input => rollBackUnverifiedGitHubVersion(store, input),
+    fetchImpl: async url => url.includes('/releases') ? response([])
+      : extrasStatus !== 200 ? response({}, extrasStatus) : url.includes('/issues') ? response([]) : response(repoFixture('synthetic', 'workspace')) });
+  const binding = actions.bindGitHubProject({ projectId: card.id, cardId: card.id, owner: 'synthetic', repository: 'workspace' });
+  const refresh = () => actions.refreshGitHubProject({ bindingId: binding.binding_id });
+  await refresh(); // Keep old v2 history even through the next failed explicit upgrade.
+  change(2, 1);
+  change(1, 2);
+  const newTrial = '2099-01-01T00:00:00.000Z';
+  store.db.prepare("UPDATE workbench_operating_capabilities SET updated_at=? WHERE card_id=? AND capability='github'").run(newTrial, card.id);
+  store.db.prepare(`UPDATE workbench_operating_capability_history SET changed_at=? WHERE row_id=
+    (SELECT max(row_id) FROM workbench_operating_capability_history WHERE card_id=? AND capability='github')`).run(newTrial, card.id);
+  extrasStatus = 500;
+  const fallback = await refresh();
+  assert.equal(fallback.moduleVersion, 1);
+  assert.equal(fallback.status, 'active');
+  assert.equal(fallback.lastError, 'github-project-module-rolled-back');
+  assert.equal(fallback.metrics.stars.data.count, 37);
+  assert.equal(actions.getGitHubProjectBinding({ projectId: card.id, cardId: card.id }).binding_id, binding.binding_id);
+  assert.deepEqual({ ...store.db.prepare(`SELECT old_version AS prior,new_version AS next FROM workbench_operating_capability_history
+    WHERE card_id=? ORDER BY row_id DESC LIMIT 1`).get(card.id) }, { prior: 2, next: 1 });
+  change(1, 2);
+  extrasStatus = 200;
+  await refresh();
+  extrasStatus = 500;
+  await assert.rejects(refresh(), /github-project-http-error/);
+  assert.equal(resolveVersion({ cardId: card.id }), 2);
 });
 
 test('non-owner cannot bind, refresh, or read saved observations', async t => {

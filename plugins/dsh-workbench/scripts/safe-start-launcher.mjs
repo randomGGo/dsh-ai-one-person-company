@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseDocument } from 'yaml';
-import { readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
+import { hasUnfinishedLiveQueueCheckpoint, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
 import { readAsarEntry } from './asar-reader.mjs';
 import { boundPluginRootContract, hash, installedPluginAssets, requireDirectory, requireFile, samePath } from './safe-start-layout.mjs';
 import { createPluginUpdater, readAuthenticatedStagedUpdate, readDirectPublishedUpdate } from '../src/host/plugin-updater.mjs';
@@ -213,7 +213,7 @@ export function prepareReleaseUpdate({ layout, system, tag, fetchImpl = globalTh
   return withUpdateLock(layout, async (control) => {
     const blockedStatus = async () => {
       if ((await system.listProcesses()).length) return 'already-running';
-      if (readLiveUpdateHold(layout.stateDir)) return 'live-update-recovery-pending';
+      if (readLiveUpdateHold(layout.stateDir) || hasUnfinishedLiveQueueCheckpoint(layout.stateDir)) return 'live-update-recovery-pending';
       if (hasPendingSafeStart(control, layout.pluginRoot)) return 'safe-start-recovery-pending';
       return null;
     };
@@ -262,7 +262,7 @@ export async function preflight(layout, system) {
   const rootContractHash = boundPluginRootContract(layout);
   const { version, commit } = installedPluginAssets(layout.pluginRoot);
   await system.checkUpdateEnvironment();
-  if (readLiveUpdateHold(layout.stateDir)) return { status: 'live-update-recovery-pending' };
+  if (readLiveUpdateHold(layout.stateDir) || hasUnfinishedLiveQueueCheckpoint(layout.stateDir)) return { status: 'live-update-recovery-pending' };
   const database = await system.inspectDatabase();
   if (database.integrity !== 'ok' || database.foreignKeys !== 0 || database.blockers.length) {
     return { status: 'startup-gate-blocked', blockers: database.blockers };

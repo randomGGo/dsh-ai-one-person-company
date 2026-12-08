@@ -1,33 +1,49 @@
 import React, { useEffect, useState } from 'react';
 import { sortOwnerAttention } from '../shared/operations-workspace.mjs';
-import { pendingUserDecisionRequests, pendingWorkflowDecisions } from './workspace-navigation.mjs';
+import { pendingWorkflowDecisions } from './workspace-navigation.mjs';
 
 export function collectOperationsAttention(workspace, handoffs) {
   const byId = new Map(handoffs.map(item => [item.id, item]));
   const result = [];
-  const addTask = (id, kind, handoffId, at, title, reason, section) => {
+  const addTask = (kind, sourceRef, handoffId, at, title, reason, section) => {
     const task = byId.get(handoffId);
     if (!task || typeof at !== 'string' || !Number.isFinite(Date.parse(at))) return;
-    result.push({ id: `${kind}:${id}`, severity: 'red', startedAt: new Date(at).toISOString(),
+    const id = kind === 'workflow' ? `decision:${sourceRef}` : kind === 'delivery'
+      ? `delivery:${handoffId}:${sourceRef}` : `${kind}:${sourceRef}`;
+    result.push({ id, kind, sourceRef, handoffId, severity: 'red', startedAt: new Date(at).toISOString(),
       task, cardId: task.cardId, title, reason, section });
   };
-  for (const item of pendingUserDecisionRequests(workspace.reviewRequests)) {
-    addTask(item.id, 'review', item.handoffId, item.escalatedAt ?? item.createdAt, '待你决定验收', item.escalationReason, 'review');
+  for (const item of (workspace.reviewRequests ?? []).filter(item => item.status === 'pending_user' && item.resultBinding !== 'stale')) {
+    addTask('review', item.id, item.handoffId, item.escalatedAt ?? item.createdAt, '待你决定验收', item.escalationReason, 'review');
   }
   for (const item of pendingWorkflowDecisions(workspace.workflowDecisions ?? [])) {
-    addTask(item.id ?? item.decisionId, 'decision', item.rootHandoffId ?? item.handoffId, item.createdAt ?? item.updatedAt,
+    addTask('workflow', item.id ?? item.decisionId, item.rootHandoffId ?? item.handoffId, item.createdAt ?? item.updatedAt,
       '待你处理原任务', item.question ?? item.reason, 'workflow');
   }
   for (const item of workspace.pendingDeliveryAcceptances ?? []) {
-    addTask(`${item.handoffId}:${item.stepId}:${item.attempt}`, 'delivery', item.handoffId,
+    addTask('delivery', `${item.stepId}:${item.attempt}`, item.handoffId,
       item.reviewedAt ?? byId.get(item.handoffId)?.createdAt, '待你签收交付', item.title, 'workflow');
   }
   for (const task of handoffs) if (task.githubUpgradeStatus === 'pending') {
-    addTask(task.id, 'github-upgrade', task.id, task.createdAt, '待你签收升级验收单', null, undefined);
+    addTask('github-upgrade', task.id, task.id, task.createdAt, '待你签收升级验收单', null, undefined);
   }
-  const earliestByTask = new Map();
-  for (const item of sortOwnerAttention(result)) if (!earliestByTask.has(item.task.id)) earliestByTask.set(item.task.id, item);
-  return [...earliestByTask.values()];
+  return [...new Map(sortOwnerAttention(result).map(item => [item.id, item])).values()];
+}
+
+const attentionKindLabels = { review: '验收决定', workflow: '原任务决定', delivery: '交付签收', 'github-upgrade': '升级验收' };
+
+export function mergeTaskAttentionRecords(items, records, handoffs) {
+  const result = new Map(items.map(item => [item.id, item]));
+  const byId = new Map(handoffs.map(item => [item.id, item]));
+  for (const record of records) {
+    if (record.status !== 'open' || result.has(record.issueId)) continue;
+    const task = byId.get(record.handoffId);
+    result.set(record.issueId, { id: record.issueId, kind: record.kind, sourceRef: record.sourceRef,
+      handoffId: record.handoffId, severity: 'red', startedAt: record.openedAt, task, cardId: task?.cardId,
+      title: `${attentionKindLabels[record.kind] ?? '原任务提醒'}待核实处理`,
+      reason: '这条原任务提醒已不在待处理列表，但系统没有找到有效处理回执；请打开原任务核对。' });
+  }
+  return [...result.values()];
 }
 
 const sources = { github: 'GitHub', douyin: '抖音' };
@@ -108,12 +124,35 @@ export function OwnerAttention({ adapter, items, onOpen }) {
   return <section className="operations-attention" aria-label="重要信息">
     <div><strong>重要信息 · {active.length}</strong><p>{first.title} · {first.task?.goal ?? first.projectName}</p></div>
     <div className="button-row">
-      <button className="button button-primary" type="button" onClick={event => onOpen(first, event.currentTarget)}>{first.task ? '打开原任务' : '打开原项目'}</button>
+      <button className="button button-primary" type="button" onClick={event => onOpen(first, event.currentTarget)}>{first.task || first.handoffId ? '打开原任务' : '打开原项目'}</button>
       <button className="button" type="button" disabled={working} onClick={ignore}>忽略这条信息</button>
       {first.reason && <details><summary>查看原因</summary><p>{first.reason}</p></details>}
     </div>
     {error && <p role="alert">暂时无法确认提醒设置，可重试。</p>}
   </section>;
+}
+
+export function TaskAttentionHistory({ adapter, handoffId, formatDate = value => value }) {
+  const [records, setRecords] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!adapter?.listTaskAttentionRecords || !handoffId) return undefined;
+    let current = true;
+    setFailed(false);
+    adapter.listTaskAttentionRecords({ handoffId }).then(value => { if (current) setRecords(value); }, () => {
+      if (current) { setRecords([]); setFailed(true); }
+    });
+    return () => { current = false; };
+  }, [adapter, handoffId]);
+  if (!records?.length && !failed) return null;
+  return <details className="task-attention-history">
+    <summary>首页提醒处理记录{records?.length ? ` · ${records.length}` : ''}</summary>
+    {failed ? <p role="status">暂时无法读取任务提醒记录。</p> : records.length === 0 ? <p>此任务暂无首页提醒记录。</p> : <ul>{records.map(record => <li key={record.issueId}>
+      <strong>{attentionKindLabels[record.kind] ?? '原任务提醒'}</strong> · {record.status === 'resolved' ? record.result : '处理回执待核实'}
+      {record.status === 'resolved' && <><span> · {formatDate(record.processedAt)}</span><small>回执 <code>{record.receiptRef}</code></small></>}
+      <small>提醒编号 <code>{record.issueId}</code></small>
+    </li>)}</ul>}
+  </details>;
 }
 
 export function HomeArchiveEntry({ state, name, canCreate, onOpen, onCreate, onImport, disabled }) {

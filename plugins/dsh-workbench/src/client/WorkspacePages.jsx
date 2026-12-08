@@ -14,7 +14,7 @@ import { WorkflowResultPreview } from './TaskDeliverablesPanel.jsx';
 import { resultPreviewLayout } from './delivery-review-layout.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { readWithDeadline } from './workspace-read.mjs';
-import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, overviewMetric, overviewTaskTime, projectCycle, projectTaskGroup } from './overview.mjs';
+import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, operatingProjectCard, overviewMetric, overviewTaskTime, projectCycle, projectTaskGroup } from './overview.mjs';
 import { canAssignCardAgent, cardSelectionContexts, cardsForSearch, completedTaskSummaryExcerpt, createTodoSearchMatcher, describeCardAssignee, describeTodoActivity, filterTodoGroups, matchesTaskNumber, parseTaskNumberQuery, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskGoalText, taskSearchMatchExcerpt, tasksForGroups, todoActionMatchesTask, todoFollowUpIds, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
@@ -421,9 +421,7 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
       {!projectSave && <p className="project-progress-hint">{projectDraftDirty ? '有未保存的进展。先保存记录或取消编辑，再切换视图。' : '日期按本地日历保存。清除操作会随“保存记录”一并写入。'}</p>}
     </section>}
     {visible.length ? <div className="overview-project-scroll" id={projectResultsId}>{visible.map(({ project, visibleCards }) => {
-      const operatingCard = project.cards.find(({ card }) => card.id === project.anchorCardId)?.card
-        ?? project.cards.find(({ card }) => card.id === 'dsh-workbench-default-card-v1-workbench')?.card
-        ?? project.cards[0]?.card;
+      const operatingCard = operatingProjectCard(project);
       const profile = operating.profiles.find(item => item.cardId === operatingCard?.id);
       const builtinGitHub = operatingCard?.id === 'dsh-workbench-default-card-v1-workbench';
       const duplicateName = projects.some(item => item !== project && item.name === project.name);
@@ -436,7 +434,7 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
         busy={busy} onChange={operating.refresh} onHandoff={onOperatingHandoff} />}
       {builtinGitHub && typeof adapter?.listGitHubUpgradeReleases === 'function' &&
         <GitHubProjectRelease adapter={adapter} revision={githubUpgradeRevision} formatDate={formatDate} busy={busy} onViewHandoff={onViewHandoff} />}
-      {project.name !== null && renderOperatingProject?.({ card: operatingCard, profile, builtinGitHub })}
+      {project.name !== null && renderOperatingProject?.({ card: operatingCard, profile, builtinGitHub, refreshCapabilities: operating.refresh })}
       <div className="overview-project-counts" role="group" aria-label="项目任务状态">
         <small>{visibleCards.length < project.cards.length ? '任务状态 · 全部卡片' : '任务状态'}</small>
         {PROJECT_ACTION_COUNTS.map(([key, label, style]) => {

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { taskArchiveAvailable, taskIsHidden } from './task-archive.mjs';
 import { deserialize, serialize } from 'node:v8';
-import { LIVE_UPDATE_PROTOCOL } from '../shared/live-update-hold.mjs';
+import { LIVE_UPDATE_PROTOCOL, LIVE_UPDATE_QUEUE_PROTOCOL } from '../shared/live-update-hold.mjs';
+import { updateQueueCheckpoint } from './live-update-queue.mjs';
 import { workbenchPageEndpoint } from '../shared/workbench-page-endpoints.mjs';
 import { invokeDesktopProductAction, formTeamForUnassignedTarget } from './desktop-product.mjs';
 import { readUpdateMaintenanceQueueHandoffs } from './update-maintenance.mjs';
@@ -13,7 +14,7 @@ const WORKSPACE_READ_ACTIONS = new Set([
   'getWorkspaceOverview', 'getWorkspaceDetail', 'getWorkspaceTaskHistory', 'getTaskHistoryEntry', 'getExecutionPermissionRequest',
   'getOrganizationCatalog', 'getModelTrialState', 'getOverviewResultSummaries', 'getPersonalArchiveCreateReceipt', 'listArchivedTasks', 'readArchivedTask',
   'listGitHubUpgradeReleases', 'getGitHubUpgradeChecklist', 'listOperatingProjects', 'listOperationsAttentionVisibility', 'getCeoGoalReadiness',
-  'getArchiveRecoveryState', 'readArchiveRecoveryConflict', 'listArchiveRecoveryEvidence', 'getOperatingPreferences', 'getVideoTaskState', 'openVideoTaskArtifact', 'getProjectDouyin', 'getGitHubProjectBinding', 'getGitHubProjectObservations', 'listGitHubProjectHistory', 'listGitHubProjectSources',
+  'getArchiveRecoveryState', 'readArchiveRecoveryConflict', 'listArchiveRecoveryEvidence', 'readArchiveRecoveryEvidenceTask', 'listTaskAttentionRecords', 'getOperatingPreferences', 'getVideoTaskState', 'openVideoTaskArtifact', 'getProjectDouyin', 'getGitHubProjectBinding', 'getGitHubProjectObservations', 'listGitHubProjectHistory', 'listGitHubProjectSources',
 ]);
 const validWorkspaceRevision = (revision) => typeof revision === 'string'
   && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision);
@@ -189,6 +190,16 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       const operationId = this.updateMaintenanceOperation(input);
       if (this.maintenance.end(operationId)) await this.executor.resumeAfterUpdateMaintenance();
       return this.updateMaintenanceStatus();
+    }
+
+    async updateQueueCheckpoint(input, hostInstanceId) {
+      this.assertPage(hostInstanceId);
+      if (!input || Reflect.ownKeys(input).length !== 2 || !Object.hasOwn(input, 'operationId')
+        || !Object.hasOwn(input, 'state')) throw new Error('live-update-queue-checkpoint-invalid');
+      const result = updateQueueCheckpoint({ store: this.store, operationId: input.operationId, state: input.state,
+        buildTime: (await this.getUpdateStateData()).runningBuildTime, maintenance: this.updateMaintenanceStatus() });
+      if (result.resumed > 0) await this.executor.resumeAfterUpdateMaintenance();
+      return result;
     }
 
     updateMaintenanceStatus() {
@@ -446,7 +457,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
     async getUpdateState() {
       this.assertOwner();
       return { ...this.getUpdateStateData(), hostInstanceId: this.hostInstanceId, hostPid: process.pid,
-        liveUpdateProtocol: LIVE_UPDATE_PROTOCOL, maintenance: this.updateMaintenanceStatus() };
+        liveUpdateProtocol: LIVE_UPDATE_PROTOCOL, liveUpdateQueueProtocol: LIVE_UPDATE_QUEUE_PROTOCOL, maintenance: this.updateMaintenanceStatus() };
     }
 
     getUpdateStateData() {
@@ -782,7 +793,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
     }
   }
 
-  for (const method of ['getWorkspace', 'getWorkspaceRefresh', 'invokeProductAction', 'saveProjectProgress', 'exploreTopic', 'searchPublicTopicOnce', 'prepareModelTrial', 'saveLongTermModelContractDraft', 'confirmModelTrialConditions', 'revokeModelTrialConditionConfirmation', 'runPreparedModelTrialOnce', 'reconcileModelTrialAttempt', 'runSyntheticOfflineTrial', 'startSyntheticArchiveDrill', 'reviewSyntheticArchiveDrill', 'confirmSyntheticArchiveDrill', 'rollbackSyntheticArchiveDrill', 'issueSyntheticReadGrant', 'readSyntheticResource', 'revokeSyntheticReadGrant', 'createExecutionPermissionRequest', 'createReviewRequest', 'decideReviewRequest', 'submitIndependentReview', 'getCard', 'listCardLinks', 'listMetricHistory', 'addCardLink', 'removeCardLink', 'saveCard', 'saveMetric', 'createAgent', 'updateAgent', 'createPosition', 'updatePosition', 'createSkill', 'updateSkill', 'createHandoff', 'createQueryFollowup', 'setExecutionConcurrency', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'executeHandoff', 'cancelQueuedHandoff', 'refreshHandoff', 'getHandoff', 'getGenericArchiveState', 'previewGenericArchiveFile', 'saveGenericArchivePreference', 'recordGenericArchiveUsage', 'createPersonalArchive', 'getUpdateState', 'getReleasePackageEvidence', 'setUpdateChannel', 'checkForUpdateMetadata', 'refreshUpdateMetadata', 'checkForUpdates', 'verifyImportedUpdatePackage', 'importOfflineUpdatePackage', 'beginUpdateMaintenance', 'endUpdateMaintenance']) {
+  for (const method of ['getWorkspace', 'getWorkspaceRefresh', 'invokeProductAction', 'saveProjectProgress', 'exploreTopic', 'searchPublicTopicOnce', 'prepareModelTrial', 'saveLongTermModelContractDraft', 'confirmModelTrialConditions', 'revokeModelTrialConditionConfirmation', 'runPreparedModelTrialOnce', 'reconcileModelTrialAttempt', 'runSyntheticOfflineTrial', 'startSyntheticArchiveDrill', 'reviewSyntheticArchiveDrill', 'confirmSyntheticArchiveDrill', 'rollbackSyntheticArchiveDrill', 'issueSyntheticReadGrant', 'readSyntheticResource', 'revokeSyntheticReadGrant', 'createExecutionPermissionRequest', 'createReviewRequest', 'decideReviewRequest', 'submitIndependentReview', 'getCard', 'listCardLinks', 'listMetricHistory', 'addCardLink', 'removeCardLink', 'saveCard', 'saveMetric', 'createAgent', 'updateAgent', 'createPosition', 'updatePosition', 'createSkill', 'updateSkill', 'createHandoff', 'createQueryFollowup', 'setExecutionConcurrency', 'saveUnassignedTarget', 'updateUnassignedTargetCard', 'executeHandoff', 'cancelQueuedHandoff', 'refreshHandoff', 'getHandoff', 'getGenericArchiveState', 'previewGenericArchiveFile', 'saveGenericArchivePreference', 'recordGenericArchiveUsage', 'createPersonalArchive', 'getUpdateState', 'getReleasePackageEvidence', 'setUpdateChannel', 'checkForUpdateMetadata', 'refreshUpdateMetadata', 'checkForUpdates', 'verifyImportedUpdatePackage', 'importOfflineUpdatePackage', 'beginUpdateMaintenance', 'endUpdateMaintenance', 'updateQueueCheckpoint']) {
     Remote(workbenchPageEndpoint(method))(WorkbenchRemoteService.prototype[method], {
       kind: 'method', name: method, static: false, private: false,
       addInitializer(initializer) { methodInitializers.push(initializer); },

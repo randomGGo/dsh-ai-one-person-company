@@ -45,7 +45,7 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
     let live = true;
     void refreshView().catch(() => { if (live) setNotice('无法读取 GitHub 项目记录。'); });
     return () => { live = false; };
-  }, [refreshView, revision]);
+  }, [refreshView, revision, version]);
 
   const run = async (operation, success = '') => {
     if (busy) return;
@@ -63,10 +63,12 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
     } finally { setBusy(false); onStateChanged?.(); }
   };
 
-  const hasTraffic = version >= 2 && Boolean(binding?.traffic_permission);
+  const moduleVersion = observations?.moduleVersion ?? version;
+  const hasTraffic = moduleVersion >= 2 && Boolean(binding?.traffic_permission);
   const active = binding?.status === 'active';
+  const rolledBack = observations?.lastError === 'github-project-module-rolled-back';
   const allMetrics = observations?.metrics ?? {};
-  const metrics = version >= 2 ? allMetrics : allMetrics.releases ? { releases: allMetrics.releases } : {};
+  const metrics = moduleVersion >= 2 ? allMetrics : allMetrics.releases ? { releases: allMetrics.releases } : {};
   const source = useMemo(() => binding ? `${binding.repository_owner}/${binding.repository_name}` : '', [binding]);
 
   const seedSuggestion = () => {
@@ -96,9 +98,11 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
     <div className="project-progress-actions">
       <strong>GitHub 项目观察</strong>
       {binding && <span>{source}</span>}
-      {binding && <span className="status-pill">{binding.status === 'active' ? (observations?.lastSuccessAt && !observations.lastError ? '已连接' : '待刷新') : binding.status === 'disabled' ? '已停用' : '连接中断'}</span>}
+      {binding && <span className="status-pill">{binding.status === 'active' ? (observations?.lastSuccessAt && (!observations.lastError || rolledBack) ? '已连接' : '待刷新') : binding.status === 'disabled' ? '已停用' : '连接中断'}</span>}
     </div>
-    {notice && <p role="status">{notice}</p>}
+    {rolledBack
+      ? <p role="status">新版取数核验未通过，已恢复发行模块 v1。原仓库和历史数据已保留。</p>
+      : notice && <p role="status">{notice}</p>}
     <form className="project-progress-actions" onSubmit={event => {
       event.preventDefault();
       void run(() => adapter.bindGitHubProject({ projectId, cardId, owner: owner.trim(), repository: repository.trim() }),
@@ -124,7 +128,7 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
           onClick={() => void run(() => adapter.refreshGitHubProject({ bindingId: binding.binding_id, includeTraffic: hasTraffic }), 'GitHub 数据已刷新。')}>
           刷新数据
         </button>
-        {version >= 2 && <><span>流量权限 · {hasTraffic ? '已明确启用' : '未启用'}</span>
+        {moduleVersion >= 2 && <><span>流量权限 · {hasTraffic ? '已明确启用' : '未启用'}</span>
         <button className="button" type="button" disabled={busy || !active || hasTraffic}
           onClick={() => void run(() => adapter.setGitHubTrafficPermission({ bindingId: binding.binding_id, enabled: true }), '已启用流量读取权限。')}>
           启用流量读取

@@ -390,6 +390,8 @@ export async function apply(ctx) {
         listOperatingSourceAttention: () => productAction('listOperatingSourceAttention'),
         listOperationsAttentionVisibility: () => productAction('listOperationsAttentionVisibility'),
         setOperationsAttentionVisibility: (input) => productAction('setOperationsAttentionVisibility', input),
+        syncTaskAttentionRecords: (input) => productAction('syncTaskAttentionRecords', input),
+        listTaskAttentionRecords: (input) => productAction('listTaskAttentionRecords', input),
         videoEditing: Object.freeze({
           preparePaths: (input) => productAction('prepareVideoTaskPaths', input),
           getTaskState: (input) => productAction('getVideoTaskState', input),
@@ -398,6 +400,9 @@ export async function apply(ctx) {
         }),
         readArchiveRecoveryConflict: (input) => productAction('readArchiveRecoveryConflict', input),
         listArchiveRecoveryEvidence: (input) => productAction('listArchiveRecoveryEvidence', input),
+        readArchiveRecoveryEvidenceTask: (input) => productAction('readArchiveRecoveryEvidenceTask', input),
+        reviewArchiveRecoveryTaskEvidence: (input) => productAction('reviewArchiveRecoveryTaskEvidence', input),
+        decideArchiveRecoveryTaskEvidence: (input) => productAction('decideArchiveRecoveryTaskEvidence', input),
         getArchiveRecoveryState: (input) => productAction('getArchiveRecoveryState', input),
         backupArchiveRecovery: (input) => productAction('backupArchiveRecovery', input),
         setArchiveRecoveryAutoUpdate: (input) => productAction('setArchiveRecoveryAutoUpdate', input),

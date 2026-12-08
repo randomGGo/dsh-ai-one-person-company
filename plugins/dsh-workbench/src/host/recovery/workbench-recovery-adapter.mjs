@@ -4,13 +4,17 @@ import { GITHUB_UPGRADE_BASELINE, GITHUB_UPGRADE_TAG } from '../../shared/github
 import { RELEASE_REPOSITORY } from '../../shared/release-source.mjs';
 import { GITHUB_UPGRADE_CHECKLIST } from '../github-upgrade.mjs';
 import { taskIsHidden } from '../task-archive.mjs';
+import { CAPABILITY_VERSIONS } from '../../shared/operations-workspace.mjs';
+import { validateAgentPreset } from '../../shared/agent-preset.mjs';
+import { validAgentTemplateSource } from '../../shared/agent-profile.mjs';
+import { applyOperatingObservationRecord, operatingObservationRecordIdentity, readOperatingObservationRecords } from './operating-recovery-observations.mjs';
 
 const SCOPE_TYPES = Object.freeze({
-  projects: ['project:card', 'project:progress', 'project:link', 'project:metric', 'project:operating-project', 'project:capability', 'project:github-binding', 'project:douyin-setting', 'project:douyin-account', 'project:team-member', 'project:github-release'],
+  projects: ['project:card', 'project:progress', 'project:link', 'project:metric', 'project:operating-project', 'project:capability', 'project:github-binding', 'project:douyin-setting', 'project:douyin-account', 'project:team-member', 'project:github-release', 'project:github-observation', 'project:douyin-binding', 'project:douyin-snapshot'],
   tasks: ['task:pending-checkpoint', 'task:recovery-evidence', 'task:github-upgrade', 'task:draft-target'],
   preferences: ['preference:attention-visibility', 'preference:setting'],
   agents: ['agent:position', 'agent:skill', 'agent:profile', 'agent:model-selection'],
-  'agent-instructions': ['agent:instruction-draft'],
+  'agent-instructions': ['agent:instruction-draft', 'agent:template-version'],
   'archive-references': ['archive:card-link'],
 });
 
@@ -45,13 +49,192 @@ function hasCredentialSignal(value) {
   return false;
 }
 
+function safeRelativeReference(value) {
+  return typeof value === 'string' && value.length <= 500 && value.length > 0
+    && !value.startsWith('/') && !value.startsWith('\\') && !/^[a-z]:/i.test(value)
+    && !value.split(/[\\/]/).includes('..') && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+function sanitizeSourceEvidence(value) {
+  const stored = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const evidence = stored.sourceEvidence && typeof stored.sourceEvidence === 'object' ? stored.sourceEvidence : stored;
+  const sourceState = evidence.sourceState && typeof evidence.sourceState === 'object' ? evidence.sourceState : {};
+  const execution = evidence.execution && typeof evidence.execution === 'object' ? evidence.execution : {};
+  const review = evidence.review && typeof evidence.review === 'object' ? evidence.review : {};
+  const checkpoint = evidence.checkpoint && typeof evidence.checkpoint === 'object' ? evidence.checkpoint : {};
+  const result = { sourceState: {}, checkpoint: {}, execution: {}, review: {}, deliverables: [] };
+  if (['draft-target','attribution-target','review','checkpoint'].includes(sourceState.kind)) result.sourceState.kind = sourceState.kind;
+  if (['pending','pending_attribution','pending_review','pending_user','accepted','rejected','in_progress','archived','deleted','unknown'].includes(sourceState.status)) result.sourceState.status = sourceState.status;
+  if (Number.isSafeInteger(sourceState.revision) && sourceState.revision >= 0) result.sourceState.revision = sourceState.revision;
+  for (const field of ['stage','progress','nextStep']) {
+    if (typeof checkpoint[field] === 'string' && checkpoint[field].length <= (field === 'nextStep' ? 1000 : 4000)
+      && !hasCredentialSignal(checkpoint[field])) result.checkpoint[field] = checkpoint[field];
+  }
+  if (Array.isArray(checkpoint.blockers)) result.checkpoint.blockers = checkpoint.blockers.slice(0, 30)
+    .filter(item => typeof item === 'string' && item.length <= 1000 && !hasCredentialSignal(item));
+  if (Array.isArray(checkpoint.evidenceRefs)) result.checkpoint.evidenceRefs = [...new Set(checkpoint.evidenceRefs.slice(0, 50)
+    .filter(item => safeRelativeReference(item) && !item.includes(':')))].slice(0, 50);
+  if (['pending','starting','running','interrupted','completed','failed'].includes(execution.status)) result.execution.status = execution.status;
+  if (timestampIsValid(execution.completedAt)) result.execution.completedAt = execution.completedAt;
+  if (typeof execution.summary === 'string' && execution.summary.length <= 4000 && !hasCredentialSignal(execution.summary)) result.execution.summary = execution.summary;
+  if (execution.result && typeof execution.result === 'object' && !Array.isArray(execution.result)) {
+    const sourceResult = execution.result;
+    const safeResult = {};
+    let validResult = typeof sourceResult.summary === 'string' && sourceResult.summary.trim().length > 0
+      && sourceResult.summary.length <= 4000 && !hasCredentialSignal(sourceResult.summary)
+      && Object.keys(sourceResult).every(key => ['summary','metrics'].includes(key));
+    if (validResult) safeResult.summary = sourceResult.summary;
+    if (Object.hasOwn(sourceResult, 'metrics')) {
+      if (!Array.isArray(sourceResult.metrics) || sourceResult.metrics.length > 100) validResult = false;
+      else {
+        safeResult.metrics = sourceResult.metrics.flatMap(metric => {
+          if (!metric || typeof metric !== 'object' || Array.isArray(metric)
+            || Object.keys(metric).some(key => !['id','value','name','unit','period','source','sourceLabel'].includes(key))
+            || (metric.id !== undefined && (typeof metric.id !== 'string' || metric.id.length > 120))
+            || (metric.name !== undefined && (typeof metric.name !== 'string' || metric.name.length > 200))
+            || ['unit','period','source','sourceLabel'].some(key => metric[key] !== undefined && (typeof metric[key] !== 'string' || metric[key].length > 200))
+            || (metric.value !== null && typeof metric.value !== 'string' && typeof metric.value !== 'number')
+            || typeof metric.value === 'number' && !Number.isFinite(metric.value)
+            || Object.values(metric).some(item => typeof item === 'string' && (item.length > 1000 || hasCredentialSignal(item)))) {
+            validResult = false;
+            return [];
+          }
+          return [Object.fromEntries(Object.entries(metric).filter(([key]) => ['id','value','name','unit','period','source','sourceLabel'].includes(key)))];
+        });
+      }
+    }
+    result.execution.result = safeResult;
+    result.execution.resultComplete = validResult;
+  } else result.execution.resultComplete = false;
+  if (['pending_review','pending_user','accepted','rejected','returned'].includes(review.status)) result.review.status = review.status;
+  if (typeof review.resultSummary === 'string' && review.resultSummary.length <= 4000 && !hasCredentialSignal(review.resultSummary)) result.review.resultSummary = review.resultSummary;
+  if (DIGEST.test(review.resultDigest ?? '')) result.review.resultDigest = review.resultDigest;
+  if (['ordinary','important','irreversible','outside_scope'].includes(review.risk)) result.review.risk = review.risk;
+  if (typeof review.rationale === 'string' && review.rationale.length <= 1000 && !hasCredentialSignal(review.rationale)) result.review.rationale = review.rationale;
+  if (timestampIsValid(review.decidedAt)) result.review.decidedAt = review.decidedAt;
+  if (typeof review.reason === 'string' && review.reason.length <= 1000 && !hasCredentialSignal(review.reason)) result.review.reason = review.reason;
+  if (Array.isArray(evidence.deliverables)) result.deliverables = evidence.deliverables.slice(0, 100).flatMap(item => {
+    if (!item || !safeRelativeReference(item.path) || !DIGEST.test(item.digest ?? '') || !['verified','missing','changed','unreadable'].includes(item.status)) return [];
+    return [{ path: item.path, digest: item.digest, status: item.status }];
+  });
+  return result;
+}
+
+function readStoredRecoveryEvidence(value) {
+  let stored;
+  try { stored = JSON.parse(value ?? '{}'); } catch { stored = {}; }
+  const raw = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored.localReview : null;
+  const readDecision = (decision, phase, allowed) => decision && allowed.includes(decision.status)
+    && DIGEST.test(decision.evidenceDigest ?? '') && timestampIsValid(decision.decidedAt)
+    && typeof decision.reason === 'string' && decision.reason.length <= 1000
+    ? { phase, status: decision.status, evidenceDigest: decision.evidenceDigest, decidedAt: decision.decidedAt, reason: decision.reason } : null;
+  const localReview = raw && typeof raw === 'object' ? {
+    reviewDecision: readDecision(raw.reviewDecision ?? (raw.phase === 'review' ? raw : null), 'review', ['passed','returned']),
+    ownerDecision: readDecision(raw.ownerDecision ?? (raw.phase === 'owner' ? raw : null), 'owner', ['accepted','rejected']),
+  } : null;
+  const importedHistory = sanitizeImportedRecoveryHistory(stored?.importedHistory);
+  return { sourceEvidence: sanitizeSourceEvidence(stored), localReview, importedHistory };
+}
+
+function sanitizeImportedRecoveryHistory(value) {
+  return Array.isArray(value) ? value.slice(0, 40).flatMap(item => {
+    if (!item || !['review','owner'].includes(item.phase) || !['passed','returned','accepted','rejected'].includes(item.status)
+      || !DIGEST.test(item.evidenceDigest ?? '') || !DIGEST.test(item.resultDigest ?? '') || !timestampIsValid(item.decidedAt)
+      || typeof item.reason !== 'string' || item.reason.length > 1000 || typeof item.resultSummary !== 'string' || item.resultSummary.length > 4000) return [];
+    return [{ phase: item.phase, status: item.status, evidenceDigest: item.evidenceDigest, resultDigest: item.resultDigest,
+      resultSummary: item.resultSummary, decidedAt: item.decidedAt, reason: item.reason }];
+  }) : [];
+}
+
+function localReviewReceipts(localReview, sourceEvidence) {
+  if (!localReview) return [];
+  return [localReview.reviewDecision, localReview.ownerDecision].filter(Boolean).map(decision => ({
+    phase: decision.phase, status: decision.status, evidenceDigest: decision.evidenceDigest,
+    resultDigest: sourceEvidence.review.resultDigest, resultSummary: sourceEvidence.review.resultSummary,
+    decidedAt: decision.decidedAt, reason: decision.reason,
+  })).filter(item => DIGEST.test(item.resultDigest ?? '') && typeof item.resultSummary === 'string');
+}
+
+function recoveryEvidenceDigest(item) {
+  return sha256(json([item.id, item.sourceBindingId, item.sourceManifestDigest, item.sourceStatus,
+    item.goal, item.cardId, item.createdAt, item.reason, item.sourceEvidence]));
+}
+
+function recoverySourceStage(item) {
+  return item.sourceEvidence?.review?.status ?? item.sourceEvidence?.sourceState?.status ?? null;
+}
+
+function localReviewStage(review) {
+  if (review?.ownerDecision) return review.ownerDecision.status;
+  if (review?.reviewDecision?.status === 'passed') return 'pending_user';
+  if (review?.reviewDecision?.status === 'returned') return 'returned';
+  return null;
+}
+
+function recoveryEvidenceReferences(sourceEvidence) {
+  const references = new Map((sourceEvidence?.deliverables ?? []).map(item => [item.path, { ...item }]));
+  for (const reference of sourceEvidence?.checkpoint?.evidenceRefs ?? []) {
+    if (!references.has(reference)) references.set(reference, { path: reference, digest: null, status: 'unverified' });
+  }
+  return [...references.values()];
+}
+
+function taskEvidenceIsComplete(item, referenceChecks) {
+  const execution = item.sourceEvidence?.execution;
+  const review = item.sourceEvidence?.review;
+  return execution?.status === 'completed' && execution.resultComplete === true
+    && typeof execution.summary === 'string' && execution.summary.trim().length > 0
+    && typeof review?.resultSummary === 'string' && review.resultSummary.trim().length > 0
+    && DIGEST.test(review.resultDigest ?? '') && referenceChecks.every(reference => reference.verified === true);
+}
+
+function sourceEvidenceForHandoff(db, row) {
+  const evidence = { sourceState: {}, checkpoint: {}, execution: { status: row.execution_status }, review: {}, deliverables: [] };
+  if (exists(db, 'workbench_context_governance')) {
+    try {
+      const checkpoint = JSON.parse(db.prepare('SELECT checkpoint_json FROM workbench_context_governance WHERE handoff_id=?').get(row.id)?.checkpoint_json ?? 'null');
+      if (checkpoint && typeof checkpoint === 'object' && !Array.isArray(checkpoint)) {
+        evidence.checkpoint = checkpoint;
+        if (typeof checkpoint.stage === 'string' && checkpoint.stage) evidence.sourceState = { kind: 'checkpoint', status: 'in_progress' };
+      }
+    } catch { /* Keep other source details if a checkpoint is unreadable. */ }
+  }
+  if (timestampIsValid(row.execution_completed_at)) evidence.execution.completedAt = row.execution_completed_at;
+  try {
+    const result = JSON.parse(row.execution_result_json ?? 'null');
+    if (typeof result?.summary === 'string') {
+      evidence.execution.summary = result.summary;
+      evidence.execution.result = result;
+    }
+  } catch { /* Keep the task ID and status when an old result is unreadable. */ }
+  if (exists(db, 'workbench_review_requests')) {
+    const review = db.prepare(`SELECT status,result_summary,result_digest,risk,rationale,decided_at,reason
+      FROM workbench_review_requests WHERE handoff_id=? ORDER BY created_at DESC LIMIT 1`).get(row.id);
+    if (review) {
+      evidence.review = { status: review.status, resultSummary: review.result_summary, resultDigest: review.result_digest,
+        risk: review.risk, rationale: review.rationale, decidedAt: review.decided_at, reason: review.reason };
+      if (['pending_review','pending_user','accepted','rejected'].includes(review.status)) evidence.sourceState = { kind: 'review', status: review.status };
+    }
+  }
+  if (exists(db, 'workbench_workflow_delivery_snapshots')) {
+    for (const snapshot of db.prepare('SELECT files_json FROM workbench_workflow_delivery_snapshots WHERE source_handoff_id=?').all(row.id)) {
+      try {
+        const files = JSON.parse(snapshot.files_json);
+        if (Array.isArray(files)) evidence.deliverables.push(...files.map(file => ({ path: file.path, digest: file.digest, status: file.status })));
+      } catch { /* Ignore malformed snapshots; never copy previews or bindings. */ }
+    }
+  }
+  return sanitizeSourceEvidence(evidence);
+}
+
 function orderRecords(records) {
   const rank = new Map([
     ['project:card', 0], ['project:progress', 1], ['project:github-release', 2], ['project:link', 3], ['project:metric', 4],
     ['project:operating-project', 5], ['project:capability', 6], ['project:github-binding', 7],
     ['project:douyin-setting', 7], ['project:douyin-account', 7], ['preference:attention-visibility', 7], ['preference:setting', 7],
+    ['project:github-observation', 8], ['project:douyin-binding', 8], ['project:douyin-snapshot', 9],
     ['agent:position', 8], ['agent:skill', 9], ['agent:profile', 10], ['agent:instruction-draft', 11], ['project:team-member', 11],
-    ['agent:model-selection', 12], ['archive:card-link', 13], ['task:github-upgrade', 14], ['task:draft-target', 14], ['task:recovery-evidence', 15], ['task:pending-checkpoint', 16],
+    ['agent:model-selection', 12], ['agent:template-version', 12], ['archive:card-link', 13], ['task:github-upgrade', 14], ['task:draft-target', 14], ['task:recovery-evidence', 15], ['task:pending-checkpoint', 16],
   ]);
   const agents = new Map(records.filter((item) => item.type === 'agent:profile').map((item) => [item.id, item]));
   const depthCache = new Map();
@@ -105,10 +288,13 @@ function payloadIdentity(item) {
     case 'project:github-release': return typeof value.project_name === 'string' && typeof value.repository === 'string'
       && Number.isSafeInteger(value.release_id) ? json([value.project_name, value.repository, value.release_id]) : null;
     case 'project:douyin-account': return tuple('card_id', 'account_identity');
+    case 'project:github-observation': case 'project:douyin-binding': case 'project:douyin-snapshot':
+      try { return operatingObservationRecordIdentity(item.type, value); } catch { return null; }
     case 'preference:attention-visibility': return value.issue_id ?? null;
     case 'preference:setting': return value.setting ?? null;
     case 'agent:position': case 'agent:skill': case 'agent:profile': return value.id ?? null;
     case 'agent:model-selection': return value.agent_id ?? null;
+    case 'agent:template-version': return portableAgentTemplate(value) ? json([value.template_id, value.version]) : null;
     case 'agent:instruction-draft': return typeof value.agentId === 'string' && typeof value.sourceVersionId === 'string' && DIGEST.test(value.instructionsDigest ?? '')
       ? json([value.agentId, value.sourceVersionId, value.instructionsDigest]) : null;
     case 'archive:card-link': return tuple('card_id', 'rel_path');
@@ -123,6 +309,16 @@ function payloadIdentity(item) {
 }
 
 function identityMatches(item) { return typeof payloadIdentity(item) === 'string' && payloadIdentity(item) === item.id; }
+
+function portableAgentTemplate(row) {
+  if (!validAgentTemplateSource({ templateId: row.template_id, version: row.version, digest: row.digest })
+    || !row.template_id.startsWith('local:') || !timestampIsValid(row.created_at) || typeof row.preset_json !== 'string') return null;
+  let parsed;
+  try { parsed = validateAgentPreset(JSON.parse(row.preset_json)); } catch { return null; }
+  if (!parsed.valid || hasCredentialSignal(parsed.preset)) return null;
+  const canonical = json(parsed.preset);
+  return sha256(canonical) === row.digest ? canonical : null;
+}
 
 function readRows(db, table) { return exists(db, table) ? db.prepare(`SELECT * FROM ${table}`).all() : []; }
 
@@ -146,6 +342,7 @@ export class WorkbenchRecoveryAdapter {
       card_id TEXT,
       source_created_at TEXT NOT NULL,
       reason TEXT NOT NULL,
+      source_evidence_json TEXT NOT NULL DEFAULT '{}',
       imported_at TEXT NOT NULL,
       PRIMARY KEY(recovered_into_binding_id,source_binding_id,source_manifest_digest,source_task_id)
     ) STRICT;
@@ -163,6 +360,9 @@ export class WorkbenchRecoveryAdapter {
       imported_at TEXT NOT NULL,
       PRIMARY KEY(recovered_into_binding_id,source_binding_id,source_manifest_digest,agent_id,source_version_id)
     ) STRICT;`);
+    if (!tableColumns(store.db, 'workbench_archive_recovery_pending_tasks').includes('source_evidence_json')) {
+      store.db.exec("ALTER TABLE workbench_archive_recovery_pending_tasks ADD COLUMN source_evidence_json TEXT NOT NULL DEFAULT '{}' ");
+    }
   }
 
   listRecordsSync(scopes) {
@@ -187,7 +387,7 @@ export class WorkbenchRecoveryAdapter {
       for (const row of readRows(db, 'workbench_github_project_bindings')) records.push(record('project:github-binding', row.binding_id, row.updated_at, {
         binding_id: row.binding_id, project_id: row.project_id, project_card_id: row.project_card_id,
         repository_owner: row.repository_owner, repository_name: row.repository_name,
-        status: 'disconnected', traffic_permission: 0, last_success_at: row.last_success_at,
+        status: row.status === 'disabled' ? 'disabled' : 'disconnected', traffic_permission: 0, last_success_at: row.last_success_at,
         created_at: row.created_at, updated_at: row.updated_at,
       }));
       for (const row of readRows(db, 'workbench_project_douyin_settings')) records.push(record('project:douyin-setting', row.card_id, row.updated_at,
@@ -197,6 +397,7 @@ export class WorkbenchRecoveryAdapter {
         records.push(record('project:douyin-account', json([row.card_id, row.account_identity]), setting?.updated_at ?? '',
           rowValue(row, ['card_id', 'account_identity'])));
       }
+      records.push(...readOperatingObservationRecords(db));
       for (const row of readRows(db, 'workbench_operating_team')) records.push(record('project:team-member', json([row.card_id, row.role]), row.created_at,
         rowValue(row, ['card_id', 'role', 'agent_id', 'version', 'created_at'])));
       for (const row of readRows(db, 'workbench_github_release_changes')) records.push(record('project:github-release', json([row.project_name, row.repository, row.release_id]), row.observed_at,
@@ -235,6 +436,11 @@ export class WorkbenchRecoveryAdapter {
         rowValue(row, ['agent_id', 'provider_id', 'model_id', 'updated_at'])));
     }
     if (selected.has('agent-instructions')) {
+      for (const row of readRows(db, 'workbench_agent_templates')) {
+        const preset = portableAgentTemplate(row);
+        if (preset) records.push(record('agent:template-version', json([row.template_id, row.version]), row.created_at,
+          { ...rowValue(row, ['template_id', 'version', 'digest', 'created_at']), preset_json: preset }));
+      }
       for (const agent of readRows(db, 'agents')) {
         if (typeof this.store.listAgentProfileVersions !== 'function' || typeof this.store.getAgentProfileVersion !== 'function') continue;
         try {
@@ -263,7 +469,7 @@ export class WorkbenchRecoveryAdapter {
     if (selected.has('tasks')) {
       const githubHandoffs = new Set();
       for (const row of readRows(db, 'workbench_github_upgrade_tasks')) {
-        const handoff = db.prepare('SELECT id,request_id,request_signature,goal,card_id,agent_id,snapshot_json,execution_status,execution_completed_at,created_at FROM workbench_handoffs WHERE id=?').get(row.handoff_id);
+        const handoff = db.prepare('SELECT id,request_id,request_signature,goal,card_id,agent_id,snapshot_json,execution_status,execution_result_json,execution_completed_at,created_at FROM workbench_handoffs WHERE id=?').get(row.handoff_id);
         const release = db.prepare('SELECT * FROM workbench_github_release_changes WHERE project_name=? AND repository=? AND release_id=?').get(row.project_name,row.repository,row.change_id);
         if (!handoff || !release) continue;
         githubHandoffs.add(handoff.id);
@@ -295,6 +501,7 @@ export class WorkbenchRecoveryAdapter {
         if (githubHandoffs.has(row.id)) continue;
         records.push(record('task:pending-checkpoint', row.id, '', {
           originalTaskId: row.id, goal: row.goal, cardId: row.card_id, createdAt: row.created_at, sourceStatus: row.execution_status,
+          sourceEvidence: sourceEvidenceForHandoff(db, row),
           state: '待核对', reason: row.execution_status === 'completed'
             ? '原工作台签收不能由清单摘要证明，需在本机原任务重新确认'
             : '原任务执行结果需在原环境核实',
@@ -309,15 +516,19 @@ export class WorkbenchRecoveryAdapter {
         } else {
           records.push(record('task:pending-checkpoint', row.id, '', {
             originalTaskId: row.id, goal: row.goal, cardId: row.card_id, createdAt: row.created_at,
-            sourceStatus: row.status, state: '待核对', reason: '待归属任务需要负责人确认，不会自动分派',
+            sourceStatus: row.status, sourceEvidence: { sourceState: { kind: 'attribution-target', status: row.status, revision: row.revision } },
+            state: '待核对', reason: '待归属任务需要负责人确认，不会自动分派',
           }));
         }
       }
       for (const row of readRows(db, 'workbench_archive_recovery_pending_tasks')) {
+        const stored = readStoredRecoveryEvidence(row.source_evidence_json);
+        const sourceEvidence = stored.sourceEvidence;
         records.push(record('task:recovery-evidence', json([row.source_binding_id, row.source_manifest_digest, row.source_task_id]), row.imported_at, {
           sourceBindingId: row.source_binding_id, sourceManifestDigest: row.source_manifest_digest,
           originalTaskId: row.source_task_id, sourceStatus: row.source_status, goal: row.goal, cardId: row.card_id,
-          createdAt: row.source_created_at, reason: row.reason,
+          createdAt: row.source_created_at, sourceEvidence, reason: row.reason,
+          sourceReceipts: [...stored.importedHistory, ...localReviewReceipts(stored.localReview, sourceEvidence)].slice(-40),
         }));
       }
     }
@@ -417,6 +628,9 @@ export class WorkbenchRecoveryAdapter {
             case 'project:metric': insertOrUpdate(db, 'workbench_metrics', item.value, 'id', ['id','card_id','name','value','unit','period','source','source_label','updated_at']); break;
             case 'project:operating-project': insertOrUpdate(db, 'workbench_operating_projects', item.value, 'card_id', ['card_id','preset','preset_version','created_at','updated_at']); break;
             case 'project:capability': {
+              const { capability, version } = item.value;
+              if (!Number.isInteger(version) || !Object.hasOwn(CAPABILITY_VERSIONS, capability)
+                || !Object.hasOwn(CAPABILITY_VERSIONS[capability], version)) throw new Error('recovery-module-version-unsupported');
               if (tableColumns(db, 'workbench_operating_capabilities').includes('updated_at')) {
                 db.prepare('INSERT INTO workbench_operating_capabilities(card_id,capability,version,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(card_id,capability) DO UPDATE SET version=excluded.version,created_at=excluded.created_at,updated_at=excluded.updated_at')
                   .run(item.value.card_id,item.value.capability,item.value.version,item.value.created_at,item.value.updated_at);
@@ -433,13 +647,22 @@ export class WorkbenchRecoveryAdapter {
               insertOrUpdate(db, 'workbench_operating_preferences', item.value, 'setting', ['setting','value','updated_at']);
               break;
             }
+            case 'project:github-observation': case 'project:douyin-binding': case 'project:douyin-snapshot':
+              applyOperatingObservationRecord(db, item);
+              break;
             case 'project:github-binding': {
               const value = item.value;
+              const status = value.status === 'disabled' ? 'disabled' : 'disconnected';
+              if (value.project_id !== value.project_card_id
+                || !db.prepare('SELECT 1 FROM workbench_cards WHERE id=?').get(value.project_card_id)
+                || ![value.repository_owner, value.repository_name].every(part => typeof part === 'string' && /^[A-Za-z0-9_.-]{1,100}$/.test(part))) {
+                throw new Error('recovery-github-binding-invalid');
+              }
               db.prepare(`INSERT INTO workbench_github_project_bindings(binding_id,project_id,project_card_id,repository_owner,repository_name,status,traffic_permission,last_success_at,last_error,created_at,updated_at)
-                VALUES(?,?,?,?,?,'disconnected',0,?,NULL,?,?) ON CONFLICT(binding_id) DO UPDATE SET project_id=excluded.project_id,
+                VALUES(?,?,?,?,?,?,0,?,NULL,?,?) ON CONFLICT(binding_id) DO UPDATE SET project_id=excluded.project_id,
                   project_card_id=excluded.project_card_id,repository_owner=excluded.repository_owner,repository_name=excluded.repository_name,
-                  status='disconnected',traffic_permission=0,last_success_at=excluded.last_success_at,last_error=NULL,updated_at=excluded.updated_at`)
-                .run(value.binding_id,value.project_id,value.project_card_id,value.repository_owner,value.repository_name,value.last_success_at,value.created_at,value.updated_at);
+                  status=excluded.status,traffic_permission=0,last_success_at=excluded.last_success_at,last_error=NULL,updated_at=excluded.updated_at`)
+                .run(value.binding_id,value.project_id,value.project_card_id,value.repository_owner,value.repository_name,status,value.last_success_at,value.created_at,value.updated_at);
               break;
             }
             case 'project:douyin-setting': insertOrUpdate(db, 'workbench_project_douyin_settings', { ...item.value, enabled: 0 }, 'card_id', ['card_id','enabled','updated_at']); break;
@@ -464,6 +687,17 @@ export class WorkbenchRecoveryAdapter {
               insertOrUpdate(db, 'agents', safeValue, 'id', ['id','name','description','project_name','position_id','manager_id','role_label','status','created_at','updated_at']);
               db.prepare('DELETE FROM agent_skills WHERE agent_id=?').run(value.id);
               for (const relation of skills) db.prepare('INSERT INTO agent_skills(agent_id,skill_id,seq) VALUES(?,?,?)').run(value.id, relation.skillId, relation.seq);
+              break;
+            }
+            case 'agent:template-version': {
+              const value = item.value;
+              const preset = portableAgentTemplate(value);
+              if (!preset || value.created_at !== item.updatedAt) throw new Error('recovery-agent-template-invalid');
+              const prior = db.prepare('SELECT digest,preset_json FROM workbench_agent_templates WHERE template_id=? AND version=?')
+                .get(value.template_id, value.version);
+              if (prior && (prior.digest !== value.digest || prior.preset_json !== preset)) throw new Error('recovery-agent-template-version-conflict');
+              if (!prior) db.prepare('INSERT INTO workbench_agent_templates VALUES(?,?,?,?,?)')
+                .run(value.template_id, value.version, value.digest, preset, value.created_at);
               break;
             }
             case 'agent:model-selection': insertOrUpdate(db, 'workbench_agent_model_selections', item.value, 'agent_id', ['agent_id','provider_id','model_id','updated_at']); break;
@@ -581,15 +815,27 @@ export class WorkbenchRecoveryAdapter {
       source_manifest_digest: value.sourceManifestDigest, source_task_id: value.originalTaskId, source_status: sourceStatus,
       goal: value.goal, card_id: typeof value.cardId === 'string' ? value.cardId : null,
       source_created_at: typeof value.createdAt === 'string' ? value.createdAt : '',
-      reason: typeof value.reason === 'string' ? value.reason.slice(0, 500) : '原任务状态需核对', imported_at: new Date().toISOString() };
+      reason: typeof value.reason === 'string' ? value.reason.slice(0, 500) : '原任务状态需核对',
+      source_evidence_json: json({ sourceEvidence: sanitizeSourceEvidence(value.sourceEvidence), localReview: null,
+        importedHistory: sanitizeImportedRecoveryHistory(value.sourceReceipts) }), imported_at: new Date().toISOString() };
     db.prepare(`INSERT OR IGNORE INTO workbench_archive_recovery_pending_tasks
-      (recovered_into_binding_id,source_binding_id,source_manifest_digest,source_task_id,source_status,goal,card_id,source_created_at,reason,imported_at)
-      VALUES(@recovered_into_binding_id,@source_binding_id,@source_manifest_digest,@source_task_id,@source_status,@goal,@card_id,@source_created_at,@reason,@imported_at)`).run(row);
-    const saved = db.prepare(`SELECT source_status,goal,card_id,source_created_at,reason FROM workbench_archive_recovery_pending_tasks
+      (recovered_into_binding_id,source_binding_id,source_manifest_digest,source_task_id,source_status,goal,card_id,source_created_at,reason,source_evidence_json,imported_at)
+      VALUES(@recovered_into_binding_id,@source_binding_id,@source_manifest_digest,@source_task_id,@source_status,@goal,@card_id,@source_created_at,@reason,@source_evidence_json,@imported_at)`).run(row);
+    const saved = db.prepare(`SELECT source_status,goal,card_id,source_created_at,reason,source_evidence_json FROM workbench_archive_recovery_pending_tasks
       WHERE recovered_into_binding_id=? AND source_binding_id=? AND source_manifest_digest=? AND source_task_id=?`)
       .get(row.recovered_into_binding_id,row.source_binding_id,row.source_manifest_digest,row.source_task_id);
+    const savedEvidence = saved && readStoredRecoveryEvidence(saved.source_evidence_json);
     if (!saved || saved.source_status !== row.source_status || saved.goal !== row.goal || saved.card_id !== row.card_id
-      || saved.source_created_at !== row.source_created_at || saved.reason !== row.reason) throw new Error('已有不同任务证据，保留本机记录');
+      || saved.source_created_at !== row.source_created_at || saved.reason !== row.reason
+      || json(savedEvidence.sourceEvidence) !== json(sanitizeSourceEvidence(value.sourceEvidence))) throw new Error('已有不同任务证据，保留本机记录');
+    const mergedHistory = [...savedEvidence.importedHistory, ...sanitizeImportedRecoveryHistory(value.sourceReceipts)];
+    const uniqueHistory = [...new Map(mergedHistory.map(item => [`${item.phase}:${item.status}:${item.evidenceDigest}:${item.decidedAt}`, item])).values()].slice(-40);
+    if (json(uniqueHistory) !== json(savedEvidence.importedHistory)) {
+      db.prepare(`UPDATE workbench_archive_recovery_pending_tasks SET source_evidence_json=? WHERE recovered_into_binding_id=?
+        AND source_binding_id=? AND source_manifest_digest=? AND source_task_id=?`)
+        .run(json({ sourceEvidence: savedEvidence.sourceEvidence, localReview: savedEvidence.localReview,
+          importedHistory: uniqueHistory }), row.recovered_into_binding_id, row.source_binding_id, row.source_manifest_digest, row.source_task_id);
+    }
   }
 
   saveAgentInstructionDraft(db, item, recoveredIntoBindingId, manifestDigest, sourceArchiveId) {
@@ -621,12 +867,98 @@ export class WorkbenchRecoveryAdapter {
   listRecoveryEvidence(recoveredIntoBindingId) {
     if (typeof recoveredIntoBindingId !== 'string' || !recoveredIntoBindingId || recoveredIntoBindingId.length > 150) throw new Error('recovery-binding-invalid');
     const { db } = this.store;
+    const tasks = db.prepare(`SELECT source_task_id AS id,source_status AS sourceStatus,goal,card_id AS cardId,source_created_at AS createdAt,reason,source_evidence_json AS sourceEvidenceJson,source_binding_id AS sourceBindingId,source_manifest_digest AS sourceManifestDigest,imported_at AS importedAt
+      FROM workbench_archive_recovery_pending_tasks WHERE recovered_into_binding_id=? ORDER BY imported_at DESC`).all(recoveredIntoBindingId).map(({ sourceEvidenceJson, ...item }) => {
+        const stored = readStoredRecoveryEvidence(sourceEvidenceJson);
+        const task = { ...item, sourceEvidence: stored.sourceEvidence };
+        const evidenceDigest = recoveryEvidenceDigest(task);
+        const localReviewCurrent = [stored.localReview?.reviewDecision, stored.localReview?.ownerDecision]
+          .some(decision => decision?.evidenceDigest === evidenceDigest);
+        return { ...task, evidenceDigest,
+          localReview: localReviewCurrent ? stored.localReview : null, importedHistory: stored.importedHistory };
+      });
     return {
-      tasks: db.prepare(`SELECT source_task_id AS id,source_status AS sourceStatus,goal,card_id AS cardId,source_created_at AS createdAt,reason,source_binding_id AS sourceBindingId,source_manifest_digest AS sourceManifestDigest,imported_at AS importedAt
-        FROM workbench_archive_recovery_pending_tasks WHERE recovered_into_binding_id=? ORDER BY imported_at DESC`).all(recoveredIntoBindingId),
+      tasks,
       agentInstructions: db.prepare(`SELECT agent_id AS agentId,source_agent_name AS sourceAgentName,source_version_id AS sourceVersionId,source_version_number AS sourceVersionNumber,instructions_digest AS instructionsDigest,instructions,source_created_at AS createdAt,source_binding_id AS sourceBindingId,source_manifest_digest AS sourceManifestDigest,imported_at AS importedAt
         FROM workbench_archive_recovery_pending_agent_instructions WHERE recovered_into_binding_id=? ORDER BY imported_at DESC`).all(recoveredIntoBindingId),
     };
+  }
+
+  async readRecoveryTaskEvidence(recoveredIntoBindingId, { taskId, sourceBindingId, sourceManifestDigest } = {}) {
+    if (typeof taskId !== 'string' || !taskId || taskId.length > 150 || typeof sourceBindingId !== 'string' || !sourceBindingId
+      || !DIGEST.test(sourceManifestDigest ?? '')) throw new Error('recovery-task-id-invalid');
+    const item = this.listRecoveryEvidence(recoveredIntoBindingId).tasks.find(task => task.id === taskId
+      && task.sourceBindingId === sourceBindingId && task.sourceManifestDigest === sourceManifestDigest);
+    if (!item) return null;
+    const references = recoveryEvidenceReferences(item.sourceEvidence);
+    const referenceChecks = await Promise.all(references.map(async reference => {
+      if (reference.status !== 'verified' || !DIGEST.test(reference.digest ?? '')) return { ...reference, verified: false };
+      try {
+        if (typeof this.archiveWorkspace?.verifyArchiveRecoveryFileDigest === 'function') {
+          const digest = await this.archiveWorkspace.verifyArchiveRecoveryFileDigest(reference.path, recoveredIntoBindingId);
+          return { ...reference, verified: digest === reference.digest };
+        }
+        if (!reference.path.toLowerCase().endsWith('.md') || typeof this.archiveWorkspace?.readArchiveDocument !== 'function') {
+          return { ...reference, verified: false };
+        }
+        const document = await this.archiveWorkspace.readArchiveDocument(reference.path, null, recoveredIntoBindingId);
+        return { ...reference, verified: typeof document?.text === 'string' && sha256(document.text) === reference.digest };
+      } catch { return { ...reference, verified: false }; }
+    }));
+    return { ...item, referenceChecks, evidenceReady: taskEvidenceIsComplete(item, referenceChecks), sourceOnly: true };
+  }
+
+  async recordRecoveryTaskReview({ recoveredIntoBindingId, sourceBindingId, sourceManifestDigest, taskId,
+    expectedEvidenceDigest, phase, decision, reason, confirmed } = {}) {
+    if (!['review','owner'].includes(phase) || typeof reason !== 'string' || !reason.trim() || reason.length > 1000
+      || confirmed !== true || !DIGEST.test(expectedEvidenceDigest ?? '')) throw new Error('recovery-task-review-confirmation-required');
+    const current = await this.readRecoveryTaskEvidence(recoveredIntoBindingId, { taskId, sourceBindingId, sourceManifestDigest });
+    if (!current || current.evidenceDigest !== expectedEvidenceDigest) throw new Error('recovery-task-evidence-changed');
+    const sourceStage = recoverySourceStage(current);
+    const expectedDecisions = phase === 'review' ? ['pass','return'] : ['accept','reject'];
+    if (!expectedDecisions.includes(decision)) throw new Error('recovery-task-review-decision-invalid');
+    const status = decision === 'pass' ? 'passed' : decision === 'return' ? 'returned' : decision === 'accept' ? 'accepted' : 'rejected';
+    const priorDecision = phase === 'review' ? current.localReview?.reviewDecision : current.localReview?.ownerDecision;
+    if (priorDecision?.evidenceDigest === expectedEvidenceDigest && priorDecision.status === status && priorDecision.reason === reason.trim()) return current;
+    if (phase === 'review' && current.sourceEvidence.review.risk !== 'ordinary') throw new Error('recovery-task-review-risk-mismatch');
+    if (phase === 'owner' && !(['important','irreversible','outside_scope'].includes(current.sourceEvidence.review.risk)
+      && sourceStage === 'pending_user' || current.localReview?.reviewDecision?.status === 'passed')) {
+      throw new Error('recovery-task-owner-risk-mismatch');
+    }
+    if (phase === 'review' && (sourceStage !== 'pending_review' || current.localReview?.reviewDecision)) throw new Error('recovery-task-review-stage-changed');
+    if (phase === 'owner' && !(['pending_user'].includes(sourceStage)
+      || sourceStage === 'pending_review' && current.localReview?.reviewDecision?.status === 'passed')) {
+      throw new Error('recovery-task-owner-stage-required');
+    }
+    if (['pass','accept'].includes(decision) && !current.evidenceReady) throw new Error('recovery-task-evidence-incomplete');
+
+    const { db } = this.store;
+    this.store.transaction(() => {
+      const row = db.prepare(`SELECT * FROM workbench_archive_recovery_pending_tasks WHERE recovered_into_binding_id=?
+        AND source_binding_id=? AND source_manifest_digest=? AND source_task_id=?`).get(
+        recoveredIntoBindingId, sourceBindingId, sourceManifestDigest, taskId);
+      if (!row) throw new Error('recovery-task-evidence-not-found');
+      const stored = readStoredRecoveryEvidence(row.source_evidence_json);
+      const latest = { id: row.source_task_id, sourceBindingId: row.source_binding_id, sourceManifestDigest: row.source_manifest_digest,
+        sourceStatus: row.source_status, goal: row.goal, cardId: row.card_id, createdAt: row.source_created_at,
+        reason: row.reason, sourceEvidence: stored.sourceEvidence };
+      if (recoveryEvidenceDigest(latest) !== expectedEvidenceDigest) throw new Error('recovery-task-evidence-changed');
+      const existing = phase === 'review' ? stored.localReview?.reviewDecision : stored.localReview?.ownerDecision;
+      if (existing?.evidenceDigest === expectedEvidenceDigest && existing.status === status && existing.reason === reason.trim()) return;
+      if (existing) throw new Error('recovery-task-review-conflict');
+      if (phase === 'owner' && sourceStage === 'pending_review' && stored.localReview?.reviewDecision?.status !== 'passed') {
+        throw new Error('recovery-task-owner-stage-required');
+      }
+      const decisionRecord = { phase, status, evidenceDigest: expectedEvidenceDigest, decidedAt: new Date().toISOString(), reason: reason.trim() };
+      const next = { sourceEvidence: stored.sourceEvidence,
+        localReview: { reviewDecision: phase === 'review' ? decisionRecord : stored.localReview?.reviewDecision ?? null,
+          ownerDecision: phase === 'owner' ? decisionRecord : stored.localReview?.ownerDecision ?? null },
+        importedHistory: stored.importedHistory };
+      db.prepare(`UPDATE workbench_archive_recovery_pending_tasks SET source_evidence_json=? WHERE recovered_into_binding_id=?
+        AND source_binding_id=? AND source_manifest_digest=? AND source_task_id=?`)
+        .run(json(next), recoveredIntoBindingId, sourceBindingId, sourceManifestDigest, taskId);
+    });
+    return this.readRecoveryTaskEvidence(recoveredIntoBindingId, { taskId, sourceBindingId, sourceManifestDigest });
   }
 }
 

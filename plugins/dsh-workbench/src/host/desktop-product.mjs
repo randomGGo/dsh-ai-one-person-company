@@ -5,7 +5,7 @@ import { createVideoTaskWorkspace } from './video-task-workspace.mjs';
 import { createArchiveRecoveryWorkspace } from './archive-recovery-workspace.mjs';
 import { createGitHubProjectObservations } from './github-project-observations.mjs';
 import { createGitHubCliTrafficCredential } from './github-cli-traffic-credential.mjs';
-import { createOperationsWorkspaceActions, effectiveOperatingCapabilityVersion, operatingSourceBlocker, validOperatingProjectScope } from './operations-workspace.mjs';
+import { createOperationsWorkspaceActions, effectiveOperatingCapabilityVersion, operatingSourceBlocker, registerOperatingProjectForCard, rollBackUnverifiedGitHubVersion, validOperatingProjectScope } from './operations-workspace.mjs';
 import { createGitHubUpgradeActions } from './github-upgrade.mjs';
 import { createGoalWorkflowService } from './goal-workflow.mjs';
 import { createWorkflowFileDeliveryInspector } from './workflow-file-delivery.mjs';
@@ -17,6 +17,7 @@ import { changeTaskArchive, listArchivedTasks, readArchivedTask, taskArchiveAvai
 import { createUnassignedTargetHandoffService } from './unassigned-target-handoff.mjs';
 import { createCeoGoalPlanning } from './ceo-goal-planning.mjs';
 import { createCeoProjectWorkspace } from './ceo-project-workspace.mjs';
+import { createTaskAttentionClosureService } from './task-attention-closures.mjs';
 import { createTargetAttributionIntake } from './target-attribution-intake.mjs';
 import { ensureCompanyRoles } from './preview-company-roles.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
@@ -778,6 +779,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL,
     validateScope: target => validOperatingProjectScope(store, target),
     resolveVersion: ({ cardId }) => effectiveOperatingCapabilityVersion(store, cardId, 'github'),
+    rollBackVersion: input => rollBackUnverifiedGitHubVersion(store, input),
     credentialProvider: createGitHubCliTrafficCredential() });
   const githubUpgradeActions = createGitHubUpgradeActions({ store,
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL });
@@ -1126,6 +1128,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   goalWorkflow = createGoalWorkflowService(store, { resolveAgentContext: resolveWorkflowAgentContext, nativeSessionSettings,
     inspectFileDelivery: createWorkflowFileDeliveryInspector({ store, nativeSessionSettings, captureFileSnapshot: workflowDeliverySnapshots.capture }),
     captureReworkFiles: (...args) => extensionProduct.captureReworkFiles(...args) });
+  const taskAttentionClosures = createTaskAttentionClosureService({ store, getWorkflow: handoffId => goalWorkflow.get(handoffId) });
   const cooperativeArchiveWriter = createCooperativeArchiveMaintenanceWriter({ store, archiveWorkspace });
   let taskMemoryService = null;
   const archiveMaintenance = createArchiveMaintenanceService({
@@ -2244,6 +2247,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL });
   const ceoGoalPlanning = createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHandoff,
     isOwnerAction: () => archiveIdentity.getStore()?.kind === 'owner' && archiveIdentity.getStore()?.actorId === LOCAL_OWNER_PRINCIPAL,
+    registerOperatingProject: input => registerOperatingProjectForCard(store, input.cardId, input.preset),
     automationDependencies: {
       attach: service => { ceoAutomation = service; },
       canPrepareVideoTask: () => videoTaskWorkspace.configuration().available === true,
@@ -2267,7 +2271,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     await extensionProduct.close?.();
     throw new Error('duplicate-desktop-product-action');
   }
-  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions, ...ceoGoalPlanning, ...projectWorkspace.actions, ...githubUpgradeActions, ...githubProjectActions, ...operationsWorkspaceActions, ...archiveRecovery.actions, ...videoTaskWorkspace.actions,
+  const actions = Object.freeze({ ...extensionProduct.actions, ...coreActions, ...reworkActions, ...agentTemplates, ...staffingTemplates.ownerActions, ...archiveHealthActions, ...archiveBatchActions, ...ceoGoalPlanning, ...projectWorkspace.actions, ...githubUpgradeActions, ...githubProjectActions, ...operationsWorkspaceActions, ...archiveRecovery.actions, ...videoTaskWorkspace.actions, ...taskAttentionClosures,
     listTaskModelRequestReceipts(...args) {
       const identity = archiveIdentity.getStore();
       if (identity?.kind !== 'owner' || identity.actorId !== LOCAL_OWNER_PRINCIPAL) throw new Error('task-model-receipts-owner-required');
@@ -2577,6 +2581,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       for (const method of ['checkArchiveStructure', 'previewArchiveConnection', 'syncArchiveCards']) ownerMethods.add(method);
       for (const method of Object.keys(archiveHealthActions)) ownerMethods.add(method);
       for (const method of Object.keys(archiveBatchActions)) ownerMethods.add(method);
+      for (const method of Object.keys(taskAttentionClosures)) ownerMethods.add(method);
       for (const method of [...Object.keys(ceoGoalPlanning), ...Object.keys(projectWorkspace.actions), ...Object.keys(githubUpgradeActions), ...Object.keys(githubProjectActions), ...Object.keys(operationsWorkspaceActions), ...Object.keys(archiveRecovery.actions), ...Object.keys(videoTaskWorkspace.actions)]) ownerMethods.add(method);
       for (const method of ['listArchivedCards', 'setCardArchived', 'listArchivedTasks', 'readArchivedTask', 'changeTaskArchive']) ownerMethods.add(method);
       for (const method of ['listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback']) ownerMethods.add(method);

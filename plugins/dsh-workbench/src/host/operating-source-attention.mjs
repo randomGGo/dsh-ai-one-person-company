@@ -27,7 +27,8 @@ export function createOperatingSourceAttention(store) {
       for (const item of db.prepare('SELECT * FROM workbench_github_project_bindings').all()) {
         const { project_card_id: cardId, last_error: reason, updated_at: at, last_success_at: success, status } = item;
         if (status === 'disabled') continue;
-        const phase = GITHUB_OWNER.has(reason) ? 'red' : status === 'disconnected' || reason ? 'yellow' : null;
+        const phase = GITHUB_OWNER.has(reason) ? 'red'
+          : status === 'disconnected' || (reason && reason !== 'github-project-module-rolled-back') ? 'yellow' : null;
         items.push({ cardId, at, success, phase, reason: reason ?? 'github-project-disconnected', source: 'github',
           key: JSON.stringify(['github', item.binding_id, item.repository_owner, item.repository_name]) });
       }

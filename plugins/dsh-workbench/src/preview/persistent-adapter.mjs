@@ -31,6 +31,10 @@ export function createPersistentPreviewAdapter(fixtureAdapter, { githubTrial = f
     'listReferenceSuggestions', 'createReferenceSuggestion', 'recordReferenceSuggestionFeedback', 'listReferenceSuggestionFeedback',
     'createDouyinVideoHandoffDraft', 'createDouyinVideoTrialRecord', 'updateDouyinVideoHandoffDraft', 'createDouyinDraftHandoff',
   ]);
+  if (operationsTrial) for (const action of [
+    'registerAgentTemplate', 'listAgentTemplates', 'listAgentTemplateVersions', 'getAgentTemplate', 'previewAgentTemplate',
+    'listAgentProfileVersions', 'getAgentProfileVersion', 'syncTaskAttentionRecords', 'listTaskAttentionRecords',
+  ]) persistent.add(action);
   return new Proxy(fixtureAdapter, {
     get(target, property) {
       if (property === 'persistentPreview') return true;

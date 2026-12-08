@@ -14,6 +14,7 @@ import { WorkbenchStore } from '../src/host/store.mjs';
 import { canExecuteCeoSpecialty, ceoGoalRequiresDecision, ceoGoalRouting } from '../src/host/ceo-goal-routing.mjs';
 import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
 import { DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../src/shared/default-organization.mjs';
+import { registerOperatingProjectForCard } from '../src/host/operations-workspace.mjs';
 
 const fixtures = [];
 const model = 'fixed-model';
@@ -193,6 +194,47 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
     executionProgress: { role: 'reviewer', phase: 'failed', resultMissing: true, sessionId: reviewHandoff.execution.sessionId } });
   expect(store.getHandoff(taskId).execution.result).toMatchObject({ summary: '合成交付内容' });
   expect(starts).toHaveLength(3);
+});
+
+it('rechecks a GitHub source gate and resumes the same CEO receipt after binding becomes ready', async () => {
+  const { store, save, begin, read, complete, starts, call } = await fixture();
+  const cardId = 'dsh-workbench-default-card-v1-workbench';
+  registerOperatingProjectForCard(store, cardId);
+  await call('addOperatingProjectCapability', { cardId, capability: 'github' });
+  const target = await save('读取 AI一人公司 GitHub 发行变化并交付核对结果');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '复用 AI一人公司项目', cardId,
+    ownerId: DEFAULT_PROJECT_MANAGER_AGENT_ID, steps: oneStep });
+  const blocked = await read(target.id);
+  expect(blocked).toMatchObject({ status: 'applied', automation: { status: 'needs-approval', reason: 'github-source-required' },
+    receipt: { cardId, handoffId: expect.any(String) } });
+  expect(store.db.prepare('SELECT preset FROM workbench_operating_projects WHERE card_id=?').get(cardId)).toEqual({ preset: 'general' });
+  expect(starts).toEqual([ceo.handoffId]);
+  await call('addOperatingProjectCapability', { cardId, capability: 'github' });
+  expect(store.db.prepare('SELECT capability FROM workbench_operating_capabilities WHERE card_id=?').get(cardId))
+    .toEqual({ capability: 'github' });
+
+  const bindingId = randomUUID();
+  const at = new Date().toISOString();
+  store.db.prepare(`INSERT INTO workbench_github_project_bindings
+    (binding_id,project_id,project_card_id,repository_owner,repository_name,status,traffic_permission,last_success_at,last_error,created_at,updated_at)
+    VALUES(?,?,?,'synthetic-owner','synthetic-repository','active',0,?,NULL,?,?)`)
+    .run(bindingId, cardId, cardId, at, at, at);
+  store.db.prepare(`INSERT INTO workbench_github_project_observations
+    (observation_id,binding_id,project_id,project_card_id,repository_owner,repository_name,metric,captured_at,payload_json)
+    VALUES(?,?,?,?,?,?,'releases',?,?)`).run(randomUUID(), bindingId, cardId, cardId,
+      'synthetic-owner', 'synthetic-repository', at, JSON.stringify({ releases: [] }));
+
+  const resumed = await begin(target.id);
+  expect(resumed.handoffId).toBe(ceo.handoffId);
+  const ready = await read(target.id);
+  expect(ready).toMatchObject({ status: 'applied', automation: { status: 'in-progress' },
+    receipt: { cardId, handoffId: blocked.receipt.handoffId } });
+  expect(Number(store.db.prepare('SELECT count(*) AS count FROM workbench_goal_workflows WHERE handoff_id=?')
+    .get(blocked.receipt.handoffId).count)).toBe(1);
+  expect(starts).toHaveLength(2);
+  await begin(target.id);
+  expect(starts).toHaveLength(2);
 });
 
 it('finishes two plain-text steps and one routine rework with six native model dispatches and one grant', async () => {

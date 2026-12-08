@@ -100,12 +100,12 @@ describe('Agent template controlled interaction regression', () => {
     const saveButton = button(setKey(props), '保存到模板库');
     expect(saveButton.props.disabled).toBe(false);
     saveButton.props.onClick(); saveButton.props.onClick();
-    expect(props.api.registerAgentTemplate).toHaveBeenCalledExactlyOnceWith({ templateId: 'local:synthetic', version: 1,
-      preset: { schemaVersion: 1, type: 'agent-preset', profile: props.profile } });
+    await vi.waitFor(() => expect(props.api.registerAgentTemplate).toHaveBeenCalledExactlyOnceWith({ templateId: 'local:synthetic', version: 1,
+      preset: { schemaVersion: 1, type: 'agent-preset', profile: props.profile } }));
     expect(button(render(props), '保存到模板库').props.disabled).toBe(true);
     save.resolve({ templateId: 'local:synthetic', version: 1 });
     await vi.waitFor(() => expect(text(render(props))).toContain('已保存 local:synthetic v1'));
-    expect(text(render(props))).toContain('此操作只保存模板，不创建成员');
+    expect(text(render(props))).toContain('同编号、同版本不可覆盖');
     expect(props.api.listAgentTemplates).not.toHaveBeenCalled();
     expect(props.onPreview).not.toHaveBeenCalled();
     expect(button(render(props), '保存到模板库').props.disabled).toBe(false);

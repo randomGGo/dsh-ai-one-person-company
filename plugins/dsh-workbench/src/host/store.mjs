@@ -31,7 +31,7 @@ import { SyntheticArchiveDrillService } from './synthetic-archive-drill.mjs';
 import { ARCHIVE_DRILL_JOURNAL_DDL, prepareArchiveDrillJournal, completeArchiveDrillJournal, listPreparedArchiveDrillJournal } from './synthetic-archive-drill-journal.mjs';
 import { SyntheticReadBroker } from '../shared/synthetic-read-grant.mjs';
 import { SyntheticOfflineTrialService } from './synthetic-offline-trial.mjs';
-import { normalizeAgentProfile, agentInstructionsRelativePath } from '../shared/agent-profile.mjs';
+import { normalizeAgentProfile, agentInstructionsRelativePath, validAgentTemplateSource } from '../shared/agent-profile.mjs';
 import { ACTIVE_PROJECT_NAME, LEGACY_ACTIVE_PROJECT_NAMES, DEFAULT_CARDS, DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { ROLE_SET, teamRoleMarkersFromInstructions } from '../shared/team-workflows.mjs';
 import { goalWorkflowAgentContextDigest, goalWorkflowPlanDigest } from '../shared/goal-workflow-plan.mjs';
@@ -1874,6 +1874,7 @@ export class WorkbenchStore {
         result.id, result.status, result.updatedAt, result.instructionsPath, result.name, result.description, result.roleLabel,
         result.managerId, result.projectName, result.positionId, result.skillIds, result.deliverables, result.color,
         result.cardIds, result.archiveGrants, result.instructions,
+        ...(result.templateSource ? [result.templateSource] : []),
       ])).digest('hex');
     }
     return result;
@@ -1887,7 +1888,8 @@ export class WorkbenchStore {
       FROM workbench_agent_profile_versions WHERE agent_id=? ORDER BY version_number DESC`).all(id).map((row) => {
       const config = JSON.parse(row.configJson);
       return { versionId: row.versionId, agentId: id, versionNumber: Number(row.versionNumber), createdAt: row.createdAt,
-        name: config.name, description: config.description, instructionsDigest: row.instructionsDigest };
+        name: config.name, description: config.description, instructionsDigest: row.instructionsDigest,
+        ...(config.templateSource && { templateSource: config.templateSource }) };
     });
   }
 
@@ -1931,7 +1933,8 @@ export class WorkbenchStore {
     if (!config || typeof config.name !== 'string' || typeof config.description !== 'string'
       || typeof config.deliverables !== 'string' || !(config.color === null || typeof config.color === 'string')
       || !(config.positionId === null || typeof config.positionId === 'string') || !Array.isArray(config.skillIds)
-      || config.skillIds.some((skillId) => typeof skillId !== 'string')) throw new Error('agent-profile-version-invalid');
+      || config.skillIds.some((skillId) => typeof skillId !== 'string')
+      || (config.templateSource && !validAgentTemplateSource(config.templateSource))) throw new Error('agent-profile-version-invalid');
     return { versionId: row.versionId, agentId: id, versionNumber: Number(row.versionNumber), createdAt: row.createdAt,
       instructionsDigest, profile: config, instructions };
   }
@@ -1958,7 +1961,20 @@ export class WorkbenchStore {
     }
   }
 
-  saveAgentProfile(agent, input, generatedFiles, { recordVersion = false } = {}) {
+  resolveAgentTemplateSource(source) {
+    if (source == null) return null;
+    if (!validAgentTemplateSource(source)
+      || !this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_agent_templates'").get()) {
+      throw new Error('agent-template-source-invalid');
+    }
+    const { templateId, version, digest } = source;
+    if (this.db.prepare('SELECT digest FROM workbench_agent_templates WHERE template_id=? AND version=?').get(templateId, version)?.digest !== digest) {
+      throw new Error('agent-template-source-invalid');
+    }
+    return { templateId, version, digest };
+  }
+
+  saveAgentProfile(agent, input, generatedFiles, { recordVersion = false, historyOnly = false } = {}) {
     // Org invokes this callback inside its write transaction, before profile files are created.
     this.assertCompanyAgentHierarchy(agent);
     const profile = normalizeAgentProfile(input);
@@ -1980,10 +1996,12 @@ export class WorkbenchStore {
       if (profile.projectName && profile.projectName !== card.project_name) throw new Error('agent-card-project-mismatch');
     }
     const at = new Date().toISOString();
-    this.db.prepare('UPDATE workbench_cards SET responsible_agent_id=NULL,updated_at=? WHERE responsible_agent_id=? AND deleted_at IS NULL AND archived_at IS NULL AND id NOT IN (' + (profile.cardIds.length ? profile.cardIds.map(() => '?').join(',') : "''") + ')')
-      .run(at, agent.id, ...profile.cardIds);
-    for (const cardId of profile.cardIds) this.db.prepare('UPDATE workbench_cards SET responsible_agent_id=?,updated_at=? WHERE id=?')
-      .run(agent.id, at, cardId);
+    if (!historyOnly) {
+      this.db.prepare('UPDATE workbench_cards SET responsible_agent_id=NULL,updated_at=? WHERE responsible_agent_id=? AND deleted_at IS NULL AND archived_at IS NULL AND id NOT IN (' + (profile.cardIds.length ? profile.cardIds.map(() => '?').join(',') : "''") + ')')
+        .run(at, agent.id, ...profile.cardIds);
+      for (const cardId of profile.cardIds) this.db.prepare('UPDATE workbench_cards SET responsible_agent_id=?,updated_at=? WHERE id=?')
+        .run(agent.id, at, cardId);
+    }
     const root = path.join(path.dirname(this.databasePath), 'agent-profiles');
     fs.mkdirSync(root, { recursive: true });
     const rootStat = fs.lstatSync(root);
@@ -2008,15 +2026,17 @@ export class WorkbenchStore {
       fs.rmSync(target, { force: true });
       throw error;
     }
-    this.db.prepare(`INSERT INTO workbench_agent_profiles (agent_id,config_json,instructions_relative_path,updated_at)
+    const templateSource = input.templateSource;
+    if (!historyOnly) this.db.prepare(`INSERT INTO workbench_agent_profiles (agent_id,config_json,instructions_relative_path,updated_at)
       VALUES (?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET config_json=excluded.config_json,
       instructions_relative_path=excluded.instructions_relative_path,updated_at=excluded.updated_at`)
-      .run(agent.id, JSON.stringify({ ...profile, instructions: '' }), versionPath, at);
+      .run(agent.id, JSON.stringify({ ...profile, ...(templateSource && { templateSource }), instructions: '' }), versionPath, at);
     if (recordVersion) {
       const versionNumber = Number(this.db.prepare('SELECT COALESCE(MAX(version_number),0)+1 AS next FROM workbench_agent_profile_versions WHERE agent_id=?').get(agent.id).next);
       const safeConfig = {
         name: profile.name, description: profile.description, deliverables: profile.deliverables,
         color: profile.color, positionId: agent.positionId ?? null, skillIds: agent.skillIds ?? [],
+        ...(templateSource && { templateSource }),
       };
       this.db.prepare(`INSERT INTO workbench_agent_profile_versions
         (version_id,agent_id,version_number,config_json,instructions_relative_path,instructions_sha256,owner_source,created_at)
@@ -2053,6 +2073,7 @@ export class WorkbenchStore {
     const previous=receipt();if(previous)return previous;
     const profile = normalizeAgentProfile(payload);
     profile.managerId = this.companyAgentManagerId(null, profile.managerId);
+    profile.templateSource = this.resolveAgentTemplateSource(payload.templateSource);
     const generatedFiles = [];
     const duplicate=Symbol('duplicate-agent-create');let replay=null,agent;
     try {
@@ -2081,7 +2102,7 @@ export class WorkbenchStore {
 
   updateAgent(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)
-      || Object.keys(input).some((key) => !['id', 'name', 'description', 'managerId', 'projectName', 'positionId', 'skillIds', 'deliverables', 'color', 'cardIds', 'archiveGrants', 'instructions', 'expectedEditRevision'].includes(key))) {
+      || Object.keys(input).some((key) => !['id', 'name', 'description', 'managerId', 'projectName', 'positionId', 'skillIds', 'deliverables', 'color', 'cardIds', 'archiveGrants', 'instructions', 'expectedEditRevision', 'templateSource'].includes(key))) {
       throw new Error('invalid-agent-update-input');
     }
     const expected = input.expectedEditRevision;
@@ -2092,6 +2113,16 @@ export class WorkbenchStore {
     if (expected !== undefined && (existing.status !== 'enabled' || existingProfile.editRevision !== expected)) throw new Error('agent-edit-conflict');
     const profile = normalizeAgentProfile(input, existingProfile);
     profile.managerId = this.companyAgentManagerId(id, profile.managerId);
+    const templateChange = Object.hasOwn(input, 'templateSource');
+    if (templateChange && (!expected || id === DEFAULT_CEO_AGENT_ID)) throw new Error('agent-template-edit-confirmation-required');
+    profile.templateSource = templateChange ? this.resolveAgentTemplateSource(input.templateSource) : existingProfile.templateSource;
+    const positionId = Object.hasOwn(input, 'positionId') ? input.positionId : existing.positionId;
+    const skillIds = Object.hasOwn(input, 'skillIds') ? input.skillIds : existing.skillIds;
+    if (templateChange && JSON.stringify(normalizeAgentProfile(profile)) === JSON.stringify(normalizeAgentProfile(existingProfile))
+      && JSON.stringify(profile.templateSource ?? null) === JSON.stringify(existingProfile.templateSource ?? null)
+      && positionId === existing.positionId && JSON.stringify(skillIds) === JSON.stringify(existing.skillIds)) {
+      return Promise.resolve(existingProfile);
+    }
     const generatedFiles = [];
     let saved;
     return this.org.updateAgent({
@@ -2099,8 +2130,8 @@ export class WorkbenchStore {
       name: profile.name,
       description: profile.description,
       projectName: profile.projectName,
-      positionId: Object.hasOwn(input, 'positionId') ? input.positionId : existing.positionId,
-      skillIds: Object.hasOwn(input, 'skillIds') ? input.skillIds : existing.skillIds,
+      positionId,
+      skillIds,
       managerId: profile.managerId,
       roleLabel: existing.roleLabel,
     }, (agent) => {
@@ -2108,6 +2139,13 @@ export class WorkbenchStore {
       saved = this.agentProfile(agent, { forEditing: true });
     }, (current) => {
       if (this.agentProfile(current, { forEditing: true }).editRevision !== existingProfile.editRevision) throw new Error('agent-edit-conflict');
+      if (templateChange) {
+        if (this.getAgentLifecycleActivity(id).blockers.length) throw new Error('agent-template-active-tasks');
+        this.resolveAgentTemplateSource(input.templateSource);
+        if (!this.db.prepare('SELECT 1 FROM workbench_agent_profile_versions WHERE agent_id=?').get(id)) {
+          this.saveAgentProfile(current, existingProfile, generatedFiles, { recordVersion: true, historyOnly: true });
+        }
+      }
     }).then(
       () => saved,
       (error) => {

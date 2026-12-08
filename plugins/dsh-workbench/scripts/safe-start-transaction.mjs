@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
+import { hasUnfinishedLiveQueueCheckpoint, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
+import { coldSchemaEffect } from '../src/shared/update-schema.mjs';
 import { assetHashes, boundPluginRootContract, hash, INSTALL_ASSETS, installedPluginAssets, requireDirectory, requireFile } from './safe-start-layout.mjs';
 
 const TERMINAL = new Set(['accepted', 'rolled-back']);
@@ -63,30 +64,33 @@ function cleanDatabase(report) {
     && HEX.test(report.dataHash ?? '') && Array.isArray(report.blockers) && report.blockers.length === 0;
 }
 
-function validCeoStorageMigration(migration) {
-  return HEX.test(migration?.schemaHash ?? '') && HEX.test(migration?.migratedSchemaHash ?? '')
-    && migration.schemaHash !== migration.migratedSchemaHash;
+const migrationDefinition = (migration) => coldSchemaEffect(migration?.databaseSchemaEffect ?? 'ceo-storage-additive');
+
+function validStorageMigration(migration) {
+  return Boolean(migrationDefinition(migration)) && HEX.test(migration?.schemaHash ?? '')
+    && HEX.test(migration?.migratedSchemaHash ?? '') && migration.schemaHash !== migration.migratedSchemaHash;
 }
 
 function matchesMigratedSchema(report, migration) {
-  return report.schemaHash === migration.migratedSchemaHash && report.ceoStorageTables === 3
-    && report.ceoStorageBaselineSchemaHash === migration.schemaHash && HEX.test(report.ceoStorageBaselineDataHash ?? '');
+  const { reportPrefix, tables } = migrationDefinition(migration);
+  return report.schemaHash === migration.migratedSchemaHash && report[reportPrefix + 'Tables'] === tables
+    && report[reportPrefix + 'BaselineSchemaHash'] === migration.schemaHash
+    && HEX.test(report[reportPrefix + 'BaselineDataHash'] ?? '');
 }
 
 function matchesOriginalSchema(report, policy) {
-  return report.schemaHash === policy.schemaHash && report.ceoStorageTables === 0;
+  return report.schemaHash === policy.schemaHash && report[migrationDefinition(policy).reportPrefix + 'Tables'] === 0;
 }
 
 function sameBaselineData(before, after, migration) {
   if (!migration || before.schemaHash === after.schemaHash) return before.dataHash === after.dataHash;
-  return before.dataHash === after.ceoStorageBaselineDataHash;
+  return before.dataHash === after[migrationDefinition(migration).reportPrefix + 'BaselineDataHash'];
 }
 
 function eligible(candidate, installed, rootContractHash, direct = false) {
   const policy = candidate.manifest.installPolicy;
   return policy?.formatVersion === 1
-    && (policy.databaseSchemaEffect === 'none' || (direct && policy.databaseSchemaEffect === 'ceo-storage-additive'
-      && validCeoStorageMigration(policy)))
+    && (policy.databaseSchemaEffect === 'none' || (direct && validStorageMigration(policy)))
     && policy.onFailure === 'asset-only-rollback-preserve-database'
     && policy.previousVersion === installed.version && policy.previousCommit === installed.commit
     && policy.rootContractHash === rootContractHash && HEX.test(policy.schemaHash ?? '');
@@ -99,7 +103,7 @@ function readJournal(file, pluginRoot) {
   if (value?.formatVersion !== 1 || !UUID.test(value.id ?? '') || !PHASES.has(value.phase) || value.pluginRoot !== pluginRoot
     || !HEX.test(value.rootContractHash ?? '') || !HEX.test(value.bootConfigurationHash ?? '') || !cleanDatabase(value.database)
     || !/^sha256:[a-f0-9]{64}$/.test(value.archiveDigest ?? '')
-    || (value.schemaMigration !== undefined && (!value.directRelease || !validCeoStorageMigration(value.schemaMigration)
+    || (value.schemaMigration !== undefined && (!value.directRelease || !validStorageMigration(value.schemaMigration)
       || !(matchesOriginalSchema(value.database, value.schemaMigration) || matchesMigratedSchema(value.database, value.schemaMigration))))
     || ![value.previousAssets, value.candidateAssets].every((hashes) => hashes
       && INSTALL_ASSETS.every((name) => HEX.test(hashes[name] ?? '')))) throw new Error('safe-start-journal-invalid');
@@ -125,7 +129,7 @@ export async function withUpdateLock(layout, run) {
 
 export function runSafeStart({ layout, system, direct = false }) {
   return withUpdateLock(layout, (control) => {
-    if (readLiveUpdateHold(layout.stateDir)) return { status: 'live-update-recovery-pending' };
+    if (readLiveUpdateHold(layout.stateDir) || hasUnfinishedLiveQueueCheckpoint(layout.stateDir)) return { status: 'live-update-recovery-pending' };
     return runLocked(layout, system, control, direct);
   });
 }
@@ -279,8 +283,8 @@ async function runLocked(layout, system, control, direct) {
   const before = await system.inspectDatabase();
   if (!cleanDatabase(before)) return { status: 'startup-gate-blocked', blockers: before?.blockers ?? [] };
   const policy = candidate.manifest.installPolicy;
-  const migration = policy.databaseSchemaEffect === 'ceo-storage-additive'
-    ? { schemaHash: policy.schemaHash, migratedSchemaHash: policy.migratedSchemaHash } : null;
+  const migration = coldSchemaEffect(policy.databaseSchemaEffect)
+    ? { databaseSchemaEffect: policy.databaseSchemaEffect, schemaHash: policy.schemaHash, migratedSchemaHash: policy.migratedSchemaHash } : null;
   const preflightMatches = migration ? matchesOriginalSchema(before, migration) || matchesMigratedSchema(before, migration)
     : before.schemaHash === policy.schemaHash;
   if (!preflightMatches) return candidateUnavailable('safe-start-database-schema-unmatched');

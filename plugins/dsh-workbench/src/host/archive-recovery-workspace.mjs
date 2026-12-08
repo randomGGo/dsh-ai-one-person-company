@@ -24,6 +24,9 @@ export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requir
   ) STRICT`);
   const records = new WorkbenchRecoveryAdapter(store, { archiveWorkspace: {
     getArchiveLocation: () => archiveWorkspace.getArchiveLocation(),
+    readArchiveDocument: (...args) => archiveWorkspace.readArchiveDocument(...args),
+    ...(typeof archiveWorkspace.verifyArchiveRecoveryFileDigest === 'function'
+      ? { verifyArchiveRecoveryFileDigest: (...args) => archiveWorkspace.verifyArchiveRecoveryFileDigest(...args) } : {}),
     saveCardArchiveLink: (...args) => archiveWorkspace.saveRestoredCardArchiveLinkInMutation(...args),
   } });
   const service = new RecoveryService(records);
@@ -152,6 +155,33 @@ export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requir
       requireOwner();
       const binding = await requireBinding(bindingId);
       return records.listRecoveryEvidence(binding.bindingId);
+    },
+    async readArchiveRecoveryEvidenceTask({ bindingId, taskId, sourceBindingId, sourceManifestDigest } = {}) {
+      requireOwner();
+      const binding = await requireBinding(bindingId);
+      return records.readRecoveryTaskEvidence(binding.bindingId, { taskId, sourceBindingId, sourceManifestDigest });
+    },
+    async reviewArchiveRecoveryTaskEvidence(input = {}) {
+      requireOwner();
+      const fields = ['bindingId','sourceBindingId','sourceManifestDigest','taskId','expectedEvidenceDigest','decision','reason','confirmed'];
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !fields.includes(key))) {
+        throw new Error('recovery-task-review-input-invalid');
+      }
+      return archiveWorkspace.withArchiveMutation(async () => {
+        const binding = await requireBinding(input.bindingId);
+        return records.recordRecoveryTaskReview({ ...input, recoveredIntoBindingId: binding.bindingId, phase: 'review' });
+      });
+    },
+    async decideArchiveRecoveryTaskEvidence(input = {}) {
+      requireOwner();
+      const fields = ['bindingId','sourceBindingId','sourceManifestDigest','taskId','expectedEvidenceDigest','decision','reason','confirmed'];
+      if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !fields.includes(key))) {
+        throw new Error('recovery-task-review-input-invalid');
+      }
+      return archiveWorkspace.withArchiveMutation(async () => {
+        const binding = await requireBinding(input.bindingId);
+        return records.recordRecoveryTaskReview({ ...input, recoveredIntoBindingId: binding.bindingId, phase: 'owner' });
+      });
     },
     async restoreArchiveRecovery({ bindingId, mode, scopes, fingerprint, confirmed } = {}) {
       requireOwner();

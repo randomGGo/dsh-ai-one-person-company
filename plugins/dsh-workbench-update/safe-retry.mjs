@@ -1,5 +1,6 @@
 const RETRYABLE_REASONS = new Set([
   'live-update-queued-handoffs',
+  'live-update-queue-checkpoint-unavailable',
   'live-update-settling-tasks',
   'workbench-update-product-action-in-progress',
 ]);

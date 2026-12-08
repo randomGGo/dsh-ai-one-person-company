@@ -86,6 +86,7 @@ export default defineConfig({
             ? ({ store, archiveWorkspace }) => createNativeArchiveMaintenanceWriter({ store, archiveWorkspace })
             : null,
           projectPilot,
+          operationsTrial,
           stateDir,
         });
         return { api, middleware: previewApiMiddleware(api) };

@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyReleaseProvenance } from './release-provenance.mjs';
 import { hashPluginRootContract } from './safe-start-layout.mjs';
+import { coldSchemaEffect } from '../src/shared/update-schema.mjs';
 import { RELEASE_OWNER as OWNER, RELEASE_REPO as REPO, updateBaselineLabel } from '../src/shared/release-source.mjs';
 
 const PLUGIN_PREFIX = 'plugins/dsh-workbench/';
@@ -97,9 +98,10 @@ function readTaggedPlugin(repositoryPath, commit, includeLayout) {
 function safeInstallPolicy(evidence, provenance, dshCompatibility, rootContractHash) {
   const { previous, candidate, restored } = evidence;
   const effect = evidence.databaseSchemaEffect ?? 'none';
+  const migration = coldSchemaEffect(effect);
   const checkpoints = [previous, candidate, restored];
   if (evidence.dshCompatibility !== dshCompatibility || evidence.fixtureOnly !== true
-    || !['none', 'ceo-storage-additive'].includes(effect)
+    || (effect !== 'none' && !migration)
     || checkpoints.some((entry) => !entry || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(entry.version ?? '')
       || !/^[a-f0-9]{40}$/.test(entry.commit ?? '') || !/^[a-f0-9]{64}$/.test(entry.schemaHash ?? '')
       || !/^[a-f0-9]{64}$/.test(entry.dataHash ?? '') || entry.integrity !== 'ok' || entry.foreignKeys !== 0
@@ -108,14 +110,15 @@ function safeInstallPolicy(evidence, provenance, dshCompatibility, rootContractH
     || restored.version !== previous.version || restored.commit !== previous.commit
     || candidate.version === previous.version || candidate.commit === previous.commit
     || (effect === 'none' && checkpoints.some((entry) => entry.schemaHash !== previous.schemaHash || entry.dataHash !== previous.dataHash))
-    || (effect === 'ceo-storage-additive' && (!/^[a-f0-9]{64}$/.test(evidence.migratedSchemaHash ?? '')
+    || (migration && (!/^[a-f0-9]{64}$/.test(evidence.migratedSchemaHash ?? '')
       || evidence.migratedSchemaHash === previous.schemaHash
       || !/^[a-f0-9]{64}$/.test(previous.liveUpdateDataHash ?? '')
-      || previous.ceoStorageTables !== 0 || candidate.ceoStorageTables !== 3 || restored.ceoStorageTables !== 3
+      || previous[migration.reportPrefix + 'Tables'] !== 0
+      || [candidate, restored].some(entry => entry[migration.reportPrefix + 'Tables'] !== migration.tables)
       || candidate.rowCount !== previous.rowCount || restored.rowCount !== previous.rowCount
       || candidate.schemaHash !== evidence.migratedSchemaHash || restored.schemaHash !== evidence.migratedSchemaHash
-      || [candidate, restored].some((entry) => entry.ceoStorageBaselineSchemaHash !== previous.schemaHash
-        || entry.ceoStorageBaselineLiveDataHash !== previous.liveUpdateDataHash)))) {
+      || [candidate, restored].some((entry) => entry[migration.reportPrefix + 'BaselineSchemaHash'] !== previous.schemaHash
+        || entry[migration.reportPrefix + 'BaselineLiveDataHash'] !== previous.liveUpdateDataHash)))) {
     throw new Error('update-safe-install-evidence-invalid');
   }
   return {
@@ -123,7 +126,7 @@ function safeInstallPolicy(evidence, provenance, dshCompatibility, rootContractH
     databaseSchemaEffect: effect,
     onFailure: 'asset-only-rollback-preserve-database',
     schemaHash: previous.schemaHash,
-    ...(effect === 'ceo-storage-additive' ? { migratedSchemaHash: evidence.migratedSchemaHash } : {}),
+    ...(migration ? { migratedSchemaHash: evidence.migratedSchemaHash } : {}),
     previousVersion: previous.version,
     previousCommit: previous.commit,
     rootContractHash,
@@ -187,7 +190,7 @@ export function buildUpdatePackage({ distPath, channel, tagName, repositoryPath 
   };
   files['update-manifest.json'] = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   const archive = encodeUpdateZip(files);
-  const fileName = installPolicy?.databaseSchemaEffect === 'ceo-storage-additive'
+  const fileName = coldSchemaEffect(installPolicy?.databaseSchemaEffect)
     ? `ai-workbench-update-from-${installPolicy.previousVersion}.zip` : 'ai-workbench-update.zip';
   return { archive, manifest, sha256: sha256(archive), fileName };
 }
@@ -199,7 +202,7 @@ export function writeUpdatePackage({ distPath, channel, tagName, outputPath, rep
   const formalDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
   if (parent === formalDist || parent.startsWith(`${formalDist}${path.sep}`)) throw new Error('update-package-formal-dist-forbidden');
   const result = buildUpdatePackage({ distPath, channel, tagName, repositoryPath, safeInstallEvidence });
-  if (result.manifest.installPolicy?.databaseSchemaEffect === 'ceo-storage-additive' && path.basename(outputPath) !== result.fileName) {
+  if (coldSchemaEffect(result.manifest.installPolicy?.databaseSchemaEffect) && path.basename(outputPath) !== result.fileName) {
     throw new Error('update-package-output-name-invalid');
   }
   fs.writeFileSync(outputPath, result.archive, { flag: 'wx', mode: 0o600 });
@@ -228,11 +231,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     process.stdout.write(`${result.fileName} ${result.archive.byteLength} bytes sha256:${result.sha256}\n`);
     if (result.manifest.installPolicy) {
       const policy = result.manifest.installPolicy;
-      const label = policy.databaseSchemaEffect === 'ceo-storage-additive'
+      const coldOnly = Boolean(coldSchemaEffect(policy.databaseSchemaEffect));
+      const label = coldOnly
         ? `workbench-cold-from:${policy.previousVersion}/${policy.previousCommit}/${result.manifest.dshCompatibility}`
         : updateBaselineLabel(policy, result.manifest.dshCompatibility);
       process.stdout.write(`release-asset-label=${label}\n`);
-      if (policy.databaseSchemaEffect === 'ceo-storage-additive') process.stdout.write('live-update-eligible=false\n');
+      if (coldOnly) process.stdout.write('live-update-eligible=false\n');
     }
   } catch (error) {
     process.stderr.write(`${error?.message ?? 'update-package-failed'}\n`);

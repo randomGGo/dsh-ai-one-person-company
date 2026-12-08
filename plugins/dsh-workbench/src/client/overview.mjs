@@ -78,6 +78,12 @@ export function groupCardsByProject(cards, agents, handoffs, statusForTask = tas
   }));
 }
 
+export function operatingProjectCard(project) {
+  return project.cards.find(({ card }) => card.id === project.anchorCardId)?.card
+    ?? project.cards.find(({ card }) => card.id === 'dsh-workbench-default-card-v1-workbench')?.card
+    ?? project.cards[0]?.card;
+}
+
 export function groupCardsByAgent(cards, agents, handoffs) {
   const groups = agents.map((agent) => ({ agent, cards: [] }));
   if (!cards.length) return groups;

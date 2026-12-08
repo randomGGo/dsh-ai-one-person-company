@@ -930,6 +930,29 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
         return { relativePath: rel, text: buffer.subarray(0, bytesRead).toString('utf8'), truncated: false };
       } finally { await opened.handle.close(); }
     },
+    async verifyArchiveRecoveryFileDigest(relativePath, expectedBindingId) {
+      const before = await requireRoot();
+      if (!expectedBindingId || before.bindingId !== expectedBindingId) throw new Error('archive-recovery-binding-changed');
+      const rel = allowedRel(relativePath);
+      await assertNoLinkComponents(before.root, rel);
+      const opened = await openTrustedFile(before.root, rel, { maxBytes: 32 * 1024 * 1024 });
+      try {
+        if (opened.identity.nlink !== 1n) throw new Error('archive-hardlink-blocked');
+        const hash = createHash('sha256');
+        let offset = 0;
+        const buffer = Buffer.alloc(Math.min(64 * 1024, opened.size));
+        while (offset < opened.size) {
+          const { bytesRead } = await opened.handle.read(buffer, 0, Math.min(buffer.length, opened.size - offset), offset);
+          if (bytesRead === 0) throw new Error('archive-recovery-file-changed');
+          hash.update(buffer.subarray(0, bytesRead));
+          offset += bytesRead;
+        }
+        await assertNoLinkComponents(before.root, rel);
+        const pathStat = await fs.lstat(path.join(before.root, ...rel.split('/')), { bigint: true });
+        await verifyOpenedEntry(opened, before, pathStat, offset);
+        return hash.digest('hex');
+      } finally { await opened.handle.close(); }
+    },
     async previewArchiveConnection(expectedBindingId) {
       if (typeof expectedBindingId !== 'string' || !expectedBindingId) throw new Error('archive-binding-invalid');
       return this.syncArchiveCards(expectedBindingId, { preview: true });

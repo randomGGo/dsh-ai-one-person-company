@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { agentCreationDraft, agentManagementDraftDirty, applyAgentProfileVersionToDraft, eligibleAgentManagers } from '../src/client/agent-management.mjs';
+import { agentCreationDraft, agentManagementDraftDirty, agentManagementDraftFromProfile, applyAgentProfileVersionToDraft, eligibleAgentManagers, rebaseAgentManagementDraft } from '../src/client/agent-management.mjs';
 import { agentDraftFromSkillFile, skillFileFromAgentDraft, skillLicenseSourceUrl } from '../src/client/agent-skill-file.mjs';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -30,6 +30,20 @@ describe('Agent management draft helpers', () => {
     expect(agentManagementDraftDirty({ ...configured }, [configured])).toBe(false);
     expect(agentManagementDraftDirty({ ...configured, positionId: null }, [configured])).toBe(true);
     expect(agentManagementDraftDirty({ ...configured, skillIds: ['skill-a', 'skill-b'] }, [configured])).toBe(true);
+  });
+
+  it('flags a stale template reference without overwriting a current version by default', () => {
+    const reference = version => ({ templateId: 'local:fixture', version, digest: String(version).repeat(64) });
+    const agent = { id: 'agent-a', name: '合成实例', description: '当前', templateSource: reference(2) };
+    const snapshot = value => agentManagementDraftFromProfile(value, { includeTemplateSource: true });
+    const previous = snapshot(agent);
+    const current = snapshot({ ...agent, templateSource: reference(3) });
+    const mine = { ...agentManagementDraftFromProfile(agent), description: '独立修改', templateSource: reference(1) };
+    const result = rebaseAgentManagementDraft(previous, mine, current);
+    expect(result.conflicts).toEqual(['templateSource']);
+    expect(result.draft.description).toBe('独立修改');
+    expect(result.draft).not.toHaveProperty('templateSource');
+    expect(rebaseAgentManagementDraft(previous, mine, current, true).draft.templateSource).toEqual(reference(1));
   });
 
   it('offers only managers outside the edited Agent subtree', () => {

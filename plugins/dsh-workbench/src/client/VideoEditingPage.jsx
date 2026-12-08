@@ -57,7 +57,7 @@ const roleLabels = { footage: '素材整理', editor: '视频剪辑', contentRev
 export function VideoEditingPage({ projectName, handoffId, agents = [], videoTool, authorization,
   selectedSourcePath = null, onSelectSource, outputDirectory, onSelectOutputDirectory,
   artifacts = [], playback = null, renderStatus = null, rendering = false,
-  onRenderOriginalTask, onOpenOriginalTask, onOpenArtifact }) {
+  onRenderOriginalTask, onOpenOriginalTask, onOpenArtifact, settingsOnly = false }) {
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [{ templateId, settings }, setPreferences] = useState(readPreferences);
   const [status, setStatus] = useState('');
@@ -86,7 +86,7 @@ export function VideoEditingPage({ projectName, handoffId, agents = [], videoToo
   return <section className="workspace-page wb-ui-surface video-editing-page" aria-labelledby="video-editing-title">
     <header className="workspace-page-heading">
       <h2 id="video-editing-title">视频剪辑</h2>
-      <span className="video-engine-status">{readiness.toolReady ? 'MP4 渲染工具可用' : '剪辑引擎待接入'}</span>
+      <span className="video-engine-status">{settingsOnly ? '模板与参数设置' : readiness.toolReady ? 'MP4 渲染工具可用' : '剪辑引擎待接入'}</span>
     </header>
     <div className="video-editing-layout">
       <section className="video-template-library" aria-labelledby="video-template-title">
@@ -141,7 +141,7 @@ export function VideoEditingPage({ projectName, handoffId, agents = [], videoToo
         <div className="video-setting-status" role="status">{status}</div>
       </section>
     </div>
-    <section aria-labelledby="video-team-title">
+    {!settingsOnly && <section aria-labelledby="video-team-title">
       <h3 id="video-team-title">剪辑组与任务交付</h3>
       <p role="status">{readiness.status === 'provisioned'
         ? '已找到项目成员、剪辑工具和任务授权。实际成片仍须完成文件核验与播放检查。'
@@ -202,6 +202,6 @@ export function VideoEditingPage({ projectName, handoffId, agents = [], videoToo
       </details>}
       {handoffId && onOpenOriginalTask && <button className="button" type="button"
         onClick={() => onOpenOriginalTask(handoffId)}>打开原任务</button>}
-    </section>
+    </section>}
   </section>;
 }
