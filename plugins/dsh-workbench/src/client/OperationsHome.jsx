@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { sortOwnerAttention } from '../shared/operations-workspace.mjs';
+import { GITHUB_TRAFFIC_MESSAGES, sortOwnerAttention } from '../shared/operations-workspace.mjs';
 import { pendingWorkflowDecisions } from './workspace-navigation.mjs';
 
 export function collectOperationsAttention(workspace, handoffs) {
@@ -48,8 +48,7 @@ export function mergeTaskAttentionRecords(items, records, handoffs) {
 
 const sources = { github: 'GitHub', douyin: '抖音' };
 const reasons = {
-  'github-project-traffic-credential-required': '请核对 GitHub CLI 登录与仓库流量权限。',
-  'github-project-traffic-permission-required': '需要你确认流量权限。',
+  ...GITHUB_TRAFFIC_MESSAGES,
   'github-project-source-not-found': '请核对仓库地址与访问权限。',
   'github-project-rate-limited': '平台暂时限制读取，保留最近一次成功数据。',
   login_required: '请在创作者中心登录原绑定账号。',

@@ -69,6 +69,16 @@ function json(response) {
   return response.json();
 }
 
+async function trafficJson(response) {
+  const limited = response.status === 429 || (response.status === 403
+    && (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after')));
+  if (limited) throw new Error('github-project-traffic-rate-limited');
+  if ([401, 403, 404].includes(response.status)) throw new Error('github-project-traffic-access-denied');
+  if (!response.ok) throw new Error('github-project-traffic-unavailable');
+  try { return await response.json(); }
+  catch { throw new Error('github-project-traffic-invalid-response'); }
+}
+
 function dateOrNull(value) {
   return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;
 }
@@ -215,11 +225,17 @@ export function createGitHubProjectObservations({ db, isOwnerAction, validateSco
           checkGrant();
           if (typeof token !== 'string' || !token.trim()) throw new Error('github-project-traffic-credential-required');
           const authHeaders = { ...headers, authorization: `Bearer ${token}` };
-          const [views, clones] = await Promise.all([get('/traffic/views', authHeaders), get('/traffic/clones', authHeaders)]);
+          const getTraffic = path => fetchImpl(`${base}${path}`, { headers: authHeaders, redirect: 'error', signal })
+            .catch(() => { throw new Error('github-project-traffic-unavailable'); }).then(trafficJson);
+          const [views, clones] = await Promise.all([getTraffic('/traffic/views'), getTraffic('/traffic/clones')]);
           checkGrant();
-          record(binding, 'traffic', { views: views?.views ?? [], clones: clones?.clones ?? [],
-            viewCount: views?.count ?? 0, uniqueVisitors: views?.uniques ?? 0, cloneCount: clones?.count ?? 0,
-            uniqueCloners: clones?.uniques ?? 0, window: 'last-14-days' }, now().toISOString());
+          const counts = [views?.count, views?.uniques, clones?.count, clones?.uniques];
+          if (!counts.every(value => Number.isSafeInteger(value) && value >= 0)) {
+            throw new Error('github-project-traffic-invalid-response');
+          }
+          record(binding, 'traffic', { views: views.views ?? [], clones: clones.clones ?? [],
+            viewCount: views.count, uniqueVisitors: views.uniques, cloneCount: clones.count,
+            uniqueCloners: clones.uniques, window: 'last-14-days' }, now().toISOString());
         }
         return getGitHubProjectObservations({ bindingId });
       } catch (error) {
