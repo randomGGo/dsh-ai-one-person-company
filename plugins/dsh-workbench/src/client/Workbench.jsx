@@ -4605,10 +4605,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       const task = relatedHandoffs.find(item => item.id === relation.handoffId && item.cardId === selectedTask.cardId);
       const action = reviewer ? '打开复核 DSH 会话' : '打开执行 DSH 会话';
       const label = sessionSteps.length > 1 ? `${step.stepTitle ?? step.title} · ${action}` : action;
-      return task?.execution?.sessionId ? [{ task, label }] : [];
+      return task?.execution?.sessionId ? [{ task, label, agentRole: reviewer ? '复核 Agent' : '执行 Agent' }] : [];
     });
   });
-  const renderTaskSession = (task, action = '打开 DSH 会话') => {
+  const renderTaskSession = (task, action = '打开 DSH 会话', agentRole) => {
     const sessionId = task.execution?.sessionId;
     if (!sessionId) return null;
     const syntheticPilot = sessionId.startsWith('synthetic-project-pilot:');
@@ -4616,7 +4616,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       : task.execution.sessionKind === 'archive-summary' ? '预览归档会话' : 'DSH 会话';
     const openable = !sessionId.startsWith('synthetic-') && !['local-text', 'archive-summary'].includes(task.execution.sessionKind)
       && typeof adapter.openHandoffSession === 'function';
-    return <p className="task-session-entry" key={task.id}><b>{sessionName}：</b>{syntheticPilot ? '合成试点，不连接 DSH' : <code>{sessionId}</code>}
+    return <p className="task-session-entry" key={task.id}>
+      {agentRole && task.snapshot?.agent?.name && <><span>{agentRole} · {task.snapshot.agent.name}</span>{' · '}</>}
+      <b>{sessionName}：</b>{syntheticPilot ? '合成试点，不连接 DSH' : <code>{sessionId}</code>}
       {openable && <button type="button" className="button" onClick={() => run(
         () => adapter.openHandoffSession(task.id), '已打开 DSH 会话')}>{action}</button>}
     </p>;
@@ -5545,7 +5547,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               <p>{selectedTaskResult ? '原任务已有成果，可打开核对。' : '任务记录暂未登记成果，先核对原任务记录及会话凭证。'}</p>
             </>}
             {selectedTaskReviewSummary && <p>验收 · {selectedTaskReviewSummary}</p>}
-            {selectedTask.snapshot?.agent?.name && <p>{selectedQuestion ? '回答人' : selectedTask.snapshot.temporaryAssignment ? '本次临时执行者' : '负责 Agent'}
+            {selectedTask.snapshot?.agent?.name && <p>{selectedQuestion ? '回答人' : selectedTask.snapshot.temporaryAssignment ? '本次临时执行者'
+              : selectedWorkflow.activeStep || pendingWorkflowDeliveries.length || hasWorkflowReceipt ? '协调 Agent' : '负责 Agent'}
               {' · '}{selectedTask.snapshot.agent.name}{!selectedQuestion && selectedTask.snapshot.agent.projectName ? ` · ${selectedTask.snapshot.agent.projectName}` : ''}
             </p>}
             {!selectedTaskFailure && !selectedTaskPaused && (!selectedTaskInterrupted || confirmOriginalSession) && selectedTaskNext
@@ -5580,7 +5583,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               ?? (arrangeSelectedAssignment ? '安排分工' : canSetDeliveryPlan ? '查看分工计划' : '查看任务进度与成果')}</button>}
           </>}
           {renderTaskSession(selectedTask)}
-          {activeSessionTasks.map(({ task, label }) => renderTaskSession(task, label))}
+          {activeSessionTasks.map(({ task, label, agentRole }) => renderTaskSession(task, label, agentRole))}
         </section>}
         {todoTaskHeading && selectedTask && (selectedCeoTarget && typeof adapter.getCeoGoalPlan === 'function'
           ? <CeoTaskTokenUsage key={selectedTask.id} adapter={adapter} targetId={selectedCeoTarget.id} handoffId={selectedTask.id} />
