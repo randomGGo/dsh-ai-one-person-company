@@ -197,15 +197,24 @@ it('shows saved progress first and connects recovery to the current task progres
       await progress.getByRole('textbox',{name:'当前阶段'}).fill('交付前');
       await progress.getByRole('textbox',{name:'已完成进展'}).fill('已整理第一部分');
       await progress.getByRole('textbox',{name:'下一步',exact:true}).fill('核对剩余内容');
-      await progress.getByRole('button',{name:'保存进展'}).press('Enter');
-      await progress.getByText(/已保存进展 · 第 1 版/).waitFor();
-      await page.evaluate(() => { window.fixture.reason = 'archive-maintenance-pending'; });
+      await page.evaluate(() => {
+        window.fixture.reason = 'archive-maintenance-pending';
+        window.fixture.saved = { version:1, stage:'另一操作者的阶段' };
+      });
+      const saveAndCheck = progress.getByRole('button',{name:'保存进展并检查续作条件',exact:true});
+      await saveAndCheck.press('Enter');
+      await progress.getByRole('alert').filter({hasText:'其他操作已更新进展'}).waitFor();
+      expect(await page.evaluate(() => window.fixture.calls.filter(([name]) => name === 'inspect')))
+        .toEqual([['inspect','task']]);
+      await progress.getByRole('button',{name:'重新读取进展'}).press('Enter');
+      await saveAndCheck.click();
+      await progress.getByText(/已保存进展 · 第 2 版/).waitFor();
+      expect(await page.evaluate(() => window.fixture.saved.nextStep)).toBe('核对剩余内容');
       const returnAndCheck = progress.getByRole('button',{name:'返回并重新检查续作条件',exact:true});
-      await returnAndCheck.press('Enter');
       await continuationHeading.and(page.locator(':focus')).waitFor();
       await continuation.getByRole('alert').filter({hasText:'档案更新未通过核对'}).waitFor();
       expect(await page.evaluate(() => window.fixture.calls.filter(([name]) => name === 'inspect' || name === 'save')))
-        .toEqual([['inspect','task'],['save','task',0],['inspect','task']]);
+        .toEqual([['inspect','task'],['save','task',0],['save','task',1],['inspect','task']]);
       await continuation.getByRole('button',{name:'查看接续资料'}).press('Enter');
       await progressSummary.and(page.locator(':focus')).waitFor();
       await page.evaluate(() => { window.fixture.reason = 'task-continuation-outcome-unknown'; });
