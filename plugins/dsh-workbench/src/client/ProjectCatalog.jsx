@@ -9,16 +9,21 @@ const handoffGoals = {
   code: '完成范围明确的代码修改，交付可运行的改动和必要检查结果。',
 };
 
+const EMPTY_PROFILES = [];
+
 export function useOperatingProjects(adapter) {
-  const [profiles, setProfiles] = useState([]);
+  const [profiles, setProfiles] = useState(null);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     if (typeof adapter?.listOperatingProjects !== 'function') return;
     let live = true;
-    adapter.listOperatingProjects().then(items => { if (live) setProfiles(items); }, () => {});
+    adapter.listOperatingProjects().then(items => { if (live) setProfiles(items); }, () => {
+      if (live) setProfiles(current => current ?? EMPTY_PROFILES);
+    });
     return () => { live = false; };
   }, [adapter, revision]);
-  return { profiles, refresh: () => setRevision(old => old + 1) };
+  return { profiles: profiles ?? EMPTY_PROFILES,
+    loading: profiles === null && typeof adapter?.listOperatingProjects === 'function', refresh: () => setRevision(old => old + 1) };
 }
 
 export function ProjectChooser({ adapter, busy, onSaved, initialPreset = 'general' }) {

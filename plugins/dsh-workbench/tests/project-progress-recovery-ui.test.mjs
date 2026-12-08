@@ -18,7 +18,9 @@ const fixtures = `
     adapter.listOperationsAttentionVisibility = async () => [];
     adapter.listOperatingSourceAttention = async () => [{ id: 'source-review', cardId: 'fixture-card-1', source: 'github',
       severity: 'red', reason: 'github-project-traffic-access-denied', projectName: '内容运营试验', startedAt: '2026-11-30T10:00:00Z' }];
-    adapter.listOperatingProjects = async () => [{ cardId: 'fixture-card-1', capabilities: [{ capability: 'github', version: 2 }] }];
+    adapter.listOperatingProjects = () => new Promise(resolve => {
+      window.resolveSourceProfiles = () => resolve([{ cardId: 'fixture-card-1', capabilities: [{ capability: 'github', version: 2 }] }]);
+    });
     adapter.getGitHubProjectBinding = async () => null;
     adapter.listGitHubProjectSources = async () => [];
   }
@@ -243,6 +245,8 @@ it('opens the matching source issue from important information and reaches the o
   await detail.and(page.locator(':focus')).waitFor();
   await issue.getByText(/核对 GitHub CLI 登录账号/).last().waitFor();
   await issue.getByRole('button', { name: /定位GitHub处理入口/ }).press('Enter');
+  await page.waitForFunction(() => typeof window.resolveSourceProfiles === 'function');
+  await page.evaluate(() => window.resolveSourceProfiles());
   const source = page.locator('[data-operating-card="fixture-card-1"] [data-operating-source="github"]');
   await source.and(page.locator(':focus')).waitFor();
   await source.getByRole('region', { name: 'GitHub 项目观察', exact: true }).waitFor();

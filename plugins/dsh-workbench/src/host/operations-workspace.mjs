@@ -164,7 +164,7 @@ export function createOperationsWorkspaceActions({ store, requireOwner }) {
     });
   }
   const videoTeam = createOperatingVideoTeam(store);
-  const attention = createOperatingSourceAttention(store);
+  const attention = createOperatingSourceAttention(store, cardId => effectiveOperatingCapabilityVersion(store, cardId, 'github'));
   const cardInProject = id => {
     const card = typeof id === 'string' ? store.getCard(id) : null;
     if (!card?.projectName) throw new Error('operations-project-unavailable');

@@ -10,11 +10,11 @@ async function withPage(run) {
       contents: `
         import React from 'react';
         import { createRoot } from 'react-dom/client';
-        import { ProjectSourceAttention } from './OperationsHome.jsx';
+        import { ProjectSourceAttention, sourceAttentionSummary } from './OperationsHome.jsx';
         const root = createRoot(document.getElementById('root'));
         const adapter = { setOperationsAttentionVisibility: async input => input };
         window.opened = [];
-        window.renderIssue = item => root.render(<ProjectSourceAttention adapter={adapter} items={[item]}
+        window.renderIssue = item => root.render(<ProjectSourceAttention adapter={adapter} items={[sourceAttentionSummary(item)]}
           onChanged={() => {}} onOpen={issue => window.opened.push({ id: issue.id, cardId: issue.cardId, source: issue.source, severity: issue.severity })} />);
       `,
       resolveDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/client'),
@@ -37,8 +37,7 @@ async function withPage(run) {
 it('keeps red and yellow actions on the same issue and preserves green repair history', async () => {
   await withPage(async page => {
     page.setDefaultTimeout(1500);
-    const red = { id: 'source:synthetic-issue', cardId: 'card-1', source: 'github', severity: 'red', reasonCode: 'github-project-traffic-access-denied',
-      title: 'GitHub 连接待核对', reason: '请核对 GitHub CLI 登录账号对该仓库的流量读取权限，再刷新。',
+    const red = { id: 'source:synthetic-issue', cardId: 'card-1', source: 'github', severity: 'red', reason: 'github-project-traffic-access-denied',
       startedAt: '2026-12-09T00:00:00.000Z' };
     await page.evaluate(item => window.renderIssue(item), red);
     const alert = page.locator('[data-issue-id="source:synthetic-issue"]');
@@ -54,8 +53,7 @@ it('keeps red and yellow actions on the same issue and preserves green repair hi
     ]);
     expect(await locate.evaluate(node => document.activeElement === node)).toBe(true);
 
-    const yellow = { ...red, severity: 'yellow', reason: 'GitHub 暂时限制流量读取。最近一次成功的数据仍可查看。',
-      reasonCode: 'github-project-traffic-rate-limited' };
+    const yellow = { ...red, severity: 'yellow', reason: 'github-project-traffic-rate-limited' };
     await page.evaluate(item => window.renderIssue(item), yellow);
     await alert.getByText('等待重试 · GitHub 连接待核对', { exact: true }).waitFor();
     await alert.getByRole('button', { name: '定位GitHub处理入口', exact: true }).press('Enter');
@@ -64,14 +62,21 @@ it('keeps red and yellow actions on the same issue and preserves green repair hi
       id: red.id, cardId: red.cardId, source: red.source, severity: 'yellow',
     });
 
-    const green = { ...yellow, severity: 'green', title: 'GitHub 连接已恢复', reason: '已重新取回数据。',
-      resolvedAt: '2026-12-09T01:00:00.000Z', visibility: 'show' };
+    const green = { ...yellow, severity: 'green',
+      resolvedAt: '2026-12-09T01:00:00.000Z', visibility: 'show',
+      evidence: { id: 'synthetic-traffic-snapshot', kind: 'github-traffic', capturedAt: '2026-12-09T01:00:00.000Z' } };
     await page.evaluate(item => window.renderIssue(item), green);
     const history = page.getByText('查看连接修复记录', { exact: true });
     await history.press('Enter');
-    await page.getByText(/^GitHub 连接已恢复 · /u).waitFor();
+    const entry = page.getByRole('listitem').filter({ hasText: 'GitHub 连接已恢复' });
+    await entry.getByText('synthetic-traffic-snapshot', { exact: true }).waitFor();
+    await entry.getByText('已重新读取流量数据。', { exact: true }).waitFor();
     expect(await page.getByRole('button', { name: '定位GitHub处理入口', exact: true }).count()).toBe(0);
     expect(await page.locator('[data-attention="green"]').getByRole('button', { name: '收起', exact: true }).count()).toBe(1);
     expect(await page.evaluate(() => window.opened)).toHaveLength(2);
+
+    await page.evaluate(item => window.renderIssue(item), { ...green, evidence: null });
+    await page.getByRole('listitem').getByText('历史修复待核对', { exact: false }).waitFor();
+    expect(await page.getByText('已重新读取流量数据。', { exact: true }).count()).toBe(0);
   });
 }, 30_000);
