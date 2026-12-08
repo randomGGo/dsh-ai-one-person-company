@@ -262,10 +262,12 @@ export class RecoveryService {
   async backup(root: string, archiveId: string, scopes: RecoveryScope[], options: {
     expectedDigest?: string | null;
     verifyBinding?: () => Promise<boolean>;
+    attachments?: unknown;
   } = {}): Promise<RecoveryManifest> {
     const selected = validateScopes(scopes);
     const records = await this.adapter.listRecords(selected);
     const manifest = createManifest({ archiveId, coverage: selected, records });
+    if (options.attachments !== undefined) manifest.attachments = options.attachments;
     await writeManifest(root, manifest, options);
     return manifest;
   }

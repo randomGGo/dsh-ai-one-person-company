@@ -83,7 +83,8 @@ it('reads the original automatic planning state when the first submission loses 
     await navigation.getByRole('button', { name: /^交办/u }).click();
     await desk.getByRole('textbox', { name: '交办目标', exact: true }).fill('整理公开样例编号的校验说明');
     await desk.getByRole('button', { name: '交给 CEO', exact: true }).click();
-    await page.getByRole('button', { name: '请 CEO 自动安排', exact: true }).waitFor();
+    await desk.getByRole('button', { name: '打开原交办', exact: true }).click();
+    await page.waitForFunction(() => typeof window.dropStartReply === 'function');
     await page.evaluate(() => window.dropStartReply());
     await page.getByRole('region', { name: 'CEO 拟案进度', exact: true }).getByText(/CEO Agent/u).waitFor({ timeout: 2000 });
     const calls = await page.evaluate(() => window.calls);

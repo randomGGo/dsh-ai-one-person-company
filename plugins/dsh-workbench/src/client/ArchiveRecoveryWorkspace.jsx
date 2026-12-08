@@ -37,11 +37,21 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
   const [taskReviewReason, setTaskReviewReason] = useState('');
   const [taskReviewConfirmed, setTaskReviewConfirmed] = useState(false);
   const [sourceStoppedConfirmed, setSourceStoppedConfirmed] = useState(false);
+  const [attachmentName, setAttachmentName] = useState('');
+  const [attachmentChecks, setAttachmentChecks] = useState({});
   const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    setState(null);
+    setAttachmentName('');
+    setAttachmentChecks({});
+    setSummary(null);
+  }, [adapter, bindingId]);
 
   useEffect(() => {
     if (!open) return;
     let live = true;
+    setAttachmentChecks({});
     adapter.getArchiveRecoveryState({ bindingId }).then(next => { if (live) setState(next); },
       () => { if (live) setMessage('暂时无法读取当前档案。'); });
     return () => { live = false; };
@@ -83,7 +93,7 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
       </label>)}
       <div className="button-row">
         <button className="button" type="button" disabled={!scopes.length} onClick={() =>
-          run(async () => setState(await adapter.backupArchiveRecovery(input)))}>生成备份</button>
+          run(async () => { setState(await adapter.backupArchiveRecovery(input)); setAttachmentChecks({}); })}>生成备份</button>
         <button className="button" type="button" disabled={!state?.autoUpdate && !scopes.length} onClick={() =>
           run(async () => setState(await adapter.setArchiveRecoveryAutoUpdate({ ...input, enabled: !state.autoUpdate })))}>
           {state?.autoUpdate ? '停止后台更新' : '启用后台更新'}
@@ -105,8 +115,46 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
           })}>恢复所选记录</button>
       </>}
     </fieldset>
+    <section aria-label="手动纳入档案外成果">
+      <h4>手动纳入档案外成果</h4>
+      <p>把你已导出的单个 ZIP（代码库或会话导出）或 MP4 手动复制到此目录。请在下方输入文件名；工作台不枚举目录。单个文件不超过 1 GiB，最多登记 100 项。点击“登记附件”后只读取所选文件计算摘要并写入恢复清单。恢复不会解包、执行或导入附件内容。</p>
+      {state?.attachments?.directory && <p>专用目录：<code>{state.attachments.directory}</code></p>}
+      {!state?.attachments?.directoryUnavailable && state?.attachments?.directory && <p>目录尚未建立时，请在绑定档案根目录下手动创建同名目录后再复制文件。</p>}
+      {state?.attachments?.directoryUnavailable && <p role="status">专用目录当前不可读取；请检查档案内该目录是否为普通目录。</p>}
+      <label>ZIP 或 MP4 文件名<input value={attachmentName} maxLength={180} onChange={event => setAttachmentName(event.target.value)} placeholder="例如 项目导出.zip 或 成片.mp4" /></label>
+      <button className="button" type="button" disabled={busy || !state?.manifest?.fingerprint || !attachmentName.trim()
+        || state?.attachments?.directoryUnavailable || typeof adapter.registerArchiveRecoveryAttachment !== 'function'}
+        onClick={() => run(async () => {
+          setState(await adapter.registerArchiveRecoveryAttachment({ bindingId,
+            relativePath: `工作台手动备份附件/${attachmentName.trim()}`, fingerprint: state.manifest.fingerprint }));
+          setAttachmentChecks({});
+          setAttachmentName('');
+        })}>登记附件</button>
+      {state?.attachments?.attachments?.length > 0 && <ul aria-label="已登记附件">
+        {state.attachments.attachments.map((item, index) => <li key={item.relativePath ?? `invalid-${index}`}>
+          {item.relativePath ? <>{item.displayName || item.relativePath} · <span aria-live="polite">{({ matched: '摘要匹配', missing: '文件缺失', changed: '内容已变化', unavailable: '无法核对', pending: '尚未核对', 'metadata-invalid': '附件登记信息无效' })[attachmentChecks[item.relativePath]?.fingerprint === state?.manifest?.fingerprint ? attachmentChecks[item.relativePath]?.status : item.status] || '待核对'}</span>
+            {item.status !== 'metadata-invalid' && <button className="button" type="button" disabled={busy || !state?.manifest?.fingerprint
+              || typeof adapter.verifyArchiveRecoveryAttachment !== 'function'}
+              onClick={() => run(async () => {
+                const result = await adapter.verifyArchiveRecoveryAttachment({ bindingId, relativePath: item.relativePath,
+                  fingerprint: state.manifest.fingerprint });
+                setAttachmentChecks(previous => ({ ...previous, [item.relativePath]: result }));
+              })}>核对附件</button>}
+            {item.status !== 'metadata-invalid' && <button className="button" type="button" disabled={busy || !state?.manifest?.fingerprint
+              || typeof adapter.unregisterArchiveRecoveryAttachment !== 'function'}
+              onClick={() => run(async () => {
+                setState(await adapter.unregisterArchiveRecoveryAttachment({ bindingId, relativePath: item.relativePath,
+                  fingerprint: state.manifest.fingerprint }));
+                setAttachmentChecks(previous => { const next = { ...previous }; delete next[item.relativePath]; return next; });
+              })}>取消登记</button>}
+          </> : <>附件登记信息无效。恢复记录仍可单独核对。</>}
+        </li>)}
+      </ul>}
+      {state?.attachments?.attachments?.length === 0 && <p>尚无已登记附件。</p>}
+      {!state?.manifest && <p>请先生成一份恢复清单，再登记附件。</p>}
+    </section>
     <button className="text-link" type="button" disabled={busy} onClick={() =>
-      run(async () => { setState(await adapter.getArchiveRecoveryState({ bindingId })); setConfirmRestore(false); })}>重新读取清单</button>
+      run(async () => { setAttachmentChecks({}); setState(await adapter.getArchiveRecoveryState({ bindingId })); setConfirmRestore(false); })}>重新读取清单</button>
     {typeof adapter.listArchiveRecoveryEvidence === 'function' && <button className="text-link" type="button" disabled={busy}
       onClick={() => run(async () => setEvidence(await adapter.listArchiveRecoveryEvidence({ bindingId })))}>查看本机已保存的待核对证据</button>}
     {evidence && <section className="archive-recovery-evidence" aria-label="本机恢复待核对证据">
