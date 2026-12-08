@@ -102,12 +102,22 @@ function snapshotParts(row) {
   const safeNumberMap = (value, keys) => value && typeof value === 'object' && !Array.isArray(value)
     && Object.entries(value).every(([key, metric]) => {
       if (!keys.has(key) || metric === null) return keys.has(key);
-      const raw = typeof metric === 'string' ? metric.replace(/%$/, '') : metric;
-      const number = Number(raw);
-      if ((typeof metric !== 'number' && (typeof metric !== 'string' || !/^-?\d+(?:\.\d+)?%?$/.test(metric)))
-        || !Number.isFinite(number)) return false;
-      if (percentKeys.has(key)) return number >= 0 && number <= 100;
-      return Number.isSafeInteger(number) && (key === 'netFollowerChange' || number >= 0);
+      let number = metric;
+      let unit = '';
+      if (typeof metric === 'string') {
+        const match = metric.length <= 80 && !TEXT_CONTROL.test(metric)
+          && metric.match(/^([+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?)([%万亿]?)$/);
+        if (!match) return false;
+        number = Number(match[1].replaceAll(',', ''));
+        unit = match[2];
+      }
+      if (!Number.isFinite(number)) return false;
+      if (percentKeys.has(key)) return (unit === '' || unit === '%') && number >= 0 && number <= 100;
+      if (number < 0 && key !== 'netFollowerChange') return false;
+      if (unit === '万' || unit === '亿') {
+        return Math.abs(number) <= Number.MAX_SAFE_INTEGER / (unit === '万' ? 10_000 : 100_000_000);
+      }
+      return unit === '' && Number.isSafeInteger(number);
     });
   if (!safeNumberMap(audience, audienceKeys) || !Array.isArray(works) || works.length > 100
     || !works.every(work => exactKeys(work, ['workId', 'title', 'releaseDate', 'visibility', 'metrics'])
@@ -120,7 +130,9 @@ function snapshotParts(row) {
   if (source !== null && (!exactKeys(source, ['kind', 'label', 'importedAt'])
     || !['manual', 'sample'].includes(source.kind) || !validText(source.label, 200)
     || !validDate(source.importedAt) || source.importedAt !== row.created_at)) throw new Error('recovery-douyin-snapshot-invalid');
-  if (!['complete', 'partial'].includes(row.quality) || !validText(row.audience_period, 120)
+  const worksOnly = row.works_coverage === 'latest_three_published_visible'
+    && row.audience_period === '' && Object.keys(audience).length === 0 && source === null;
+  if (!['complete', 'partial'].includes(row.quality) || (!worksOnly && !validText(row.audience_period, 120))
     || !validText(row.works_coverage, 120)) throw new Error('recovery-douyin-snapshot-invalid');
   return { audience_json: json(audience), works_json: json(works), source_json: source === null ? null : json(source) };
 }

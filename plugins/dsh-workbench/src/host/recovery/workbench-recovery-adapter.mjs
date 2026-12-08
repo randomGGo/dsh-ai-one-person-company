@@ -445,12 +445,16 @@ export class WorkbenchRecoveryAdapter {
       }));
       for (const row of readRows(db, 'workbench_project_douyin_settings')) records.push(record('project:douyin-setting', row.card_id, row.updated_at,
         { card_id: row.card_id, enabled: 0, updated_at: row.updated_at }));
+      const observations = readOperatingObservationRecords(db);
+      const douyinBindingTimes = new Map(observations.filter(item => item.type === 'project:douyin-binding')
+        .map(item => [item.id, item.updatedAt]));
       for (const row of readRows(db, 'workbench_project_douyin_accounts')) {
+        const id = json([row.card_id, row.account_identity]);
         const setting = db.prepare('SELECT updated_at FROM workbench_project_douyin_settings WHERE card_id=?').get(row.card_id);
-        records.push(record('project:douyin-account', json([row.card_id, row.account_identity]), setting?.updated_at ?? '',
+        records.push(record('project:douyin-account', id, setting?.updated_at ?? douyinBindingTimes.get(id) ?? '',
           rowValue(row, ['card_id', 'account_identity'])));
       }
-      records.push(...readOperatingObservationRecords(db));
+      records.push(...observations);
       for (const row of readRows(db, 'workbench_operating_team')) records.push(record('project:team-member', json([row.card_id, row.role]), row.created_at,
         rowValue(row, ['card_id', 'role', 'agent_id', 'version', 'created_at'])));
       for (const row of readRows(db, 'workbench_github_release_changes')) records.push(record('project:github-release', json([row.project_name, row.repository, row.release_id]), row.observed_at,
