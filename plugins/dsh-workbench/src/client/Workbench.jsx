@@ -4340,6 +4340,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
+  const openOperatingIssue = (issue, openSource = false) => {
+    if (!openOverviewView('projects')) return false;
+    setOverviewProjectSearch('');
+    setOperatingFocus({ cardId: issue.cardId, source: issue.source, issueId: issue.id, openSource });
+    return true;
+  };
+
   const openTodoComposer = () => {
     if (!composerOpen) {
       if (hasOtherDraft) { setError('请先保存或放弃当前草稿，再新建交办。'); return; }
@@ -5152,10 +5159,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               return viewOverviewHandoff(summary, { trigger, ...(issue.task && { overviewTaskSource: 'desk' }),
                 ...(issue.section && { openTaskSection: issue.section }), requireTaskRead: !issue.task });
             }
-            if (openOverviewView('projects')) {
-              setOverviewProjectSearch('');
-              setOperatingFocus({ cardId: issue.cardId, source: issue.source });
-            }
+            openOperatingIssue(issue);
           }} />
         <div className="operations-home-intake">
         {canSaveUnassignedTarget && <AssignmentGoal goal={ceoGoal} goalInput={deskGoalInput} busy={busy} feedback={ceoGoalSaveFeedback}
@@ -5317,16 +5321,21 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           onOperatingProjectSaved={({ card }) => setWorkspace(current => ({ ...current, cards: [...current.cards.filter(item => item.id !== card.id), card] }))}
           onOperatingHandoff={openOperatingHandoff}
           renderOperatingProject={({ card, profile, builtinGitHub, refreshCapabilities }) => <>
-            <ProjectSourceAttention adapter={adapter} items={operatingAttention.filter(issue => issue.cardId === card.id)} onChanged={refreshOperatingAttention} />
+            <ProjectSourceAttention adapter={adapter} items={operatingAttention.filter(issue => issue.cardId === card.id)}
+              onChanged={refreshOperatingAttention} onOpen={issue => openOperatingIssue(issue, true)} />
             {(builtinGitHub || profile?.capabilities.some(item => item.capability === 'github')) && typeof adapter.getGitHubProjectBinding === 'function' &&
-              <GitHubProjectObservations adapter={adapter} projectId={card.id} cardId={card.id} formatDate={formatDate}
-                onStateChanged={() => { refreshOperatingAttention(); refreshCapabilities(); }}
-                defaultRepository={builtinGitHub ? RELEASE_REPOSITORY : undefined}
-                version={profile?.capabilities.find(item => item.capability === 'github')?.version ?? 2}
-                onOpenSuggestionHandoff={goal => openOperatingHandoff(card, goal, 'github')} />}
+              <div data-operating-source="github" tabIndex={-1}>
+                <GitHubProjectObservations adapter={adapter} projectId={card.id} cardId={card.id} formatDate={formatDate}
+                  onStateChanged={() => { refreshOperatingAttention(); refreshCapabilities(); }}
+                  defaultRepository={builtinGitHub ? RELEASE_REPOSITORY : undefined}
+                  version={profile?.capabilities.find(item => item.capability === 'github')?.version ?? 2}
+                  onOpenSuggestionHandoff={goal => openOperatingHandoff(card, goal, 'github')} />
+              </div>}
             {profile?.capabilities.some(item => item.capability === 'douyin') && workspace.douyinObservationCapability === true &&
-              <ProjectDouyin key={card.id} adapter={adapter} card={card} onAction={(sourceCard, text) => openOperatingHandoff(sourceCard, text, 'douyin')} onStateChanged={refreshOperatingAttention}
-                onCreateHandoffDraft={useDouyinProjectDraft} onViewLinkedHandoff={viewDouyinHandoff} />}
+              <div data-operating-source="douyin" tabIndex={-1}>
+                <ProjectDouyin key={card.id} adapter={adapter} card={card} onAction={(sourceCard, text) => openOperatingHandoff(sourceCard, text, 'douyin')}
+                  onStateChanged={refreshOperatingAttention} onCreateHandoffDraft={useDouyinProjectDraft} onViewLinkedHandoff={viewDouyinHandoff} />
+              </div>}
           </>}
           cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={openCardDetails} onViewHandoff={viewOverviewHandoff}
           displayGoals={attributionGoals}
@@ -5335,7 +5344,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
             ...old, [key]: { ...old[key], ...changes },
           }))}
           activeWorkflowByTask={activeWorkflowByTask} completedDeliveryByTask={completedDeliveryByTask} pendingDeliveryAcceptances={workspace.pendingDeliveryAcceptances}
-          executionStatus={cardExecutionStatus} statusForTask={statusForCardTask} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch} readFeedback={overviewView === 'projects' ? overviewRowFeedback : null}
+          reviewRequests={workspace.reviewRequests} executionStatus={cardExecutionStatus} statusForTask={statusForCardTask} formatDate={formatDate} query={overviewProjectSearch} onQueryChange={setOverviewProjectSearch} readFeedback={overviewView === 'projects' ? overviewRowFeedback : null}
           returnedTask={overviewTaskReturn?.view === 'projects' ? overviewTaskReturn : null} onDismissReturnedTask={() => setOverviewTaskReturn(null)}
         /></div>}
         <section id={overviewSupportId} className="overview-command-support" aria-label="CEO 工作区" ref={overviewSupportRef}

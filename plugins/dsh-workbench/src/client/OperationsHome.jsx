@@ -60,20 +60,46 @@ const reasons = {
 };
 
 export function sourceAttentionSummary(issue) {
-  return { ...issue, title: `${sources[issue.source]} ${issue.severity === 'green' ? '连接已恢复' : '连接待核对'}`,
+  return { ...issue, reasonCode: issue.reason, title: `${sources[issue.source]} ${issue.severity === 'green' ? '连接已恢复' : '连接待核对'}`,
     reason: issue.severity === 'green' ? '已重新取回数据。' : reasons[issue.reason] ?? '尚未取回最新数据；可从原模块重试。' };
 }
 
-export function ProjectSourceAttention({ adapter, items, onChanged }) {
+function sourceAttentionNextStep(issue) {
+  const reason = issue.reasonCode ?? issue.reason;
+  if (issue.source === 'github') {
+    if (reason === 'github-project-traffic-credential-required') return '在本机登录 GitHub CLI，然后回到本卡 GitHub 项目观察，重试刷新流量。';
+    if (reason === 'github-project-traffic-permission-required') return '在本卡 GitHub 项目观察中明确启用流量读取权限，再刷新数据。';
+    if (reason === 'github-project-traffic-access-denied') return '核对 GitHub CLI 登录账号对该仓库的流量读取权限，再刷新数据。';
+    if (reason === 'github-project-source-not-found') return '核对仓库所有者和仓库名；确认后在本卡 GitHub 项目观察中重连。';
+    return '在本卡 GitHub 项目观察中核对仓库绑定并刷新数据；平台暂时限制读取时可稍后重试。';
+  }
+  if (reason === 'login_required') return '在创作者中心登录原绑定账号，再从本卡抖音项目观察中的「重新连接」核对账号。';
+  if (reason === 'verification_required') return '先按抖音页面提示完成验证，再从本卡抖音项目观察中的「重新连接」核对账号。';
+  if (reason === 'account_changed' || reason === 'account_identity_unknown') return '核对创作者中心当前账号；确认后从本卡抖音项目观察中的「重新连接」处理。';
+  if (reason === 'login_window_open') return '完成登录并关闭登录窗口，然后回到本卡抖音项目观察重试。';
+  return '在本卡抖音项目观察中核对账号或作品状态，再重试读取最近作品；上次成功快照仍可查看。';
+}
+
+export function ProjectSourceAttention({ adapter, items, onChanged, onOpen }) {
   const visible = items.filter(item => item.severity !== 'green' || item.visibility !== 'collapse');
   const history = items.filter(item => item.severity === 'green');
   const [working, setWorking] = useState(false);
   const [error, setError] = useState(false);
   if (!items.length) return null;
   return <div className="project-source-attention">
-    {visible.map(item => <section data-attention={item.severity} key={item.id} aria-label={item.title}>
+    {visible.map(item => <section data-attention={item.severity} data-issue-id={item.id} key={item.id} aria-label={item.title}>
       <strong>{item.severity === 'red' ? '需要你处理' : item.severity === 'yellow' ? '等待重试' : '已修复'} · {item.title}</strong>
       <p>{item.reason}</p>
+      {item.severity !== 'green' && <>
+        <details>
+          <summary>查看影响和处理方法</summary>
+          <p>{item.source === 'github' ? '受影响的指标可能停留在上次成功读取。' : '最近作品或指标可能停留在上次成功读取。'}</p>
+          <p>{sourceAttentionNextStep(item)}</p>
+        </details>
+        <button className="button" type="button" onClick={event => onOpen?.(item, event.currentTarget)}>
+          定位{sources[item.source]}处理入口
+        </button>
+      </>}
       {item.severity === 'green' && <button className="button" type="button" disabled={working} onClick={async () => {
         setWorking(true); setError(false);
         try { await adapter.setOperationsAttentionVisibility({ issueId: item.id, action: 'collapse' }); onChanged(); }
