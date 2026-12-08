@@ -1,15 +1,103 @@
 import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { RECOVERY_SCOPES } from '../../../../src/shared/recovery-types.ts';
-import { RecoveryService, readManifestSnapshot } from '../../../../src/main/recovery/recovery-service.ts';
+import { openTrustedFile } from '../../../../src/main/archive/resource-access.ts';
+import { RecoveryService, readManifestSnapshot, writeManifest } from '../../../../src/main/recovery/recovery-service.ts';
 import { WorkbenchRecoveryAdapter } from './recovery/workbench-recovery-adapter.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex');
 const COVERAGE = new Set(RECOVERY_SCOPES);
 const INTERVAL_MS = 10_000;
+const ATTACHMENT_DIR = '工作台手动备份附件';
+const ATTACHMENT_LIMIT = 100;
+const ATTACHMENT_MAX_BYTES = 1024 * 1024 * 1024;
+const ATTACHMENT_CHUNK_BYTES = 1024 * 1024;
+
+function attachmentPath(name) {
+  if (typeof name !== 'string' || name.length > 180 || name === '.' || name === '..'
+    || /[\\/:*?"<>|\0\x00-\x1f]/.test(name) || /[ .]$/.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)
+    || !/\.(zip|mp4)$/i.test(name)) throw new Error('archive-recovery-attachment-name-invalid');
+  return `${ATTACHMENT_DIR}/${name}`;
+}
+
+function normalizedAttachmentPath(relativePath) {
+  if (typeof relativePath !== 'string') throw new Error('archive-recovery-attachment-path-invalid');
+  const name = relativePath.split('/').at(-1);
+  const normalized = attachmentPath(name);
+  if (relativePath !== normalized) throw new Error('archive-recovery-attachment-path-invalid');
+  return normalized;
+}
+
+async function attachmentDirectory(root) {
+  const directory = path.join(root, ATTACHMENT_DIR);
+  try {
+    const info = await fs.lstat(directory);
+    if (!info.isDirectory() || info.isSymbolicLink()) return { directory, unavailable: true };
+    if (path.resolve(await fs.realpath(directory)) !== path.resolve(directory)) return { directory, unavailable: true };
+    return { directory, unavailable: false };
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { directory, unavailable: false };
+    return { directory, unavailable: true };
+  }
+}
+
+async function hashRegisteredAttachment(root, relativePath, checkBinding) {
+  normalizedAttachmentPath(relativePath);
+  if (await checkBinding() !== true) throw new Error('archive-recovery-binding-changed');
+  const parent = path.join(root, ATTACHMENT_DIR);
+  const parentInfo = await fs.lstat(parent, { bigint: true });
+  if (!parentInfo.isDirectory() || parentInfo.isSymbolicLink() || path.resolve(await fs.realpath(parent)) !== path.resolve(parent)) {
+    throw new Error('archive-recovery-attachment-directory-invalid');
+  }
+  const opened = await openTrustedFile(root, relativePath, { maxBytes: ATTACHMENT_MAX_BYTES, allowExtensions: new Set(['.zip', '.mp4']) });
+  try {
+    if (opened.realRelPath !== relativePath || opened.identity.nlink !== 1n || opened.size <= 0) throw new Error('archive-recovery-attachment-file-invalid');
+    const hash = createHash('sha256');
+    const buffer = Buffer.alloc(ATTACHMENT_CHUNK_BYTES);
+    let offset = 0;
+    while (offset < opened.size) {
+      const { bytesRead } = await opened.handle.read(buffer, 0, Math.min(buffer.length, opened.size - offset), offset);
+      if (!bytesRead) throw new Error('archive-recovery-attachment-changed');
+      hash.update(buffer.subarray(0, bytesRead));
+      offset += bytesRead;
+    }
+    const after = await opened.handle.stat({ bigint: true });
+    const currentPath = path.join(root, ...relativePath.split('/'));
+    const pathInfo = await fs.lstat(currentPath, { bigint: true });
+    const realPath = await fs.realpath(currentPath);
+    const parentAfter = await fs.lstat(parent, { bigint: true });
+    if (offset !== opened.size || after.size !== BigInt(opened.size) || Number(after.mtimeMs) !== opened.mtimeMs
+      || after.dev !== opened.identity.dev || after.ino !== opened.identity.ino || after.nlink !== 1n
+      || !pathInfo.isFile() || pathInfo.isSymbolicLink() || pathInfo.nlink !== 1n || pathInfo.dev !== opened.identity.dev || pathInfo.ino !== opened.identity.ino
+      || !parentAfter.isDirectory() || parentAfter.isSymbolicLink() || parentAfter.dev !== parentInfo.dev || parentAfter.ino !== parentInfo.ino
+      || path.resolve(realPath) !== path.resolve(opened.realPath) || await checkBinding() !== true) {
+      throw new Error('archive-recovery-attachment-changed');
+    }
+    return { digest: hash.digest('hex'), sizeBytes: opened.size };
+  } finally { await opened.handle.close(); }
+}
 
 function selectedScopes(scopes) {
   if (!Array.isArray(scopes) || !scopes.length || scopes.some(item => !COVERAGE.has(item))) throw new Error('archive-recovery-scope-invalid');
   return [...new Set(scopes)].sort();
+}
+
+function manifestAttachments(manifest) {
+  if (manifest.attachments === undefined) return [];
+  if (!Array.isArray(manifest.attachments) || manifest.attachments.length > ATTACHMENT_LIMIT) throw new Error('archive-recovery-attachment-metadata-invalid');
+  const seen = new Set();
+  return manifest.attachments.map(item => {
+    if (!item || typeof item !== 'object' || typeof item.relativePath !== 'string' || typeof item.digest !== 'string'
+      || !/^[a-f0-9]{64}$/.test(item.digest) || !Number.isSafeInteger(item.sizeBytes) || item.sizeBytes <= 0 || item.sizeBytes > ATTACHMENT_MAX_BYTES) {
+      throw new Error('archive-recovery-attachment-metadata-invalid');
+    }
+    const relativePath = normalizedAttachmentPath(item.relativePath);
+    if (seen.has(relativePath)) throw new Error('archive-recovery-attachment-metadata-invalid');
+    seen.add(relativePath);
+    const displayName = relativePath.slice(ATTACHMENT_DIR.length + 1);
+    return { ...item, relativePath, displayName };
+  });
 }
 
 export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requireOwner, autoUpdate = true, canWriteAutomatically = () => true }) {
@@ -47,6 +135,22 @@ export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requir
     return binding;
   };
 
+  const checkBinding = async binding => {
+    const current = await requireBinding(binding.bindingId);
+    return current.root === binding.root;
+  };
+
+  async function attachmentState(binding, data) {
+    const listing = await attachmentDirectory(binding.root);
+    let registered = [];
+    try { registered = data ? manifestAttachments(data) : []; }
+    catch { return { directory: listing.directory, directoryUnavailable: listing.unavailable, attachments: [{ status: 'metadata-invalid' }] }; }
+    const attachments = [];
+    for (const item of registered) attachments.push({ relativePath: item.relativePath, displayName: item.displayName,
+      sizeBytes: item.sizeBytes, digest: item.digest, status: 'pending' });
+    return { directory: listing.directory, directoryUnavailable: listing.unavailable, attachments };
+  }
+
   async function readState(binding, exposePolicy = true) {
     const saved = policy(binding.bindingId);
     let snapshot = null;
@@ -54,10 +158,11 @@ export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requir
     try { snapshot = await manifest(binding.root); }
     catch (reason) { error = reason.code === 'incompatible' ? 'incompatible' : 'invalid'; }
     const data = snapshot?.manifest;
+    const attachments = await attachmentState(binding, data);
     return { bindingId: binding.bindingId, autoUpdate: exposePolicy && saved?.enabled === 1,
       pending: saved?.last_status === 'pending', enabledScopes: saved ? JSON.parse(saved.scopes_json) : [],
       error, manifest: data ? { archiveId: data.archiveId, generatedAt: data.generatedAt,
-        coverage: data.coverage, count: data.records.length, fingerprint: snapshot.digest } : null };
+        coverage: data.coverage, count: data.records.length, fingerprint: snapshot.digest } : null, attachments };
   }
 
   async function saveManifest(binding, scopes) {
@@ -69,6 +174,7 @@ export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requir
     const archivedId = previous?.manifest.archiveId || binding.bindingId;
     const result = await service.backup(binding.root, archivedId, scopes, {
       expectedDigest: previous?.digest ?? null,
+      attachments: previous?.manifest.attachments,
       verifyBinding: async () => {
         const current = await requireBinding(binding.bindingId);
         return current.root === binding.root;
@@ -121,6 +227,76 @@ export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requir
         const state = await readState(binding);
         if (state.error || (state.manifest?.fingerprint ?? null) !== fingerprint) throw new Error('archive-recovery-manifest-changed');
         return saveManifest(binding, selectedScopes(scopes));
+      });
+    },
+    async registerArchiveRecoveryAttachment({ bindingId, relativePath, fingerprint } = {}) {
+      requireOwner();
+      return archiveWorkspace.withArchiveMutation(async () => {
+        const binding = await requireBinding(bindingId);
+        const before = await manifest(binding.root);
+        if (!before) throw new Error('archive-recovery-manifest-changed');
+        const attachments = manifestAttachments(before.manifest);
+        const normalized = normalizedAttachmentPath(relativePath);
+        const existing = attachments.find(item => item.relativePath === normalized);
+        if (before.digest !== fingerprint && !existing) throw new Error('archive-recovery-manifest-changed');
+        const actual = await hashRegisteredAttachment(binding.root, normalized, () => checkBinding(binding));
+        if (existing) {
+          if (existing.digest === actual.digest && existing.sizeBytes === actual.sizeBytes) return readState(binding);
+          if (before.digest !== fingerprint) throw new Error('archive-recovery-manifest-changed');
+          throw new Error('archive-recovery-attachment-already-registered');
+        }
+        if (attachments.length >= ATTACHMENT_LIMIT) throw new Error('archive-recovery-attachment-limit');
+        const nextAttachments = [...attachments, { relativePath: normalized, displayName: normalized.slice(ATTACHMENT_DIR.length + 1), digest: actual.digest,
+          sizeBytes: actual.sizeBytes, registeredAt: new Date().toISOString() }];
+        const current = await manifest(binding.root);
+        if (current?.digest !== before.digest || !await checkBinding(binding)) throw new Error('archive-recovery-manifest-changed');
+        const next = { ...before.manifest, attachments: nextAttachments };
+        await writeManifest(binding.root, next, { expectedDigest: before.digest, verifyBinding: () => checkBinding(binding) });
+        const verified = await manifest(binding.root);
+        if (!verified || verified.manifest.attachments?.length !== nextAttachments.length) throw new Error('archive-recovery-attachment-write-unverified');
+        store.db.prepare(`UPDATE workbench_archive_recovery_policy SET manifest_digest=?,last_backup_at=?,last_status='saved' WHERE binding_id=?`)
+          .run(verified.digest, new Date().toISOString(), binding.bindingId);
+        return readState(binding);
+      });
+    },
+    async verifyArchiveRecoveryAttachment({ bindingId, relativePath, fingerprint } = {}) {
+      requireOwner();
+      const binding = await requireBinding(bindingId);
+      const snapshot = await manifest(binding.root);
+      if (!snapshot || snapshot.digest !== fingerprint) throw new Error('archive-recovery-manifest-changed');
+      const normalized = normalizedAttachmentPath(relativePath);
+      const registered = manifestAttachments(snapshot.manifest).find(item => item.relativePath === normalized);
+      if (!registered) throw new Error('archive-recovery-attachment-not-registered');
+      let status = 'unavailable';
+      try {
+        const actual = await hashRegisteredAttachment(binding.root, normalized, () => checkBinding(binding));
+        status = actual.digest === registered.digest && actual.sizeBytes === registered.sizeBytes ? 'matched' : 'changed';
+      } catch (error) {
+        status = error?.code === 'not-indexed' || error?.code === 'ENOENT' || /已不存在|does not exist/i.test(error?.message ?? '') ? 'missing' : 'unavailable';
+      }
+      const current = await manifest(binding.root);
+      if (current?.digest !== snapshot.digest || !await checkBinding(binding)) throw new Error('archive-recovery-manifest-changed');
+      return { relativePath: normalized, status, checkedAt: new Date().toISOString(), fingerprint };
+    },
+    async unregisterArchiveRecoveryAttachment({ bindingId, relativePath, fingerprint } = {}) {
+      requireOwner();
+      return archiveWorkspace.withArchiveMutation(async () => {
+        const binding = await requireBinding(bindingId);
+        const before = await manifest(binding.root);
+        if (!before || before.digest !== fingerprint) throw new Error('archive-recovery-manifest-changed');
+        const normalized = normalizedAttachmentPath(relativePath);
+        const attachments = manifestAttachments(before.manifest);
+        const nextAttachments = attachments.filter(item => item.relativePath !== normalized);
+        if (nextAttachments.length === attachments.length) return readState(binding);
+        if (!await checkBinding(binding)) throw new Error('archive-recovery-binding-changed');
+        await writeManifest(binding.root, { ...before.manifest, attachments: nextAttachments }, {
+          expectedDigest: before.digest, verifyBinding: () => checkBinding(binding),
+        });
+        const verified = await manifest(binding.root);
+        if (!verified) throw new Error('archive-recovery-attachment-write-unverified');
+        store.db.prepare(`UPDATE workbench_archive_recovery_policy SET manifest_digest=?,last_backup_at=?,last_status='saved' WHERE binding_id=?`)
+          .run(verified.digest, new Date().toISOString(), binding.bindingId);
+        return readState(binding);
       });
     },
     async setArchiveRecoveryAutoUpdate({ bindingId, enabled, scopes = [], fingerprint = null } = {}) {
