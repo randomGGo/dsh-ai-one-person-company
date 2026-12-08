@@ -1100,6 +1100,7 @@ export function createGoalWorkflowService(store, { resolveAgentContext, inspectF
         ] : []),
         '若交付只要求可直接粘贴的代码，检查整段结果，普通文字或 Markdown 围栏属于交付缺陷。',
         ...(packet.goal && ceoGoalRouting(packet.goal)?.kind === 'software' ? [
+          '原交办明确给出函数签名、字段类型或返回结构时，逐项对照公开接口。即使样例输出正确，擅自放宽或收窄类型也应退回。',
           '代码涉及输入校验时，静态推演刚好合法和最接近合法的无效值，例如少或多一个字符、末尾空格或换行、非法字符和空值。核对实际语言对长度、正则锚点及大小写的语义。以代码的实际返回为准；注释和正则的表面写法不能证明边界已覆盖。不声称已运行代码。',
         ] : []),
         ...(packet.precedingStep?.summary ? ['precedingStep.summary 是上一步已验收的正文，供核对本步内容的来源。'] : []),

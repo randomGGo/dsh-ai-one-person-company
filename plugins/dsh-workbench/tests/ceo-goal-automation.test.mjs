@@ -302,6 +302,36 @@ it('continues an independently returned text step with one explicit renewal and 
   expect(await call('getGoalWorkflowContinuation', handoffId)).toMatchObject({ status: 'complete', dispatches: 6, modelRequests: 6 });
 });
 
+it.each([true, false])('keeps the original executor tool policy on an Owner returned text delivery (tool-free: %s)', async toolFree => {
+  const { store, save, begin, read, complete, call, starts, product } = await fixture();
+  const target = await save(toolFree ? '替 AI一人公司 写一张操作提示，只交正文，不调用工具。' : '替 AI一人公司 写一张操作提示。');
+  const ceo = await begin(target.id);
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿用业务', cardRef: 'C1', steps: oneStep });
+  const handoffId = (await read(target.id)).receipt.handoffId;
+  const workflow = createGoalWorkflowService(store);
+  const executor = starts.at(-1);
+  expect(store.getNativeTextAuthorization(executor).goalWorkflowStage?.toolFreeExecutor === true).toBe(toolFree);
+  await complete(executor, { version: 1, summary: '首份正文', metrics: [] });
+  const initial = workflow.get(handoffId).steps[0];
+  const review = store.getHandoff(starts.at(-1));
+  expect(await product.authorizeNativeModelRequest({ attemptId: randomUUID(), sessionId: review.execution.sessionId,
+    requestId: review.execution.requestId, provider: 'fixed-provider', model })).toMatchObject({ authorized: true });
+  await complete(review.id, { version: 1, metrics: [], summary: JSON.stringify({ decision: 'accept', note: '正文已检查。',
+    checks: initial.acceptanceItems.map(item => ({ itemId: item.id, status: 'passed', evidence: '具体正文内容。' })) }) });
+  const returned = workflow.get(handoffId).steps[0];
+  expect(returned.status).toBe('accepted');
+  await call('updateGoalWorkflow', { handoffId, action: 'return-delivery', stepId: returned.id,
+    attempt: returned.attempt, resultDigest: returned.attempts.at(-1).resultDigest, note: '明确保持原交办的输出格式。' });
+  const preview = await call('previewGoalWorkflowContinuation', { handoffId });
+  expect(preview.finalTextReview).toBe(true);
+  expect(preview.toolFreeExecutor === true).toBe(toolFree);
+  await call('issueGoalWorkflowContinuation', { handoffId, expectedPreviewDigest: preview.previewDigest,
+    maxDispatches: preview.maxDispatches, maxModelRequests: preview.usedModelRequests + 2, expiresAt: Date.now() + 60_000 });
+  const rework = store.getNativeTextAuthorization(starts.at(-1));
+  expect(rework.goalWorkflowStage).toMatchObject({ role: 'executor', attempt: 2 });
+  expect(rework.goalWorkflowStage.toolFreeExecutor === true).toBe(toolFree);
+});
+
 it.each(['malformed', 'wrong-check', 'extra-check', 'revoked'])('cannot use a %s native text review to advance a workflow', async variant => {
   const { store, save, begin, read, complete, product, starts } = await fixture();
   const target = await save('替 AI一人公司 写公开安装提示，只交正文');

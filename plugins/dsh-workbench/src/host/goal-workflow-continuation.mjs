@@ -585,6 +585,8 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     const finalTextReview = !routineRework && finalTextPlan
       && (independentTextRenewal || recovered?.textOnly || previousPolicy?.finalTextReview === true
         || previous?.reason === 'owner-delivery-returned' && previousPolicy?.routineRework?.finalTextReview === true);
+    const toolFreeExecutor = finalTextReview && ceoGoalRequestsToolFreeOutput(root.goal)
+      && (previousPolicy?.toolFreeExecutor === true || previousPolicy?.routineRework?.toolFreeExecutor === true);
     const ownerReturnedTextSteps = finalTextReview && previous?.reason === 'owner-delivery-returned'
       && !ownerRecoveryEvidence && !deferDiscovery
       ? plan.steps.filter(step => step.status === 'rework' && step.review?.ownerDeliveryReturn === true
@@ -599,6 +601,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       ...(recoveredTextRework ? { recoveredTextRework } : {}),
       ...(ownerReturnedTextSteps.length ? { ownerReturnedTextSteps } : {}),
       ...(finalTextReview ? { finalTextReview: true } : {}),
+      ...(toolFreeExecutor ? { toolFreeExecutor: true } : {}),
       ...(routineRework ? { routineRework } : {}),
       ...(fileToolsBinding ? { fileTools: fileToolsBinding } : {}),
       operations: ['native_text', 'independent_review'], archiveExcerpts: false, metrics: false,
