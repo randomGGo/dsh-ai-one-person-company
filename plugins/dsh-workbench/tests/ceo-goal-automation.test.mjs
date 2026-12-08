@@ -388,8 +388,8 @@ it('keeps a long bound review receipt separate from the ordinary deliverable siz
   expect(workflow.get(root).steps[0]).toMatchObject({ status: 'accepted', review: { decision: 'accept', checks } });
 });
 
-it('preserves both mixed review findings as pending and does not automatically rework', async () => {
-  const { store, save, begin, read, complete, product, starts } = await fixture();
+it.each([true, false])('waits on mixed review findings and applies the Owner rework text scope (tool-free: %s)', async toolFree => {
+  const { store, save, begin, read, complete, product, starts, call } = await fixture();
   const target = await save('替 AI一人公司 写公开安装提示，只交正文');
   const ceo = await begin(target.id);
   await complete(ceo.handoffId, { kind: 'existing', reason: '用已有业务', cardRef: 'C1',
@@ -409,6 +409,30 @@ it('preserves both mixed review findings as pending and does not automatically r
   expect(workflow.get(root).steps[0]).toMatchObject({ status: 'submitted', review: { decision: 'pending_verification', checks } });
   expect(store.getHandoff(reviewer.id).execution.result.summary).toBe(summary);
   expect(starts).toHaveLength(3);
+
+  const priorGrant = await call('getGoalWorkflowContinuation', root);
+  const reviewed = workflow.get(root).steps[0];
+  await call('updateGoalWorkflow', { handoffId: root, action: 'review', stepId: reviewed.id, decision: 'rework',
+    attempt: reviewed.attempt, resultDigest: reviewed.attempts.at(-1).resultDigest,
+    note: toolFree ? '按给定资料补充出处，只交文本，不调用工具、录音、剪辑或落盘。' : '请查看现有资料，再补充安装步骤和出处。',
+    checks: checks.map(check => ({ ...check, status: 'rework' })) });
+  const preview = await call('previewGoalWorkflowContinuation', { handoffId: root });
+  expect(preview.toolFreeExecutor === true).toBe(toolFree);
+  expect(preview.finalTextReview === true).toBe(toolFree);
+  expect(preview.recommendedModelRequests).toBe(toolFree ? priorGrant.maxModelRequests : undefined);
+  expect(starts).toHaveLength(3);
+  if (toolFree) {
+    await call('issueGoalWorkflowContinuation', { handoffId: root, expectedPreviewDigest: preview.previewDigest,
+      maxDispatches: preview.maxDispatches, maxModelRequests: preview.recommendedModelRequests, expiresAt: Date.now() + 60_000 });
+    const secondExecutor = starts.at(-1);
+    expect(store.getNativeTextAuthorization(secondExecutor).goalWorkflowStage).toMatchObject({
+      attempt: 2, role: 'executor', toolFreeExecutor: true,
+    });
+    await complete(secondExecutor, { version: 1, summary: '按给定资料完成修改。', metrics: [] });
+    expect(store.getNativeTextAuthorization(starts.at(-1)).goalWorkflowStage).toMatchObject({
+      attempt: 2, role: 'reviewer', finalTextReview: true,
+    });
+  }
 });
 
 it('reserves enough requests for later stages or pauses before starting an underfunded plan', async () => {

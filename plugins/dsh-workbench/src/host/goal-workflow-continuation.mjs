@@ -582,11 +582,17 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       && (previousPolicy?.finalTextReview === true || previousPolicy?.routineRework?.finalTextReview === true)
       && remainingSteps.length === 1 && reworkBindings.length === 1
       && remainingSteps[0].review?.reviewedBy?.source === 'agent' && Boolean(remainingSteps[0].review?.reviewTask?.handoffId);
+    const ownerReview = remainingSteps[0]?.review;
+    const ownerToolFreeRework = finalTextPlan && previous?.status === 'paused' && previous.reason === 'independent-review-did-not-accept'
+      && !ownerRecoveryEvidence && !deferDiscovery && !previousPolicy?.fileTools
+      && (previousPolicy?.finalTextReview === true || previousPolicy?.routineRework?.finalTextReview === true)
+      && remainingSteps.length === 1 && reworkBindings.length === 1 && ownerReview?.reviewedBy?.source === 'owner'
+      && ceoGoalRequestsToolFreeOutput((ownerReview.note ?? '').replaceAll('、', '，'));
     const finalTextReview = !routineRework && finalTextPlan
-      && (independentTextRenewal || recovered?.textOnly || previousPolicy?.finalTextReview === true
+      && (ownerToolFreeRework || independentTextRenewal || recovered?.textOnly || previousPolicy?.finalTextReview === true
         || previous?.reason === 'owner-delivery-returned' && previousPolicy?.routineRework?.finalTextReview === true);
-    const toolFreeExecutor = finalTextReview && ceoGoalRequestsToolFreeOutput(root.goal)
-      && (previousPolicy?.toolFreeExecutor === true || previousPolicy?.routineRework?.toolFreeExecutor === true);
+    const toolFreeExecutor = finalTextReview && (ownerToolFreeRework || ceoGoalRequestsToolFreeOutput(root.goal)
+      && (previousPolicy?.toolFreeExecutor === true || previousPolicy?.routineRework?.toolFreeExecutor === true));
     const ownerReturnedTextSteps = finalTextReview && previous?.reason === 'owner-delivery-returned'
       && !ownerRecoveryEvidence && !deferDiscovery
       ? plan.steps.filter(step => step.status === 'rework' && step.review?.ownerDeliveryReturn === true
@@ -614,10 +620,12 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       + plan.steps.filter((step) => step.status === 'dispatched' || step.status === 'submitted').length;
     const previousStamp = previousGrantStamp(previous);
     const additionalTextRequests = minimumRoutineStepRequests(false, true);
-    const recommendedModelRequests = independentTextRenewal && usedModelRequests + additionalTextRequests <= 100
-      ? usedModelRequests + additionalTextRequests
-      : !previous && plan.steps.every(step => step.status === 'planned')
-        ? Math.min(100, Math.max(8, plan.steps.length * (fileToolsBinding ? 8 : minimumRoutineStepRequests(false)))) : null;
+    const recommendedModelRequests = ownerToolFreeRework && previous.max_model_requests >= usedModelRequests + additionalTextRequests
+      ? previous.max_model_requests
+      : independentTextRenewal && usedModelRequests + additionalTextRequests <= 100
+        ? usedModelRequests + additionalTextRequests
+        : !previous && plan.steps.every(step => step.status === 'planned')
+          ? Math.min(100, Math.max(8, plan.steps.length * (fileToolsBinding ? 8 : minimumRoutineStepRequests(false)))) : null;
     return { ...policy, planDigest, usedDispatches, usedModelRequests, maxDispatches: usedDispatches + remainingDispatches + (routineRework ? 2 : 0),
       previousGrant: previousStamp, ...(ownerRecoveryEvidence ? { ownerRecoveryEvidence } : {}),
       ...(recommendedModelRequests ? { recommendedModelRequests } : {}),
