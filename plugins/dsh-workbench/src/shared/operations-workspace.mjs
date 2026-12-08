@@ -19,6 +19,15 @@ export const CAPABILITY_VERSIONS = {
 };
 export const latestCapabilityVersion = capability => Number(Object.keys(CAPABILITY_VERSIONS[capability]).at(-1));
 
+export const GITHUB_TRAFFIC_MESSAGES = Object.freeze({
+  'github-project-traffic-credential-required': '请先在本机登录 GitHub CLI，再刷新流量。',
+  'github-project-traffic-permission-required': '请先明确启用流量读取权限。',
+  'github-project-traffic-access-denied': '请核对 GitHub CLI 登录账号是否有此仓库的流量读取权限，再刷新。',
+  'github-project-traffic-rate-limited': 'GitHub 暂时限制流量读取。最近一次成功的数据仍可查看。',
+  'github-project-traffic-unavailable': '暂时无法读取流量。最近一次成功的数据仍可查看。',
+  'github-project-traffic-invalid-response': 'GitHub 返回的流量数据不完整。最近一次成功的数据仍可查看。',
+});
+
 export const OWNER_ATTENTION_ACTIONS = ['ignore', 'show', 'collapse'];
 
 export function sortOwnerAttention(items, dismissed = new Set()) {

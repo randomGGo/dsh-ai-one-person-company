@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { GITHUB_TRAFFIC_MESSAGES } from '../shared/operations-workspace.mjs';
 
 const METRIC_LABELS = { releases: '发行', stars: '星标', feedback: '反馈', traffic: '流量' };
 const sourceKey = ({ owner, repository }) => `${owner}/${repository}`;
@@ -57,16 +58,17 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
       if (success) setNotice(success);
     } catch (error) {
       await refreshView().catch(() => {});
-      setNotice(error?.message === 'github-project-traffic-permission-required'
-        ? '请先明确启用流量读取权限。'
-        : '操作未完成；已保存的数据仍可查看并重试。');
+      setNotice(GITHUB_TRAFFIC_MESSAGES[error?.message] ?? '操作未完成；已保存的数据仍可查看并重试。');
     } finally { setBusy(false); onStateChanged?.(); }
   };
 
   const moduleVersion = observations?.moduleVersion ?? version;
   const hasTraffic = moduleVersion >= 2 && Boolean(binding?.traffic_permission);
   const active = binding?.status === 'active';
-  const rolledBack = observations?.lastError === 'github-project-module-rolled-back';
+  const readError = observations?.lastError;
+  const rolledBack = readError === 'github-project-module-rolled-back';
+  const trafficNotice = GITHUB_TRAFFIC_MESSAGES[readError];
+  const shownNotice = (active && hasTraffic && trafficNotice) || notice;
   const allMetrics = observations?.metrics ?? {};
   const metrics = moduleVersion >= 2 ? allMetrics : allMetrics.releases ? { releases: allMetrics.releases } : {};
   const source = useMemo(() => binding ? `${binding.repository_owner}/${binding.repository_name}` : '', [binding]);
@@ -101,11 +103,11 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
     <div className="project-progress-actions">
       <strong>GitHub 项目观察</strong>
       {binding && <span>{source}</span>}
-      {binding && <span className="status-pill">{binding.status === 'active' ? (observations?.lastSuccessAt && (!observations.lastError || rolledBack) ? '已连接' : '待刷新') : binding.status === 'disabled' ? '已停用' : '连接中断'}</span>}
+      {binding && <span className="status-pill">{binding.status === 'active' ? (observations?.lastSuccessAt && (!readError || rolledBack || trafficNotice) ? '已连接' : '待刷新') : binding.status === 'disabled' ? '已停用' : '连接中断'}</span>}
     </div>
     {rolledBack
       ? <p role="status">新版取数核验未通过，已恢复发行模块 v1。原仓库和历史数据已保留。</p>
-      : notice && <p role="status">{notice}</p>}
+      : shownNotice && <p role="status">{shownNotice}</p>}
     <form className="project-progress-actions" onSubmit={event => {
       event.preventDefault();
       void run(() => adapter.bindGitHubProject({ projectId, cardId, owner: owner.trim(), repository: repository.trim() }),
@@ -141,10 +143,10 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
           撤销流量权限
         </button>}</>}
       </div>
-      {version >= 2 && <p>流量读取使用本机已登录的 GitHub CLI，在你启用权限并刷新时执行。</p>}
-      <p>最近成功读取：{displayDate(observations?.lastSuccessAt, formatDate)}{observations?.lastError ? ` · ${observations.lastError}` : ''}</p>
+      {moduleVersion >= 2 && <p>流量读取使用本机已登录的 GitHub CLI，在你启用权限并刷新时执行。</p>}
+      <p>最近成功读取：{displayDate(observations?.lastSuccessAt, formatDate)}{readError && !trafficNotice && !rolledBack ? ` · ${readError}` : ''}</p>
       <div className="github-project-metrics">
-        {Object.entries(METRIC_LABELS).filter(([metric]) => version >= 2 || metric === 'releases').map(([metric, label]) => {
+        {Object.entries(METRIC_LABELS).filter(([metric]) => moduleVersion >= 2 || metric === 'releases').map(([metric, label]) => {
           const value = metrics[metric];
           const data = value?.data;
           return <article key={metric} className="github-upgrade-release">

@@ -33,7 +33,7 @@ function setup(t, options = {}) {
   let fixtureRepo = 'sample';
   const fetchImpl = async (url, init) => {
     requests.push({ url, headers: init.headers });
-    if (url.endsWith('/traffic/views') || url.endsWith('/traffic/clones')) return response({ count: 8, uniques: 5, views: [], clones: [] });
+    if (url.includes('/traffic/')) return options.trafficResponse?.(url) || response({ count: 8, uniques: 5, views: [], clones: [] });
     if (url.endsWith('/releases?per_page=10')) return response([{ id: 9, tag_name: 'v1.0', name: 'First', html_url: 'https://github.com/openai/sample/releases/tag/v1.0',
       published_at: '2026-12-01T00:00:00Z', prerelease: false, draft: false, assets: [{ id: 6, name: 'bundle.zip', size: 40, download_count: 3,
         browser_download_url: 'https://github.com/OPENAI/SAMPLE/releases/download/v1.0/bundle.zip' },
@@ -46,7 +46,7 @@ function setup(t, options = {}) {
   };
   const actions = createGitHubProjectObservations({ db: store.db, isOwnerAction: () => ownerAction,
     validateScope: target => scopeValid && target.projectId === projectId && target.cardId === cardId, fetchImpl,
-    credentialProvider: options.credentialProvider, now });
+    credentialProvider: options.credentialProvider, now: options.now ?? now });
   const bind = (owner = 'openai', repository = 'sample') => actions.bindGitHubProject({ projectId, cardId, owner, repository });
   t.onTestFinished(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
   return { actions, bind, requests, store, setOwner: value => { ownerAction = value; },
@@ -104,6 +104,47 @@ test('traffic requires an explicit permission and transient credential; credenti
   assert.equal(requests.filter(item => item.url.includes('/traffic/')).length, 2);
   assert.ok(requests.filter(item => item.url.includes('/traffic/')).every(item => item.headers.authorization === 'Bearer synthetic-private-token'));
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM workbench_github_project_observations WHERE payload_json LIKE '%synthetic-private-token%'").get().n, 0);
+});
+
+
+test('keeps current public data and the last complete traffic snapshot when a traffic read fails', async t => {
+  let instant = '2026-12-08T10:00:00.000Z';
+  let trafficFailure;
+  const { actions, bind, requests } = setup(t, {
+    credentialProvider: { getGitHubToken: async () => 'synthetic-private-token' },
+    now: () => new Date(instant),
+    trafficResponse: url => url.endsWith('/traffic/clones') && trafficFailure,
+  });
+  const { binding_id: bindingId } = bind();
+  actions.setGitHubTrafficPermission({ bindingId, enabled: true });
+  const previous = await actions.refreshGitHubProject({ bindingId, includeTraffic: true });
+  const originalTraffic = previous.metrics.traffic;
+  assert.equal(originalTraffic.data.cloneCount, 8);
+
+  for (const [hour, reply, expected] of [
+    ['11', response({ message: 'Forbidden' }, 403), 'github-project-traffic-access-denied'],
+    ['12', new Response('{}', { status: 403, headers: { 'x-ratelimit-remaining': '0' } }), 'github-project-traffic-rate-limited'],
+    ['13', response({ clones: [] }), 'github-project-traffic-invalid-response'],
+  ]) {
+    instant = '2026-12-08T' + hour + ':00:00.000Z';
+    trafficFailure = reply;
+    await assert.rejects(actions.refreshGitHubProject({ bindingId, includeTraffic: true }), { message: expected });
+    const after = actions.getGitHubProjectObservations({ bindingId });
+    assert.equal(after.status, 'active');
+    assert.equal(after.lastError, expected);
+    assert.equal(after.metrics.releases.capturedAt, instant);
+    assert.equal(after.metrics.stars.capturedAt, instant);
+    assert.equal(after.metrics.feedback.capturedAt, instant);
+    assert.deepEqual(after.metrics.traffic, originalTraffic);
+  }
+
+  trafficFailure = response({ count: 0, uniques: 0, clones: [] });
+  instant = '2026-12-08T14:00:00.000Z';
+  const recovered = await actions.refreshGitHubProject({ bindingId, includeTraffic: true });
+  assert.equal(recovered.lastError, null);
+  assert.equal(recovered.metrics.traffic.capturedAt, instant);
+  assert.equal(recovered.metrics.traffic.data.cloneCount, 0);
+  assert.ok(requests.filter(item => !item.url.includes('/traffic/')).every(item => !item.headers.authorization));
 });
 
 test('checks the module version and observed metrics without losing history on rollback', async t => {
