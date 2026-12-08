@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readAsarEntry } from './asar-reader.mjs';
-import { LIVE_UPDATE_PROTOCOL, LIVE_UPDATE_QUEUE_PROTOCOL } from '../src/shared/live-update-hold.mjs';
+import { LIVE_UPDATE_PROTOCOL, LIVE_UPDATE_QUEUE_PROTOCOL, LIVE_UPDATE_ROTATION_PROTOCOL } from '../src/shared/live-update-hold.mjs';
 import { createReleaseProvenance, writeReleaseProvenance } from './release-provenance.mjs';
 import { zipReaderBuildOptions } from './zip-reader-build.mjs';
 
@@ -123,6 +123,7 @@ const manifest = createReleaseProvenance({
     esbuild: esbuildVersion,
     liveUpdateProtocol: LIVE_UPDATE_PROTOCOL,
     liveUpdateQueueProtocol: LIVE_UPDATE_QUEUE_PROTOCOL,
+    liveUpdateRotationProtocol: LIVE_UPDATE_ROTATION_PROTOCOL,
     targets: {
       host: { platform: 'node', format: 'esm', target: 'node24', packages: 'external' },
       client: { platform: 'browser', format: 'cjs', target: 'es2022', external: ['react'] },

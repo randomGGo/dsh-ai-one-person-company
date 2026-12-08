@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { taskArchiveAvailable, taskIsHidden } from './task-archive.mjs';
 import { deserialize, serialize } from 'node:v8';
-import { LIVE_UPDATE_PROTOCOL, LIVE_UPDATE_QUEUE_PROTOCOL } from '../shared/live-update-hold.mjs';
+import { LIVE_UPDATE_PROTOCOL, LIVE_UPDATE_QUEUE_PROTOCOL, LIVE_UPDATE_ROTATION_PROTOCOL } from '../shared/live-update-hold.mjs';
 import { updateQueueCheckpoint } from './live-update-queue.mjs';
+import { parkedLiveRotationIds } from './live-update-rotation.mjs';
 import { workbenchPageEndpoint } from '../shared/workbench-page-endpoints.mjs';
 import { invokeDesktopProductAction, formTeamForUnassignedTarget } from './desktop-product.mjs';
 import { readUpdateMaintenanceQueueHandoffs } from './update-maintenance.mjs';
@@ -188,7 +189,9 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
     async endUpdateMaintenance(input, hostInstanceId) {
       this.assertPage(hostInstanceId);
       const operationId = this.updateMaintenanceOperation(input);
-      if (this.maintenance.end(operationId)) await this.executor.resumeAfterUpdateMaintenance();
+      if (this.maintenance.end(operationId) && parkedLiveRotationIds(this.store, operationId).length === 0) {
+        await this.executor.resumeAfterUpdateMaintenance();
+      }
       return this.updateMaintenanceStatus();
     }
 
@@ -198,8 +201,9 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         || !Object.hasOwn(input, 'state')) throw new Error('live-update-queue-checkpoint-invalid');
       const result = await updateQueueCheckpoint({ store: this.store, operationId: input.operationId, state: input.state,
         buildTime: (await this.getUpdateStateData()).runningBuildTime, maintenance: this.updateMaintenanceStatus(),
-        resolveExecutionRoute: this.product.resolveExecutionRoute });
-      if (result.resumed > 0) await this.executor.resumeAfterUpdateMaintenance();
+        resolveExecutionRoute: this.product.resolveExecutionRoute,
+        resumeParkedRotation: (binding) => this.executor.resumeParkedRotation(binding) });
+      if (input.state === 'resume') await this.executor.resumeAfterUpdateMaintenance();
       return result;
     }
 
@@ -458,7 +462,8 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
     async getUpdateState() {
       this.assertOwner();
       return { ...this.getUpdateStateData(), hostInstanceId: this.hostInstanceId, hostPid: process.pid,
-        liveUpdateProtocol: LIVE_UPDATE_PROTOCOL, liveUpdateQueueProtocol: LIVE_UPDATE_QUEUE_PROTOCOL, maintenance: this.updateMaintenanceStatus() };
+        liveUpdateProtocol: LIVE_UPDATE_PROTOCOL, liveUpdateQueueProtocol: LIVE_UPDATE_QUEUE_PROTOCOL,
+        liveUpdateRotationProtocol: LIVE_UPDATE_ROTATION_PROTOCOL, maintenance: this.updateMaintenanceStatus() };
     }
 
     getUpdateStateData() {

@@ -111,6 +111,7 @@ export function createReleaseProvenance({ packageJson, packageLock, source, buil
       esbuild: build.esbuild,
       ...(build.liveUpdateProtocol ? { liveUpdateProtocol: build.liveUpdateProtocol } : {}),
       ...(build.liveUpdateQueueProtocol ? { liveUpdateQueueProtocol: build.liveUpdateQueueProtocol } : {}),
+      ...(build.liveUpdateRotationProtocol ? { liveUpdateRotationProtocol: build.liveUpdateRotationProtocol } : {}),
       targets: build.targets,
       lockfileVersion: packageLock.lockfileVersion,
     },

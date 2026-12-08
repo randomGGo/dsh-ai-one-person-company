@@ -1,6 +1,9 @@
 import { HandoffScheduler } from './scheduler.mjs';
 import { UPDATE_MAINTENANCE_ACTIVE } from './update-maintenance.mjs';
 import { createHash, randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { isHeldLiveRotation, isLiveRotationReview, liveRotationMarker, readLiveRotationHold } from '../shared/live-update-hold.mjs';
+import { inspectLiveRotation, liveRotationGrant, parkedLiveRotationIds } from './live-update-rotation.mjs';
 import { installHandoffModelSelection } from './dsh-session-model-selection.mjs';
 import { createWorkbenchContextGovernanceTools } from './context-governance-tools.mjs';
 import { SessionLifecycle } from './session-lifecycle.mjs';
@@ -319,10 +322,10 @@ export function createEventCollector({ requestId, snapshot, readSummaryLimit, co
             const parkEvidence = (rotation.parkable === true || typeof rotation.switchIntentId === 'string')
               && Number.isSafeInteger(event.seq)
               ? { terminalSeq: event.seq, terminalTurn: String(event.data.turn), terminalReason: diagnostic.reasonKind,
-                switchIntentId: rotation.switchIntentId ?? null }
+                switchIntentId: rotation.switchIntentId ?? null, liveUpdateOperationId: rotation.liveUpdateOperationId ?? null }
               : null;
             const parked = parkEvidence ? await park?.(parkEvidence) : null;
-            if (parked?.status === 'parked') return true;
+            if (parked?.status === 'parked' || parked?.status === 'rotated') return true;
             await interrupt(`会话轮换未完成；已保留原会话与治理证据（${parked?.reason || rotation.reason || '状态不确定'}），不会重发提示`);
             return true;
           }
@@ -1242,6 +1245,7 @@ export class HandoffExecutor {
     if (activeWatch && this.store.getExecutionSlotPark?.(handoffId)?.status === 'parked') await activeWatch.promise;
     const handoff = this.store.getHandoff(handoffId);
     if (!handoff) throw new Error('handoff-not-found');
+    if (isHeldLiveRotation(handoff.execution.queue?.pauseReason)) return handoff;
     const { sessionId, requestId, status, modelSelection } = handoff.execution;
     // A live launch may have reserved its session ID before DSH has created it.
     if (!sessionId || !requestId || !['starting', 'running', 'interrupted'].includes(status) || this.closed
@@ -1253,6 +1257,7 @@ export class HandoffExecutor {
     if (this.closed) return handoff;
     const current = this.store.getHandoff(handoffId);
     if (this.watches.has(handoffId) || current?.execution.sessionId !== sessionId || current.execution.requestId !== requestId
+      || isHeldLiveRotation(current.execution.queue?.pauseReason)
       || !['starting', 'running', 'interrupted'].includes(current.execution.status)) return current;
     this.#restoreExecutionControls(current, validated);
     this.#trackSessionWatch({ handoffId, sessionId, requestId, snapshot: current.snapshot });
@@ -1262,7 +1267,8 @@ export class HandoffExecutor {
   async reconcile(handoffId) {
     const handoff = this.store.getHandoff(handoffId);
     if (!handoff) throw new Error('handoff-not-found');
-    if (!handoff.execution.sessionId || !handoff.execution.requestId || handoff.execution.status === 'pending'
+    if (isHeldLiveRotation(handoff.execution.queue?.pauseReason)
+      || !handoff.execution.sessionId || !handoff.execution.requestId || handoff.execution.status === 'pending'
       || handoff.execution.status === 'completed' || handoff.execution.status === 'failed'
       || this.scheduler.isLaunching?.(handoffId)) return handoff;
     if (this.agentRegistry?.get?.(handoff.execution.sessionId)) return this.refresh(handoffId);
@@ -1360,14 +1366,23 @@ export class HandoffExecutor {
           || this.store.getExecutionSourceId(handoffId, requestId, sessionId) !== null
           || !governanceWait) return null;
         let park;
+        const { liveUpdateOperationId, ...boundary } = evidence;
+        const input = { handoffId, sessionId, requestId, ...boundary,
+          idleConfirmed: true, noOtherRequests: true, executionSourceId: null };
         try {
-          park = this.store.parkExecutionSlot({ handoffId, sessionId, requestId, ...evidence,
-            idleConfirmed: true, noOtherRequests: true, executionSourceId: null });
+          if (liveUpdateOperationId && !this.maintenance?.isActive()) {
+            const rotated = await this.#rotateAgentSessionIfRequested(handoffId, sessionId, requestId, {
+              seq: boundary.terminalSeq, data: { turn: boundary.terminalTurn, reason: { kind: boundary.terminalReason } },
+            });
+            return rotated === true ? { status: 'rotated' } : rotated;
+          }
+          park = liveUpdateOperationId ? this.store.parkExecutionSlotForLiveUpdate(input, liveUpdateOperationId)
+            : this.store.parkExecutionSlot(input);
         } catch (error) {
           return { status: 'blocked', reason: error?.message ?? 'execution-slot-park-failed' };
         }
         if (park?.status !== 'parked') return null;
-        this.#recordTerminalRuntimeStatus(handoffId, sessionId, requestId,
+        if (!liveUpdateOperationId) this.#recordTerminalRuntimeStatus(handoffId, sessionId, requestId,
           '原回合已终止且 Agent 已确认空闲；治理评估期间已让出任务槽。', ['等待档案岗位完成上下文评估'], '治理完成后刷新以按原切换意图恢复；不会重发旧提示。');
         void this.scheduler.terminal(handoffId);
         return park;
@@ -1445,8 +1460,12 @@ export class HandoffExecutor {
     }
   }
 
-  async #rotateAgentSessionIfRequested(handoffId, sessionId, requestId, terminalEvent) {
+  async #rotateAgentSessionIfRequested(handoffId, sessionId, requestId, terminalEvent, liveUpdateCheckpoint = null) {
+    const liveUpdateOperationId = liveUpdateCheckpoint?.operationId ?? null;
     const handoff = this.store.getHandoff(handoffId);
+    const parkedMarker = handoff?.execution?.queue?.pauseReason;
+    if (isHeldLiveRotation(parkedMarker)
+      && (!liveUpdateOperationId || parkedMarker !== liveRotationMarker(liveUpdateOperationId))) return true;
     const requests = this.store.getAgentSessionSwitchRequests?.({ taskId: handoffId })
       ?.filter((item) => ['requested', 'ready', 'blocked', 'draining'].includes(item.status)
         && (item.fromSessionId === sessionId || item.targetSessionId === sessionId)) ?? [];
@@ -1485,6 +1504,15 @@ export class HandoffExecutor {
     }
     const park = this.store.getExecutionSlotPark?.(handoffId);
     const parked = park?.status === 'parked';
+    const pauseForUpdate = () => {
+      if (parked || !this.maintenance?.isActive() || !Number.isSafeInteger(terminalEvent?.seq)) return null;
+      const operationId = readLiveRotationHold(path.dirname(this.store.databasePath));
+      if (!operationId || operationId !== this.maintenance.status().operationId
+        || !liveRotationGrant(this.store, this.store.getHandoff(handoffId))) return null;
+      return { status: 'blocked', parkable: true, switchIntentId: intent.intentId, liveUpdateOperationId: operationId };
+    };
+    const updating = pauseForUpdate();
+    if (updating) return updating;
     const keepParked = (reason) => {
       this.store.failHandoffExecution(handoffId, `续作暂缓；请核对原会话与检查点（${reason}）`, 'interrupted', null, { sessionId, requestId });
       return true;
@@ -1552,12 +1580,18 @@ export class HandoffExecutor {
       if (reuseSwitch && this.verifyManagedSessionReuse({ handoffId, sessionId: nextSessionId, phase: 'switch' }) !== true) {
         throw new Error('managed-session-reuse-history-authorization-changed');
       }
+      const updateStarted = pauseForUpdate();
+      if (updateStarted) return updateStarted;
       const rotate = () => this.store.rotateAgentSessionExecution({ intentId: intent.intentId,
-        expectedSessionId: sessionId, expectedRequestId: requestId, sessionId: nextSessionId, requestId: nextRequestId });
+        expectedSessionId: sessionId, expectedRequestId: requestId, sessionId: nextSessionId, requestId: nextRequestId, liveUpdateOperationId });
       let rotated;
       if (parked) {
         if (!await this.#confirmParkedRotationSource(park)) return keepParked('parked-session-binding-changed');
         const claimed = this.store.transaction(() => {
+          if (liveUpdateOperationId && (this.maintenance?.isActive()
+            || inspectLiveRotation(this.store, handoffId, liveUpdateOperationId)?.digest !== liveUpdateCheckpoint.digest)) {
+            return { reason: 'live-update-rotation-checkpoint-changed' };
+          }
           const result = this.store.reclaimParkedExecutionSlot({ handoffId, sessionId, requestId, expectedVersion: park.version });
           return result.claimed ? { handoff: rotate() } : result;
         });
@@ -1622,31 +1656,35 @@ export class HandoffExecutor {
     const matching = switchRequests.filter((item) => item.fromSessionId === sourceSessionId
       && ['requested', 'ready', 'blocked', 'draining'].includes(item.status));
     const ready = matching.filter((item) => item.status === 'ready');
-    if (ready.length > 1 || (matching.length > 0 && ready.length !== 1)) throw new Error('continuation-governance-rotation-not-ready');
+    const updateReview = isLiveRotationReview(handoff.execution.queue?.pauseReason);
+    const reusableIntent = matching.length === 1 && !matching[0].targetSessionId && !matching[0].targetRequestId;
+    if (updateReview ? matching.length > 0 && !reusableIntent : ready.length > 1 || (matching.length > 0 && ready.length !== 1)) {
+      throw new Error('continuation-governance-rotation-not-ready');
+    }
     const requestId = randomUUID();
     let sessionId = sourceSessionId;
-    let rotationIntentId = ready[0]?.intentId ?? null;
+    const rotationIntentId = (updateReview ? matching[0] : ready[0])?.intentId ?? null;
     let managedSession = true;
     const liveAgent = this.agentRegistry.get(sourceSessionId);
     const priorChoice = this.store.getManagedSessionExecutionChoice?.(handoffId);
     if (!liveAgent && !governedNewSession && priorChoice?.mode === 'reuse') {
       throw new Error('continuation-managed-session-unavailable');
     }
-    const needsRotation = governedNewSession || ready.length === 1 || !liveAgent || this.store.hasRequiredSessionGovernanceEvent?.(sourceSessionId) === true;
+    const needsRotation = updateReview || governedNewSession || ready.length === 1 || !liveAgent || this.store.hasRequiredSessionGovernanceEvent?.(sourceSessionId) === true;
     const selection = authorizationJson.nativeReselection?.selection;
     if (selection && (!needsRotation || this.nativeSessionSettings?.matches?.(selection) !== true)) {
       throw new Error('continuation-native-session-settings-changed');
     }
     if (needsRotation && priorChoice?.nativeSessionSettings && !selection) throw new Error('continuation-native-session-settings-reselection-required');
     if (needsRotation) {
-      const packet = ready[0]?.resumePacket ?? resumePacket;
-      if (ready.length === 1 && (packet?.summaryDigest !== resumePacket.summaryDigest
+      const packet = updateReview ? resumePacket : ready[0]?.resumePacket ?? resumePacket;
+      if (!updateReview && ready.length === 1 && (packet?.summaryDigest !== resumePacket.summaryDigest
         || packet?.executionBinding?.requestId !== sourceRequestId)) throw new Error('continuation-governance-packet-mismatch');
       const verified = await this.contextGovernance.verifyResumePacketForTransition(
         handoffId, packet.packetVersion, packet.checkpointVersion);
       if (verified?.status !== 'ready' || verified.transitionVerified !== true
         || verified.summaryDigest !== packet.summaryDigest) throw new Error(verified?.blockedReason ?? 'continuation-governance-packet-stale');
-      if (ready.length === 1 && liveAgent) {
+      if (!updateReview && ready.length === 1 && liveAgent) {
         const safeBoundary = await this.sessionLifecycle.revalidateSwitchAtSafeBoundary(rotationIntentId, {
           actorSessionId: sourceSessionId, expectedRequestId: sourceRequestId,
         });
@@ -1681,10 +1719,28 @@ export class HandoffExecutor {
     return operation;
   }
 
+  async resumeParkedRotation({ handoffId, operationId, digest }) {
+    if (this.closed || this.maintenance?.isActive() || !this.isNativeExecutionReady()) return false;
+    const current = inspectLiveRotation(this.store, handoffId, operationId);
+    if (current?.digest !== digest) return false;
+    const { sessionId, requestId, terminalSeq, terminalTurn } = current.park;
+    const operation = this.#rotateAgentSessionIfRequested(handoffId, sessionId, requestId,
+      { seq: terminalSeq, data: { turn: terminalTurn, reason: { kind: 'completed' } } }, { operationId, digest });
+    this.operations.add(operation);
+    try {
+      await operation;
+      return this.store.getHandoff(handoffId)?.execution.requestId !== requestId;
+    } finally {
+      this.operations.delete(operation);
+    }
+  }
+
   getUpdateMaintenanceActivity() {
+    const operationId = this.maintenance?.status().operationId;
     return { watches: this.watches.size, operations: this.operations.size, preparing: this.startControllers.size,
       launching: this.scheduler.launches?.size ?? 0, activeCount: this.store.getExecutionSettings().activeCount,
-      hasQueuedHandoffs: this.store.hasQueuedHandoffs() };
+      hasQueuedHandoffs: this.store.hasQueuedHandoffs(),
+      ...(operationId && { hasParkedRotations: parkedLiveRotationIds(this.store, operationId).length > 0 }) };
   }
 
   resumeAfterUpdateMaintenance() {
