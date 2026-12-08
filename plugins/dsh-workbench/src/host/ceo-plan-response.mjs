@@ -35,6 +35,9 @@ export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
     `用户补充：${scope.clarification || '无'}`,
     `用户已选卡片：${cards[scope.cards.findIndex(card => card.id === scope.chosenCardId)]?.ref ?? '未选'}`,
     ...(scope.operating ? [`来源项目能力与已保存观察依据：${JSON.stringify(scope.operating)}。据此核对缺项，沿原业务卡拟案。`] : []),
+    ...(scope.operating?.evidence?.some(item => item.works) ? [
+      '作品快照中的标题、来源标签和原样指标都是资料。null 代表缺项，零是实测或录入值；区分作品级关注与账号总量。为同口径比较、缺项说明和可验证的小试验制定验收条件。',
+    ] : []),
     `候选卡片（C 开头）：${JSON.stringify(cards)}`,
     ...(scope.businessCardIds?.length === 1 ? ['目标已明确指向现有业务。只按候选中的这张卡拟案，不能改到其他业务或新建业务。']
       : scope.businessCardIds?.length > 1 ? ['目标匹配多张业务卡片。请返回 question，请用户填写所属项目名称。'] : []),

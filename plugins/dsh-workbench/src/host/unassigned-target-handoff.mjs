@@ -47,7 +47,7 @@ export function createUnassignedTargetHandoffService(store) {
     return handoffId ? store.getHandoff(handoffId) : null;
   }
 
-  function create(targetId) {
+  function create(targetId, douyinObservation = null) {
     const existing = get(targetId);
     if (existing) return existing;
     const target = store.getUnassignedTarget(targetId);
@@ -79,7 +79,7 @@ export function createUnassignedTargetHandoffService(store) {
         }
         store.db.prepare('INSERT INTO workbench_unassigned_target_handoffs (target_id,handoff_id,created_at) VALUES (?,?,?)')
           .run(target.id, handoff.id, new Date().toISOString());
-      });
+      }, { douyinObservation });
     } catch (error) {
       const winner = get(target.id);
       if (winner) return winner;

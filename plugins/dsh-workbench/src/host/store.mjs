@@ -2997,7 +2997,7 @@ export class WorkbenchStore {
     });
   }
 
-  createHandoff(input, onCreated = null, { requireNew = false, ceoPlanScope = null, ceoStaffingScope = null, workflowContext = null, archiveRecovery = null } = {}) {
+  createHandoff(input, onCreated = null, { requireNew = false, ceoPlanScope = null, ceoStaffingScope = null, workflowContext = null, archiveRecovery = null, douyinObservation = null } = {}) {
     if (typeof requireNew !== 'boolean') throw new Error('invalid-handoff-require-new');
     if (onCreated !== null && typeof onCreated !== 'function') throw new Error('invalid-handoff-callback');
     if (workflowContext !== null && (!workflowContext || workflowContext.version !== 1
@@ -3005,6 +3005,7 @@ export class WorkbenchStore {
       || typeof workflowContext.rootHandoffId !== 'string' || workflowContext.rootHandoffId.length > 80
       || typeof workflowContext.stepId !== 'string' || workflowContext.stepId.length > 80
       || !Number.isSafeInteger(workflowContext.attempt) || workflowContext.attempt < 1
+      || workflowContext.douyinObservationDigest !== undefined && !/^[a-f0-9]{64}$/.test(workflowContext.douyinObservationDigest)
       || workflowContext.precedingStep !== null && (!workflowContext.precedingStep
         || typeof workflowContext.precedingStep.id !== 'string' || workflowContext.precedingStep.id.length > 80
         || !Number.isSafeInteger(workflowContext.precedingStep.attempt) || workflowContext.precedingStep.attempt < 1
@@ -3022,6 +3023,7 @@ export class WorkbenchStore {
     if (query && (input?.temporaryReason !== undefined || intent !== null)) throw new Error('handoff-query-temporary-assignment-unsupported');
     const goal = requiredText(input.goal, 'goal', 500);
     const cardId = input.cardId === null && query ? null : requiredText(input.cardId, 'card-id', 80);
+    if (douyinObservation && (query || douyinObservation.cardId !== cardId)) throw new Error('douyin-observation-card-mismatch');
     const queryScope = input.queryScope ?? null;
     if (ceoPlanScope && (!query || cardId !== null || input.agentId !== DEFAULT_CEO_AGENT_ID)) throw new Error('ceo-plan-query-scope-required');
     if (ceoStaffingScope && (!query || cardId !== null || ceoPlanScope)) throw new Error('ceo-staffing-query-scope-required');
@@ -3075,6 +3077,7 @@ export class WorkbenchStore {
         ...(ceoPlanScope && { ceoPlanScope }),
         ...(ceoStaffingScope && { ceoStaffingScope }),
         ...(workflowContext ? { workflowContext: structuredClone(workflowContext) } : {}),
+        ...(douyinObservation ? { douyinObservation: structuredClone(douyinObservation) } : {}),
         ...(archiveRecovery ? { archiveRecovery: archiveRecovery.recovery } : {}),
         ...(query ? { queryThread: { threadId: queryThreadId, turnNumber: 1 }, queryHistory: [] } : {}),
         ...(intent ? { intent } : {}),

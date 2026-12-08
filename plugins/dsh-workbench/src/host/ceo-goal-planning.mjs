@@ -220,7 +220,11 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
         registerOperatingProject?.({ cardId: card.id, preset: 'general' });
       }
       store.updateUnassignedTargetCard({ targetId, cardId: card.id, expectedCardId: expected.card_id });
-      const root = unassignedTargetHandoff.create(targetId);
+      const operating = current.scope.operating;
+      const observation = operating?.capability === 'douyin' && operating.sourceSnapshotId
+        ? operating.evidence.find(item => item.id === operating.sourceSnapshotId && item.works) : null;
+      const root = unassignedTargetHandoff.create(targetId, observation
+        ? { cardId: card.id, accountIdentity: operating.source, ...observation } : null);
       const steps = automated ? plan.steps.map(step => ({ ...step, assigneeId: plan.ownerId, reviewerAgentId })) : plan.steps;
       const workflow = goalWorkflow.planFromCeo(root.id, steps, { checkOriginalGoal: automated });
       let firstTaskId = null;

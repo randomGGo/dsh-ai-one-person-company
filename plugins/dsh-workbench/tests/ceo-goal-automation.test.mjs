@@ -196,25 +196,59 @@ it('leaves saved goals idle and deduplicates CEO start, then dispatches and laun
   expect(starts).toHaveLength(3);
 });
 
-it('freezes the selected Douyin snapshot across refresh and original submission retry', async () => {
-  const { store, call, read } = await fixture();
+it('uses the chosen Douyin measurements throughout planning, execution and review after refresh and retry', async () => {
+  const { store, call, read, begin, complete, starts } = await fixture();
   const card = store.saveCard({ title: '合成后台复盘项目', projectName: '合成后台复盘项目', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
   const other = store.saveCard({ title: '其他合成项目', projectName: '其他合成项目', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
-  const importSnapshot = (cardId, accountIdentity, hour) => call('importDouyinObservation', { cardId, accountIdentity, kind: 'manual', data: {
+  await call('addOperatingProjectCapability', { cardId: card.id, capability: 'douyin' });
+  const importSnapshot = (cardId, accountIdentity, hour, playCount) => call('importDouyinObservation', { cardId, accountIdentity, kind: 'manual', data: {
     sourceLabel: '合成创作者后台', observedAt: `2026-11-10T${hour}:00:00+08:00`, audiencePeriod: '2026-11-03 至 2026-11-09',
-    audience: {}, works: [{ workId: 'same-work-id', title: '合成作品', releaseDate: '2026-11-09', metrics: { followersGained: 0 } }],
+    audience: { totalFollowers: 954321 }, works: [{ workId: 'same-work-id', title: '合成作品', releaseDate: '2026-11-09',
+      metrics: { playCount, followersGained: 0, likeCount: 319876 } }],
   } });
-  const first = (await importSnapshot(card.id, null, '11')).snapshot;
-  const newer = (await importSnapshot(card.id, first.accountIdentity, '12')).snapshot;
-  const unrelated = (await importSnapshot(other.id, null, '11')).snapshot;
+  const first = (await importSnapshot(card.id, null, '11', 1234)).snapshot;
+  const unrelated = (await importSnapshot(other.id, null, '11', 912345)).snapshot;
   const input = { requestId: randomUUID(), goal: '按所选抖音快照复盘', cardId: card.id, capability: 'douyin', sourceSnapshotId: first.id };
   const target = await call('saveProjectCeoTarget', input);
+  const evidence = { id: first.id, kind: 'manual', capturedAt: first.observedAt, coverage: 'imported_rows_only', sourceLabel: '合成创作者后台',
+    works: [{ workId: 'same-work-id', title: '合成作品', releaseDate: '2026-11-09',
+      metrics: { 播放量: '1234', 作品带来关注: '0', 收藏: null, 转发: null, 评论: null } }] };
   expect((await read(target.id)).scope.operating).toMatchObject({ cardId: card.id, source: first.accountIdentity, sourceSnapshotId: first.id,
-    evidence: [{ id: first.id, kind: 'manual', capturedAt: first.observedAt }] });
+    evidence: [evidence] });
+  const ceo = await begin(target.id);
+  const ceoPrompt = buildExecutionPrompt(store.getHandoff(ceo.handoffId).snapshot);
+  const operatingLine = ceoPrompt.split('\n').find(line => line.startsWith('来源项目能力与已保存观察依据：'));
+  expect(JSON.parse(operatingLine.slice('来源项目能力与已保存观察依据：'.length, operatingLine.indexOf('。据此核对缺项'))).evidence)
+    .toEqual([evidence]);
+  const newer = (await importSnapshot(card.id, first.accountIdentity, '12', 874321)).snapshot;
   expect(await call('saveProjectCeoTarget', input)).toMatchObject({ id: target.id });
   expect(() => call('saveProjectCeoTarget', { ...input, sourceSnapshotId: newer.id })).toThrow('request-id-conflict');
   expect(() => call('saveProjectCeoTarget', { ...input, requestId: randomUUID(), sourceSnapshotId: unrelated.id }))
     .toThrow('douyin-source-snapshot-unavailable');
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿原项目核对作品', cardRef: 'C1',
+    ownerId: DEFAULT_PROJECT_MANAGER_AGENT_ID, steps: oneStep });
+  const assigned = await read(target.id);
+  expect(assigned).toMatchObject({ status: 'applied', receipt: { cardId: card.id, firstTaskId: expect.any(String) } });
+  const observation = { cardId: card.id, accountIdentity: first.accountIdentity, ...evidence };
+  expect(store.getHandoff(assigned.receipt.handoffId).snapshot.douyinObservation).toEqual(observation);
+  const taskContext = id => {
+    const handoff = store.getHandoff(id);
+    return createGoalWorkflowService(store).getTaskContextForPrompt({ handoff, ...handoff.execution });
+  };
+  const executionPrompt = taskContext(assigned.receipt.firstTaskId);
+  await complete(assigned.receipt.firstTaskId, { version: 1, summary: '播放 1234，作品带来关注 0，收藏无记录。', metrics: [] });
+  const review = await read(target.id);
+  expect(review.executionProgress).toMatchObject({ role: 'reviewer', phase: 'running' });
+  const reviewPrompt = taskContext(review.executionProgress.handoffId);
+  for (const prompt of [executionPrompt, reviewPrompt]) {
+    expect(JSON.parse(prompt.split('\n').find(line => line.startsWith('{"rootHandoffId"'))).douyinObservation).toEqual(observation);
+    expect(prompt).toContain('null 表示缺项');
+  }
+  for (const prompt of [ceoPrompt, executionPrompt, reviewPrompt]) {
+    for (const excluded of [newer.id, unrelated.id, '874321', '912345', '954321', '319876']) expect(prompt).not.toContain(excluded);
+  }
+  expect(await begin(target.id)).toMatchObject({ receipt: assigned.receipt });
+  expect(starts).toEqual([ceo.handoffId, assigned.receipt.firstTaskId, review.executionProgress.handoffId]);
   expect(store.db.prepare('SELECT count(*) AS n FROM workbench_unassigned_targets').get().n).toBe(1);
 });
 
