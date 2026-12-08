@@ -727,6 +727,7 @@ export class HandoffExecutor {
     let promptInvoked = false;
     let explicitPromptRejection = false;
     let modelSelection = null;
+    let executionSessionAgent = null;
     let sessionTitle = null;
     try {
       if (createProof.mode === 'native-text-proof' && !managedSession) {
@@ -804,6 +805,7 @@ export class HandoffExecutor {
         }
         const agent = this.#liveAgentForSession(sessionId, modelSelection.source === 'agent' || Boolean(this.contextGovernance) || this.additionalAgentTools.length > 0);
         if (agent) {
+          executionSessionAgent = agent;
           this.#acquireModelSelection(agent, handoffId, requestId, modelSelection,
             createProof.mode === 'native-text-proof' ? (route) => {
               if (this.authorizeNativeTaskRequest({ agent, handoffId, sessionId, requestId, turn: route.turn }) !== true) return { authorized: false };
@@ -875,6 +877,26 @@ export class HandoffExecutor {
           || latestPromptProof.authorizationId !== createProof.authorizationId) throw new Error('managed-session-reuse-binding-changed');
       }
       if (managedReuse || switchIntent) this.store.assertExecutionIsolation({ handoffId, phase: 'prompt', requestId, sessionId });
+      if (modelSelection?.source === 'agent') {
+        // DSH fixes the session's model before the agent/request hook runs.
+        if (this.#liveAgentForSession(sessionId, true) !== executionSessionAgent) throw new Error('dsh-agent-session-unavailable');
+        const sessionModel = executionSessionAgent.model;
+        if (createProof.mode === 'native-text-proof') {
+          if (typeof sessionModel?.select !== 'function') throw new Error('dsh-agent-session-model-selection-unavailable');
+          if (this.store.assertExecutionIsolation({ handoffId, phase: 'prompt', requestId, sessionId }).authorizationId !== createProof.authorizationId) {
+            throw new Error('native-text-model-route-not-authorized');
+          }
+        }
+        const selected = modelSelection.selection;
+        const current = sessionModel?.current?.();
+        if (typeof sessionModel?.select === 'function' && (selected.provider !== current?.provider || selected.model !== current?.model)) {
+          sessionModel.select(selected);
+          if (typeof sessionModel.current === 'function') {
+            const applied = sessionModel.current();
+            if (applied?.provider !== selected.provider || applied?.model !== selected.model) throw new Error('execution-model-selection-changed');
+          }
+        }
+      }
       this.#trackSessionWatch({ handoffId, sessionId, requestId, snapshot: handoff.snapshot, controller });
       if (createProof.mode === 'native-text-proof') this.store.markHandoffPromptIntent(handoffId, requestId, sessionId, createProof.authorizationId);
       const osPromptIntent = createProof.mode === 'os-prepared-proof'
