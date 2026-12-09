@@ -152,6 +152,7 @@ export function GitHubUpgradeChecklist({ adapter, handoff, formatDate, onDecisio
           <ul>{checklist.sourceReceipts.map((receipt, index) => <li key={`${receipt.updatedAt}-${index}`}>
             <p>{receipt.status === 'pending' ? '仅登记实机结果' : GITHUB_UPGRADE_STATUS[receipt.status]}
               {' · '}{formatDate(receipt.decidedAt ?? receipt.updatedAt)}{receipt.reason && ` · ${receipt.reason}`}</p>
+            {receipt.checkHistoryIncomplete && <p>旧版部分检查变更缺少时间。这里显示可核对的来源记录。</p>}
             {receipt.checks.length > 0 && <ul>{receipt.checks.map(item =>
               <li key={item.id}>{item.title} · {checkStatus[item.result]} · {formatDate(item.recordedAt)}</li>)}</ul>}
           </li>)}</ul>

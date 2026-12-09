@@ -68,7 +68,7 @@ test('shows transferred acceptance as read-only evidence beside the local decisi
         const adapter = { getGitHubUpgradeChecklist: async () => {
           window.reads++;
           return { status:'pending', recoveredFromArchive:true, checklist:[item], tag:'v0.1.74', baselineTag:'v0.1.73', checksVersion:0,
-            sourceReceipts:[{ status:'accepted', decidedAt:'2026-12-09T08:00:01Z', updatedAt:'2026-12-09T08:00:03Z', reason:null,
+            sourceReceipts:[{ status:'accepted', decidedAt:'2026-12-09T08:00:01Z', updatedAt:'2026-12-09T08:00:03Z', reason:null,checkHistoryIncomplete:true,
               checks:[{ ...item, result:'passed', recordedAt:'2026-12-09T08:00:03Z' }] }] };
         } };
         createRoot(document.getElementById('root')).render(<GitHubUpgradeChecklist adapter={adapter}
@@ -88,6 +88,7 @@ test('shows transferred acceptance as read-only evidence beside the local decisi
     await page.getByText('打开升级验收单', { exact: true }).press('Enter');
     await page.getByText('查看来源验收记录', { exact: true }).press('Enter');
     await page.getByText('已签收 · 2026-12-09T08:00:01Z', { exact: true }).waitFor();
+    await page.getByText('旧版部分检查变更缺少时间。这里显示可核对的来源记录。', { exact: true }).waitFor();
     await page.getByText('任务归档与还原 · 已通过 · 2026-12-09T08:00:03Z', { exact: true }).waitFor();
     assert.equal(await page.getByRole('checkbox', { name: '任务归档与还原实机通过' }).isChecked(), false);
     assert.equal(await page.getByRole('button', { name: '签收验收单', exact: true }).count(), 1);
