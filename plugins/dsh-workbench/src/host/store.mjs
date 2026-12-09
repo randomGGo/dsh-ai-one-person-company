@@ -799,6 +799,10 @@ export class WorkbenchStore {
     }
 
     this.transaction(() => {
+      const githubCheckColumns = this.db.prepare('PRAGMA table_info(workbench_github_upgrade_tasks)').all();
+      if (!githubCheckColumns.some(({ name }) => name === 'checks_updated_at')) {
+        this.db.exec('ALTER TABLE workbench_github_upgrade_tasks ADD COLUMN checks_updated_at TEXT');
+      }
       const cardColumns = new Set(this.db.prepare('PRAGMA table_info(workbench_cards)').all().map((column) => column.name));
       if (!cardColumns.has('deleted_at')) this.db.exec('ALTER TABLE workbench_cards ADD COLUMN deleted_at TEXT');
       if (!cardColumns.has('archived_at')) this.db.exec('ALTER TABLE workbench_cards ADD COLUMN archived_at TEXT');

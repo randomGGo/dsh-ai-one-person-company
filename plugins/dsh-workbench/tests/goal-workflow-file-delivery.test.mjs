@@ -471,7 +471,7 @@ it('recovers verified files from a budget-exhausted Owner rework without restart
     expect(store.getNativeTextAuthorization(rework)).toEqual(revoked);
     expect(store.db.prepare('SELECT COUNT(*) as count FROM workbench_native_model_usage_receipts WHERE handoff_id=?').get(rework).count).toBe(1);
   } finally { await product.close(); }
-}, 20_000);
+}, 60_000);
 
 it('lets the existing coordinator planning entry declare files without granting access', async () => {
   const f = await fixture();

@@ -167,10 +167,12 @@ export function createGitHubUpgradeActions({ store, isOwnerAction, fetchImpl = g
       const results = JSON.parse(row.results_json);
       if ((results[itemId]?.result ?? 'pending') === result) return taskView(row);
       if (row.checks_version !== checksVersion) throw new Error('github-upgrade-checks-changed');
+      const recordedAt = new Date().toISOString();
       if (result === 'pending') delete results[itemId];
-      else results[itemId] = { result, recordedAt: new Date().toISOString() };
-      store.db.prepare(`UPDATE workbench_github_upgrade_tasks SET results_json=?,checks_version=checks_version+1 WHERE handoff_id=?`)
-        .run(JSON.stringify(results), handoffId);
+      else results[itemId] = { result, recordedAt };
+      store.db.prepare(`UPDATE workbench_github_upgrade_tasks
+        SET results_json=?,checks_version=checks_version+1,checks_updated_at=? WHERE handoff_id=?`)
+        .run(JSON.stringify(results), recordedAt, handoffId);
       return taskView(taskRow(handoffId));
     });
   }
