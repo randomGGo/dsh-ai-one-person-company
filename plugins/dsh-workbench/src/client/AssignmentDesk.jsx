@@ -289,7 +289,6 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   const [previewRetry, setPreviewRetry] = useState(0);
   const waiting = useRef(false);
   const archiveRead = useRef(null);
-  const deferredArchiveRead = useRef(false);
   const returningTarget = useRef(null);
   const returningEntry = useRef(null);
   const originalTaskButton = useRef(null);
@@ -340,7 +339,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   }, [archiveFiles]);
 
   useEffect(() => {
-    if (!visible || !checkGenericArchive || waiting.current) return;
+    if (!visible || !checkGenericArchive || pending) return;
     const controller = new AbortController();
     archiveRead.current = controller;
     readWithDeadline(() => adapter.getGenericArchiveState(), controller).then((data) => {
@@ -352,7 +351,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
       setIssue('暂时无法读取通用档案，可以重新检查。');
     });
     return () => controller.abort();
-  }, [adapter, visible, checkGenericArchive, expanded, revision, retry]);
+  }, [adapter, visible, checkGenericArchive, expanded, revision, retry, pending]);
 
   useEffect(() => {
     if (!visible || !expanded || !showOriginal || !selectedPath || snapshot?.status !== 'ready') return;
@@ -420,9 +419,6 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
   function finishPreferenceOperation() {
     waiting.current = false;
     setPending(false);
-    if (!deferredArchiveRead.current) return;
-    deferredArchiveRead.current = false;
-    setRetry(value => value + 1);
   }
 
   async function savePreference(event) {
@@ -579,9 +575,7 @@ export function AssignmentArchive({ adapter, archiveState, revision, visible, ta
     </section>}
     <details className="assignment-generic" open={expanded} onToggle={(event) => {
       if (event.target !== event.currentTarget) return;
-      const open = event.currentTarget.open;
-      if (open && waiting.current) deferredArchiveRead.current = true;
-      setExpanded(open);
+      setExpanded(event.currentTarget.open);
     }}>
       <summary ref={archiveDisclosure}>{archiveState === 'ready' ? '查看通用档案历史' : '查看通用协作档案'}</summary>
       {expanded && <>

@@ -92,7 +92,7 @@ it('refreshes a reopened archive after the pending preference receipt arrives', 
     });
     await expect.poll(() => page.evaluate(() => window.archiveReads))
       .toEqual(['原来保存的偏好', '另一窗口随后保存的偏好']);
-    expect(await preference.inputValue()).toBe('另一窗口随后保存的偏好');
+    await expect.poll(() => preference.inputValue()).toBe('另一窗口随后保存的偏好');
   } finally {
     await page.close();
   }
