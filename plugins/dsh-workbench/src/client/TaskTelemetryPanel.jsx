@@ -22,8 +22,9 @@ function taskTokenUsage(telemetry) {
   return { native: null, usage: native == null ? telemetry?.tokenUsage : null };
 }
 
-export function TaskTokenUsage({ handoff, onOpen }) {
+export function TaskTokenUsage({ handoff, onOpen, hideEmpty = false }) {
   const { native, usage } = taskTokenUsage(handoff.execution?.telemetry);
+  if (hideEmpty && !usage && !(native?.attemptCount > 0)) return null;
   return <section className="handoff-box" aria-label="本任务 Token 用量">
     <p><b>Token 用量</b> · {usage
       ? formatTokenUsage(usage, native !== null)
