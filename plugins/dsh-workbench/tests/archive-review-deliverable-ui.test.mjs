@@ -19,6 +19,8 @@ it('opens only the verified version of a restored deliverable and requires a fre
           sourceManifestDigest: 'c'.repeat(64), evidenceDigest: 'b'.repeat(64), evidenceReady: true,
           sourceEvidence: {
             sourceState: { status: 'pending_review' },
+            ...(id === 'A' ? { githubObservations: { repository: 'synthetic/review',
+              observations: [{ id: 'selected-release-a', metric: 'releases', capturedAt: '2026-12-08T09:00:00.000Z' }] } } : {}),
             review: { status: 'pending_review', risk: 'ordinary' },
             deliverables: [{ path, digest, status: 'verified' }],
           },
@@ -61,6 +63,10 @@ it('opens only the verified version of a restored deliverable and requires a fre
       .getByRole('button', { name: '按原任务编号回查' });
     await taskRow('合成任务 A').click();
     const detail = page.getByRole('region', { name: '原任务只读恢复详情' });
+    await detail.getByRole('heading', { name: '原交办采用的 GitHub 观察' }).waitFor();
+    await detail.getByText('synthetic/review', { exact: true }).waitFor();
+    await detail.getByText('selected-release-a', { exact: true }).waitFor();
+    expect(await detail.locator('time').getAttribute('datetime')).toBe('2026-12-08T09:00:00.000Z');
     await detail.getByRole('button', { name: '预览已核验成果 合成月报.csv' }).click();
     await detail.getByText('月份,金额', { exact: true }).waitFor();
     const explanation = detail.getByRole('textbox', { name: '本机处理理由' });
@@ -69,6 +75,7 @@ it('opens only the verified version of a restored deliverable and requires a fre
     await confirmed.check();
     await taskRow('合成任务 B').click();
     await detail.getByRole('heading', { name: '原任务只读详情：B' }).waitFor();
+    expect(await detail.getByRole('heading', { name: '原交办采用的 GitHub 观察' }).count()).toBe(0);
     expect(await explanation.inputValue()).toBe('');
     expect(await confirmed.isChecked()).toBe(false);
     expect(await detail.getByText('月份,金额', { exact: true }).count()).toBe(0);
