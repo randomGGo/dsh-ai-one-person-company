@@ -10,19 +10,23 @@ const GROUPS = [
 
 const sameGroup = (left, right, fields) => fields.every((field) => left[field] === right[field]);
 
-export function emptyProjectProgress(projectName) {
-  return { projectName, checkDate: null, lastProgressDate: null, lastProgressNote: '', businessStatus: 'normal', statusReason: '', updatedAt: null };
+export function projectProgressKey({ projectName, projectCardId }) {
+  return projectCardId ? `project-card:${projectCardId}` : `project:${projectName}`;
+}
+
+export function emptyProjectProgress(projectName, projectCardId) {
+  return { projectName, ...(projectCardId ? { projectCardId } : {}), checkDate: null, lastProgressDate: null, lastProgressNote: '', businessStatus: 'normal', statusReason: '', updatedAt: null };
 }
 
 export function sameProjectProgress(left, right) {
   if (!left || !right) return left === right;
-  return left.projectName === right.projectName && GROUPS.every((fields) => sameGroup(left, right, fields));
+  return projectProgressKey(left) === projectProgressKey(right) && GROUPS.every((fields) => sameGroup(left, right, fields));
 }
 
 export function projectProgressFact(progress) {
   if (!progress) return null;
   const today = localDateKey(new Date().toISOString());
-  return { projectName: progress.projectName, checkDate: progress.checkDate,
+  return { projectName: progress.projectName, ...(progress.projectCardId ? { projectCardId: progress.projectCardId } : {}), checkDate: progress.checkDate,
     checkDue: Boolean(progress.checkDate && today && progress.checkDate <= today),
     lastProgressDate: progress.lastProgressDate, lastProgressNote: progress.lastProgressNote,
     businessStatus: progress.businessStatus, statusReason: progress.statusReason };

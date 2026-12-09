@@ -4,7 +4,7 @@ export function assertOperatingSchemaReadyForLiveUpdate(db) {
   const names = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index')").all().map(row => row.name));
   const required = [
     'workbench_github_release_changes', 'workbench_github_upgrade_tasks',
-    'workbench_operating_projects', 'workbench_operating_capabilities', 'workbench_operating_capability_history',
+    'workbench_operating_projects', 'workbench_operating_project_progress', 'workbench_operating_capabilities', 'workbench_operating_capability_history',
     'workbench_operating_preferences', 'workbench_operating_team', 'workbench_attention_visibility', 'workbench_archive_recovery_policy',
     'workbench_github_project_bindings', 'workbench_github_project_observations',
     'workbench_project_douyin_settings', 'workbench_project_douyin_accounts',

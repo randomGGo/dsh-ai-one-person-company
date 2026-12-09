@@ -60,7 +60,7 @@ import { DouyinHandoffEvidence } from './DouyinHandoffEvidence.jsx';
 import { ArchiveMaintenancePanel as ArchiveMaintenanceProposalPanel } from './ArchiveMaintenancePanel.jsx';
 import { CeoControlledPatrolSection } from './CeoControlledPatrolPanel.jsx';
 import { readWithDeadline } from './workspace-read.mjs';
-import { emptyProjectProgress, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
+import { emptyProjectProgress, projectProgressKey, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
 import { digestReviewResultInBrowser } from '../shared/review-result-binding.mjs';
 import { AssignmentArchive, AssignmentGoal, AssignmentTasks } from './AssignmentDesk.jsx';
 import { ArchivePersonalIntake } from './ArchivePersonalIntake.jsx';
@@ -1552,17 +1552,22 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     await run(async () => {
       try {
         let current;
+        const key = projectProgressKey(input);
         if (checking) {
           const latest = await readWithDeadline(readVisibleWorkspace);
           if (!Array.isArray(latest?.cards) || !Array.isArray(latest.projectProgress)) throw new Error('project-progress-unavailable');
-          if (!latest.cards.some((card) => card.projectName === input.projectName)) {
+          const registered = Array.isArray(latest.registeredProjectCardIds) ? new Set(latest.registeredProjectCardIds) : null;
+          const card = latest.cards.find(card => input.projectCardId
+            ? card.id === input.projectCardId && (!registered || registered.has(card.id))
+            : card.projectName === input.projectName && !registered?.has(card.id));
+          if (!card?.projectName) {
             result = { status: 'unavailable' };
             return;
           }
-          current = latest.projectProgress.find((record) => record.projectName === input.projectName) ?? emptyProjectProgress(input.projectName);
+          current = latest.projectProgress.find(record => projectProgressKey(record) === key) ?? emptyProjectProgress(card.projectName, input.projectCardId);
         } else {
           current = await readWithDeadline(() => adapter.saveProjectProgress(input));
-          if (current?.projectName !== input.projectName || !current.updatedAt) {
+          if (!current?.updatedAt || projectProgressKey(current) !== key) {
             result = { status: 'unknown' };
             return;
           }
@@ -1571,7 +1576,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         const saved = !conflicts.length && sameProjectProgress(current, draft);
         if (checking || saved) {
           setWorkspace((old) => {
-            const progress = (old.projectProgress ?? []).filter((item) => item.projectName !== current.projectName);
+            const progress = (old.projectProgress ?? []).filter(item => projectProgressKey(item) !== key);
             if (current.updatedAt) progress.push(current);
             return { ...old, projectProgress: progress.sort((a, b) => a.projectName.localeCompare(b.projectName)) };
           });
@@ -5317,7 +5322,10 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {projectOverviewVisited && <div ref={overviewProjectPane} className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
           adapter={adapter} githubUpgradeRevision={githubUpgradeRevision} operatingFocus={operatingFocus}
           onOperatingFocusHandled={() => setOperatingFocus(null)}
-          onOperatingProjectSaved={({ card }) => setWorkspace(current => ({ ...current, cards: [...current.cards.filter(item => item.id !== card.id), card] }))}
+          onOperatingProjectSaved={({ card }) => setWorkspace(current => ({ ...current,
+            cards: [...current.cards.filter(item => item.id !== card.id), card],
+            registeredProjectCardIds: [...new Set([...(current.registeredProjectCardIds ?? []), card.id])],
+          }))}
           onOperatingHandoff={openOperatingHandoff}
           renderOperatingProject={({ card, profile, builtinGitHub, refreshCapabilities }) => <>
             <ProjectSourceAttention adapter={adapter} items={operatingAttention.filter(issue => issue.cardId === card.id)}
@@ -5338,7 +5346,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           </>}
           cards={workspace.cards} starterCardIds={starterCardIds} agents={cardAgentRoster} handoffs={overviewHandoffs} busy={busy} onSelectCard={openCardDetails} onViewHandoff={viewOverviewHandoff}
           displayGoals={attributionGoals}
-          projectProgress={workspace.projectProgress} onSaveProjectProgress={saveProjectProgress} onProjectProgressDraftDirtyChange={setProjectProgressDraftDirty}
+          projectProgress={workspace.projectProgress} registeredProjectCardIds={workspace.registeredProjectCardIds} onSaveProjectProgress={saveProjectProgress} onProjectProgressDraftDirtyChange={setProjectProgressDraftDirty}
           cycleViews={projectCycleViews} onCycleViewChange={(key, changes) => setProjectCycleViews(old => ({
             ...old, [key]: { ...old[key], ...changes },
           }))}

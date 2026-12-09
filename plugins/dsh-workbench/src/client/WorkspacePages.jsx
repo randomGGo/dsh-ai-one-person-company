@@ -18,7 +18,7 @@ import { groupCardsByProject, groupCardsByLabel, indexOverviewHandoffsByCard, op
 import { canAssignCardAgent, cardSelectionContexts, cardsForSearch, completedTaskSummaryExcerpt, createTodoSearchMatcher, describeCardAssignee, describeTodoActivity, filterTodoGroups, matchesTaskNumber, parseTaskNumberQuery, pendingUserDecisionRequests, pendingWorkflowDecisions, recentTodoTasks, RECENT_TODO_LIMIT, rootHandoffForWorkflowDecision, TASK_GROUPS, taskDisplayStatus, taskGoalPreview, taskGoalText, taskSearchMatchExcerpt, tasksForGroups, todoActionMatchesTask, todoFollowUpIds, workflowDecisionAppliesToTask } from './workspace-navigation.mjs';
 import { currentDailyFollowUp, dailyReportDates, dailyReportEvents } from './daily-report.mjs';
 import { formatLocalDateTime, localDateKey } from '../shared/local-dates.mjs';
-import { emptyProjectProgress, PROJECT_BUSINESS_STATUS_LABELS, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
+import { emptyProjectProgress, PROJECT_BUSINESS_STATUS_LABELS, projectProgressKey, reviewProjectProgressEdit, sameProjectProgress } from '../shared/project-progress.mjs';
 import { digestReviewResultInBrowser } from '../shared/review-result-binding.mjs';
 import { displayCardDescription } from '../shared/default-organization.mjs';
 import { EXECUTION_PERMISSION_SIDE_EFFECTS, EXECUTION_PERMISSION_TOOLS, isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
@@ -234,10 +234,10 @@ function OverviewTaskReturnNotice({ task, cards, handoffs, displayGoals, busy, e
   </section>;
 }
 
-export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus, onOperatingFocusHandled, onOperatingProjectSaved, onOperatingHandoff, renderOperatingProject, cards, starterCardIds, agents, handoffs, displayGoals, projectProgress = [], activeWorkflowByTask, completedDeliveryByTask,
+export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus, onOperatingFocusHandled, onOperatingProjectSaved, onOperatingHandoff, renderOperatingProject, cards, starterCardIds, agents, handoffs, displayGoals, projectProgress = [], registeredProjectCardIds, activeWorkflowByTask, completedDeliveryByTask,
   pendingDeliveryAcceptances = EMPTY_TODO_RECORDS, reviewRequests = EMPTY_TODO_RECORDS, busy, onSelectCard, onViewHandoff, onSaveProjectProgress, onProjectProgressDraftDirtyChange = () => {},
   cycleViews = {}, onCycleViewChange, executionStatus, statusForTask = taskDisplayStatus, formatDate, query, onQueryChange, readFeedback, returnedTask, onDismissReturnedTask }) {
-  const [editingProjectName, setEditingProjectName] = useState(null);
+  const [editingProjectKey, setEditingProjectKey] = useState(null);
   const [confirmProjectDiscard, setConfirmProjectDiscard] = useState(false);
   const searchInput = useRef(null);
   const projectRoot = useRef(null);
@@ -263,7 +263,7 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
   const saveControl = useRef(null);
   const recoveryControl = useRef(null);
   const moveToRecovery = useRef(false);
-  useEffect(() => { if (editingProjectName) projectEditorFirst.current?.focus(); }, [editingProjectName]);
+  useEffect(() => { if (editingProjectKey) projectEditorFirst.current?.focus(); }, [editingProjectKey]);
   useEffect(() => { if (confirmProjectDiscard) projectDiscardContinue.current?.focus(); }, [confirmProjectDiscard]);
   const [projectDraft, setProjectDraft] = useState(null);
   const [projectBaseline, setProjectBaseline] = useState(null);
@@ -279,13 +279,14 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
   const today = useLocalToday();
   const handoffByCard = useMemo(() => indexOverviewHandoffsByCard(handoffs, statusForTask), [handoffs, statusForTask]);
   const cardContexts = useMemo(() => cardSelectionContexts(cards), [cards]);
-  const anchors = useMemo(() => new Set(operating.profiles.filter(item => item.registered).map(item => item.cardId)), [operating.profiles]);
+  const anchors = useMemo(() => new Set(registeredProjectCardIds ?? operating.profiles.filter(item => item.registered).map(item => item.cardId)),
+    [registeredProjectCardIds, operating.profiles]);
   const projects = useMemo(() => groupCardsByProject(cards, agents, handoffs, statusForTask, anchors), [cards, agents, handoffs, statusForTask, anchors]);
   const userReviewIds = useMemo(() => new Set(reviewRequests.filter(review => review.status === 'pending_user' && review.resultBinding !== 'stale')
     .map(review => review.handoffId)), [reviewRequests]);
   const activityEvidence = useMemo(() => ({ activeWorkflowByTask, completedDeliveryByTask, deliveriesByTask: groupPendingDeliveries(pendingDeliveryAcceptances) }),
     [activeWorkflowByTask, completedDeliveryByTask, pendingDeliveryAcceptances]);
-  const progressByName = new Map(projectProgress.map((item) => [item.projectName, item]));
+  const progressByProject = new Map(projectProgress.map(item => [projectProgressKey(item), item]));
   const searching = Boolean(query.trim());
   const matchingCards = searching ? cardsForSearch(cards, agents, query) : cards;
   const matchingIds = searching ? new Set(matchingCards.map(card => card.id)) : null;
@@ -303,11 +304,11 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
     ? `匹配 ${projectCount} 个项目 · ${matchingCards.length} 张卡片${unassignedCount ? `（${unassignedCount} 张未归属）` : ''}`
     : `${projectCount} 个项目${unassignedCount ? ` · ${unassignedCount} 张未归属卡片` : ''}`;
   const projectDraftDirty = !sameProjectProgress(projectDraft, projectBaseline);
-  const startProjectEdit = (projectName) => {
-    if (editingProjectName && projectDraftDirty) return;
+  const startProjectEdit = (project) => {
+    if (editingProjectKey && projectDraftDirty) return;
     projectEditorOrigin.current = globalThis.document?.activeElement;
-    const baseline = progressByName.get(projectName) ?? emptyProjectProgress(projectName);
-    setEditingProjectName(projectName);
+    const baseline = progressByProject.get(project.key) ?? emptyProjectProgress(project.name, project.anchorCardId);
+    setEditingProjectKey(project.key);
     setProjectBaseline(baseline);
     setProjectDraft({ ...baseline });
     setProjectSave(null);
@@ -321,7 +322,7 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
     onProjectProgressDraftDirtyChange(!sameProjectProgress(next, projectBaseline));
   };
   const closeProjectEdit = () => {
-    setEditingProjectName(null);
+    setEditingProjectKey(null);
     setProjectDraft(null);
     setProjectBaseline(null);
     setProjectSave(null);
@@ -346,6 +347,7 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
   const saveProjectEdit = async (checking = false) => {
     const input = (saveStatus === 'rejected' ? null : projectSave?.input) ?? {
       projectName: projectDraft.projectName,
+      ...(projectDraft.projectCardId ? { projectCardId: projectDraft.projectCardId } : {}),
       checkDate: projectDraft.checkDate,
       lastProgressDate: projectDraft.lastProgressDate,
       lastProgressNote: (projectDraft.lastProgressNote ?? '').trim(),
@@ -380,7 +382,7 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
     {returnedTask && <OverviewTaskReturnNotice task={returnedTask} cards={cards} handoffs={handoffs} displayGoals={displayGoals} busy={busy} executionStatus={executionStatus}
       onViewHandoff={onViewHandoff} onDismiss={onDismissReturnedTask} searchInput={searchInput}
       readNotice={readFromReturnNotice ? readFeedback.content : null} />}
-    {editingProjectName && <section className="project-progress-editor" aria-label="编辑项目进展" onKeyDown={(event) => {
+    {editingProjectKey && <section className="project-progress-editor" aria-label="编辑项目进展" onKeyDown={(event) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || busy
         || event.target.closest('select')) return;
       event.preventDefault();
@@ -388,7 +390,7 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
       if (confirmProjectDiscard) continueProjectEdit();
       else cancelProjectEdit();
     }}>
-      <header><div><p className="eyebrow">项目记录</p><h3>{editingProjectName}</h3></div><div className="project-progress-actions"><button ref={saveControl} className="button button-primary" disabled={locked || confirmProjectDiscard || !projectDraftDirty} type="button" onClick={() => { void saveProjectEdit(); }}>保存记录</button><button className="button" disabled={busy} type="button" aria-expanded={confirmProjectDiscard} onClick={confirmProjectDiscard ? continueProjectEdit : cancelProjectEdit}>取消编辑</button></div></header>
+      <header><div><p className="eyebrow">项目记录</p><h3>{projects.find(project => project.key === editingProjectKey)?.name ?? projectDraft.projectName}</h3></div><div className="project-progress-actions"><button ref={saveControl} className="button button-primary" disabled={locked || confirmProjectDiscard || !projectDraftDirty} type="button" onClick={() => { void saveProjectEdit(); }}>保存记录</button><button className="button" disabled={busy} type="button" aria-expanded={confirmProjectDiscard} onClick={confirmProjectDiscard ? continueProjectEdit : cancelProjectEdit}>取消编辑</button></div></header>
       {projectSave && <div className="notice project-progress-save-feedback">
         <p role="status">{{ saving: '正在保存项目记录…', checking: '正在读取此项目的当前进展…',
           unknown: '保存结果待核对，草稿已保留。', conflict: '此项目已有更新。本次未保存，草稿已保留。',
@@ -430,12 +432,14 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
       const operatingCard = operatingProjectCard(project);
       const profile = operating.profiles.find(item => item.cardId === operatingCard?.id);
       const builtinGitHub = operatingCard?.id === 'dsh-workbench-default-card-v1-workbench';
-      const duplicateName = projects.some(item => item !== project && item.name === project.name);
+      const progress = progressByProject.get(project.key);
+      const showProjectId = project.anchorCardId && projects.some(item => item !== project && item.name === project.name);
       return <section className="overview-project" data-operating-card={operatingCard?.id} key={project.key ?? 'unassigned'}>
         <header><div><h3 tabIndex={-1}>{project.name ?? '未归属项目（卡片未填写归属）'}</h3><small>{visibleCards.length < project.cards.length
-          ? `匹配 ${visibleCards.length} / 共 ${project.cards.length} 张卡片` : `${project.cards.length} 张卡片`}</small></div>
+          ? `匹配 ${visibleCards.length} / 共 ${project.cards.length} 张卡片` : `${project.cards.length} 张卡片`}</small>
+          {showProjectId && <small> · 编号 {project.anchorCardId}</small>}</div>
       </header>
-      {project.name !== null && !duplicateName && <ProjectProgressSummary projectName={project.name} today={today} progress={progressByName.get(project.name)} editing={editingProjectName === project.name} editBlocked={Boolean(editingProjectName && projectDraftDirty && editingProjectName !== project.name)} busy={busy} onEdit={() => startProjectEdit(project.name)} />}
+      {project.name !== null && (registeredProjectCardIds || !operating.loading) && <ProjectProgressSummary projectName={project.name} today={today} progress={progress} editing={editingProjectKey === project.key} editBlocked={Boolean(editingProjectKey && projectDraftDirty && editingProjectKey !== project.key)} busy={busy} onEdit={() => startProjectEdit(project)} />}
       {project.name !== null && <ProjectBrief project={project} activityEvidence={activityEvidence} displayGoals={displayGoals}
         statusForTask={statusForTask} userReviewIds={userReviewIds} formatDate={formatDate} busy={busy} onViewHandoff={onViewHandoff} />}
       {project.name !== null && <ProjectCapabilityControls adapter={adapter} card={operatingCard} profile={profile} builtinGitHub={builtinGitHub}
@@ -460,7 +464,7 @@ export function ProjectOverview({ adapter, githubUpgradeRevision, operatingFocus
         })}
         {Object.values(project.counts).every((count) => count === 0) && <small>暂无交办</small>}
       </div>
-      {project.name !== null && <ProjectCycleView project={project} today={today} progress={progressByName.get(project.name)} displayGoals={displayGoals}
+      {project.name !== null && <ProjectCycleView project={project} today={today} progress={progress} displayGoals={displayGoals}
         view={cycleViews[project.key]} cardContexts={cardContexts} filteredCards={visibleCards.length < project.cards.length} activityEvidence={activityEvidence}
         onViewChange={changes => onCycleViewChange(project.key, changes)}
         readFeedback={project === feedbackProject && readFeedback.source === 'project' ? readFeedback : null}

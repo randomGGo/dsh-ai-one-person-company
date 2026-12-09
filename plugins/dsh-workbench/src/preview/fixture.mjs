@@ -7,7 +7,7 @@ import { SyntheticReadBroker } from '../shared/synthetic-read-grant.mjs';
 import { SyntheticOfflineTrialService } from '../host/synthetic-offline-trial.mjs';
 import { digestReviewResultInBrowser } from '../shared/review-result-binding.mjs';
 import { normalizeLongTermModelContractDraft, longTermModelContractContentDigest, LONG_TERM_MODEL_CONTRACT_DIGEST_VERSION } from '../shared/long-term-model-contract.mjs';
-import { mergeProjectProgress } from '../shared/project-progress.mjs';
+import { emptyProjectProgress, mergeProjectProgress, projectProgressKey, sameProjectProgress } from '../shared/project-progress.mjs';
 import {
   SYNTHETIC_ARCHIVE_BASELINE,
   SYNTHETIC_ARCHIVE_BASELINE_SHA256,
@@ -363,17 +363,19 @@ export function createFixtureAdapter({ firstRun = false } = {}) {
       throw new Error('预览不执行签名验真；独立复核凭证只能由 Host 验签');
     },
     async saveProjectProgress(input) {
-      if (typeof input.projectName !== 'string' || !input.projectName.trim() || !workspace.cards.some((card) => card.projectName === input.projectName)) throw new Error('project-not-found');
+      const card = workspace.cards.find(card => input.projectCardId ? card.id === input.projectCardId : card.projectName === input.projectName);
+      if (!card?.projectName) throw new Error('project-not-found');
+      const key = projectProgressKey(input);
       for (const [field, value] of [['checkDate', input.checkDate], ['lastProgressDate', input.lastProgressDate]]) {
         if (value != null && !validFixtureDate(value)) throw new Error('invalid-' + field);
       }
       const desired = { checkDate: input.checkDate, lastProgressDate: input.lastProgressDate, lastProgressNote: input.lastProgressDate ? input.lastProgressNote.trim() : '', businessStatus: input.businessStatus, statusReason: input.businessStatus !== 'normal' ? input.statusReason.trim() : '' };
-      const existing = workspace.projectProgress.find((item) => item.projectName === input.projectName);
-      const current = existing ?? { projectName: input.projectName, checkDate: null, lastProgressDate: null, lastProgressNote: '', businessStatus: 'normal', statusReason: '' };
-      const values = input.baseline ? mergeProjectProgress(input.baseline, current, desired) : desired;
-      if (input.baseline && existing && ['checkDate', 'lastProgressDate', 'lastProgressNote', 'businessStatus', 'statusReason'].every((field) => values[field] === current[field])) return structuredClone(existing);
-      const saved = { projectName: input.projectName, ...values, updatedAt: new Date().toISOString() };
-      workspace.projectProgress = [...workspace.projectProgress.filter((item) => item.projectName !== saved.projectName), saved];
+      const existing = workspace.projectProgress.find(item => projectProgressKey(item) === key);
+      const current = existing ? { ...existing, projectName: card.projectName } : emptyProjectProgress(card.projectName, input.projectCardId);
+      const values = input.baseline ? mergeProjectProgress(input.baseline, current, desired) : { ...current, ...desired };
+      if (existing && sameProjectProgress(current, values)) return structuredClone(current);
+      const saved = { ...values, updatedAt: new Date().toISOString() };
+      workspace.projectProgress = [...workspace.projectProgress.filter(item => projectProgressKey(item) !== key), saved];
       return structuredClone(saved);
     },
     async getCard(id) { return structuredClone(workspace.cards.find((card) => card.id === id) ?? null); },
