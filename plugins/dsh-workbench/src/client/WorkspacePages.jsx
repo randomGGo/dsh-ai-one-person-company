@@ -2993,6 +2993,7 @@ function TaskList({ items, cards, displayGoals, busy, onView, executionStatus, f
     const timeId = `${listId}-${index}-time`;
     const matchId = `${listId}-${index}-match`;
     const resultMatchId = `${listId}-${index}-result-match`;
+    const showRowStatus = readGroup !== 'failed' || activity?.label !== '执行失败';
     const descriptionId = [statusId, activity?.acceptanceLabel && acceptanceId, activity?.reason && reasonId,
       activity?.next && nextId, activity?.responsible && responsibleId,
       goalExcerpt && matchId, resultExcerpt && resultMatchId, contextId, timeId].filter(Boolean).join(' ');
@@ -3003,7 +3004,7 @@ function TaskList({ items, cards, displayGoals, busy, onView, executionStatus, f
     const workflowChildren = workflowChildrenByParent?.get(item.id) ?? [];
     return <React.Fragment key={item.id}><article className={`workspace-task-row is-${activity?.displayStatus ?? item.execution?.status ?? 'unknown'}${activity?.waiting ? ' is-waiting' : ''}`} tabIndex={activity ? -1 : undefined}
       aria-labelledby={titleId} aria-describedby={descriptionId} aria-current={item.id === activeTaskId ? "true" : undefined}>
-      <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} className="workspace-task-status">{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span id={contextId}>{cardLabel}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}{numberLabel && <span aria-hidden="true"> · {numberLabel}</span>}</span>
+      <div className="workspace-task-copy"><div className="workspace-task-title"><b id={titleId}>{goal}</b><span id={statusId} hidden={!showRowStatus} className={showRowStatus ? 'workspace-task-status' : undefined}>{activity?.label ?? executionStatus(item.execution?.status, item)}</span></div><span id={contextId}>{cardLabel}{(card?.projectName || item.snapshot?.card?.projectName) ? ` · ${card?.projectName || item.snapshot.card.projectName}` : ''}{item.snapshot?.agent?.name ? ` · ${item.snapshot.agent.name}` : ''}{numberLabel && <span aria-hidden="true"> · {numberLabel}</span>}</span>
         {goalExcerpt && <small id={matchId} className="task-result-preview">目标匹配：{goalExcerpt}</small>}
         {activity?.acceptanceLabel && <small id={acceptanceId}>验收 · {activity.acceptanceLabel}</small>}
         {activity ? <TaskResultPreview id={resultMatchId} summary={result?.summary} matchExcerpt={resultExcerpt} coordinator={workflowFollowUp} />

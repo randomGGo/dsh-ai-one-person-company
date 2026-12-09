@@ -5813,10 +5813,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               {parallelWorkflowActivity.reason && <> · {parallelWorkflowActivity.reason}</>}
             </p>}
             {selectedTaskFailure?.lastConfirmed && <p>最后确认 · {selectedTaskFailure.lastConfirmed}</p>}
-            {selectedTaskFailure && <>
-              <p>{selectedTaskFailure.recoveryCondition}</p>
-              <p>{selectedTaskResult ? '原任务已有成果，可打开核对。' : '任务记录暂未登记成果，先核对原任务记录及会话凭证。'}</p>
-            </>}
+            {selectedTaskFailure && <p>{selectedTaskFailure.recoveryCondition}</p>}
             {selectedTaskReviewSummary && <p>验收 · {selectedTaskReviewSummary}</p>}
             {selectedTask.snapshot?.agent?.name && <p>{selectedQuestion ? '回答人' : selectedTask.snapshot.temporaryAssignment ? '本次临时执行者'
               : selectedWorkflow.activeStep || pendingWorkflowDeliveries.length || hasWorkflowReceipt ? '协调 Agent' : '负责 Agent'}
@@ -5858,16 +5855,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </section>}
         {todoTaskHeading && selectedTask && !selectedTask.githubUpgradeStatus && (selectedCeoTarget && typeof adapter.getCeoGoalPlan === 'function'
           ? <CeoTaskTokenUsage key={selectedTask.id} adapter={adapter} targetId={selectedCeoTarget.id} handoffId={selectedTask.id} />
-          : <TaskTokenUsage handoff={selectedTask} onOpen={event => focusTaskShortcut('telemetry', event.currentTarget)} />)}
+          : <TaskTokenUsage handoff={selectedTask} hideEmpty={Boolean(selectedTaskFailure)} onOpen={event => focusTaskShortcut('telemetry', event.currentTarget)} />)}
         {selectedQueryConversation}
         {(showEvidenceShortcut || otherHistoryCount > 0) && <nav className="task-history-shortcut" aria-label="任务详情快捷入口">
           {showEvidenceShortcut && <button className="button" type="button"
             onClick={(event) => focusTaskShortcut('evidence', event.currentTarget)}>
-            {selectedAttribution || selectedWorkflow?.activity || selectedWorkflow?.activeStep ? '任务资料与记录' : '成果与验收'}</button>}
-          {otherHistoryCount > 0 && <button className="button" type="button" onClick={(event) => {
+            {selectedTaskFailure || selectedAttribution || selectedWorkflow?.activity || selectedWorkflow?.activeStep ? '任务资料与记录' : '成果与验收'}</button>}
+          {otherHistoryCount > 0 && <button className="button" type="button" aria-expanded={taskHistoryExpanded} onClick={(event) => {
             taskSectionOrigins.current.history = event.currentTarget;
             setTaskHistoryExpanded(true);
-            revealTaskControl(taskHistoryToggleRef.current, detailRef.current, 'start');
+            requestAnimationFrame(() => revealTaskControl(taskHistoryToggleRef.current, detailRef.current, 'start'));
           }}>
             查看{historyLabel}（{otherHistoryCount} 条）
           </button>}
@@ -6075,9 +6072,12 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
               && (!detailMissing || (item.execution?.sessionId && item.execution?.requestId
                 && !workspace.unreadableHandoffs.some(({ handoffId }) => handoffId === item.id)));
             return <React.Fragment key={item.id}>
-            {showHistoryControls && <div className="task-history-actions">
+            {showHistoryControls && (!selectedTaskFailure || taskHistoryExpanded) && <div className="task-history-actions">
               <button ref={taskHistoryToggleRef} className="button" type="button" aria-expanded={taskHistoryExpanded}
-                onClick={() => setTaskHistoryExpanded(expanded => !expanded)}>
+                onClick={() => {
+                  setTaskHistoryExpanded(!taskHistoryExpanded);
+                  if (selectedTaskFailure && taskHistoryExpanded) returnFromTaskSection('history');
+                }}>
                 {taskHistoryExpanded ? '收起' : '展开'}{historyLabel}（{otherHistoryCount} 条）
               </button>
               {taskHistoryExpanded && <button className="button" type="button" onClick={() => {

@@ -317,6 +317,7 @@ it('opens the requested evidence from Todo and returns to its original control',
           diagnostic: { reasonKind: 'error', internalNativeError: 'native-text-model-route-not-authorized' },
         } } : item);
         return { ...state, handoffs: [...handoffs, task(permissionId, '合成权限核对', { status: 'pending' }),
+          task('synthetic-failed-rate-limit', '合成限流后的原任务', { status: 'failed', diagnostic: { reasonKind: 'error', code: 'RATE_LIMIT' } }),
           interrupted, { ...question, cardId: null, snapshot: { ...question.snapshot, card: null, purpose: 'query' } }],
           executionPermissionRequests: [{ id: 'synthetic-permission', handoffId: permissionId,
             status: 'recorded_unverified', createdAt: '2026-11-24T00:00:00Z' }] };
@@ -385,6 +386,23 @@ it('opens the requested evidence from Todo and returns to its original control',
       await opener.and(page.locator(':focus')).waitFor();
     }
     const progress = page.getByRole('region', { name: '当前任务进展', exact: true });
+    const rateLimitRow = results.locator('.todo-failed .workspace-task-row').filter({ hasText: '合成限流后的原任务' });
+    expect(await rateLimitRow.getByText('执行失败', { exact: true }).isVisible()).toBe(false);
+    await rateLimitRow.getByText(/等待频率限制解除/u).waitFor();
+    const rateLimitOpener = rateLimitRow.getByRole('button', { name: '查看任务：合成限流后的原任务', exact: true });
+    await rateLimitOpener.press('Enter');
+    await progress.getByText(/等待频率限制解除/u).waitFor();
+    await progress.getByRole('button', { name: '查看故障记录', exact: true }).waitFor();
+    expect(await page.getByRole('region', { name: '本任务 Token 用量', exact: true }).count()).toBe(0);
+    expect(await progress.getByText(/暂未登记成果/u).count()).toBe(0);
+    expect(await page.getByRole('button', { name: /^展开同卡交办记录/u }).count()).toBe(0);
+    const showHistory = page.getByRole('button', { name: /^查看同卡交办记录/u });
+    await showHistory.press('Enter');
+    const closeHistory = page.getByRole('button', { name: /^收起同卡交办记录/u }).and(page.locator(':focus'));
+    await closeHistory.press('Enter');
+    await showHistory.and(page.locator(':focus')).waitFor();
+    await page.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+    await rateLimitOpener.and(page.locator(':focus')).waitFor();
     for (const [openerLabel, shortcutLabel, returnLabel] of [
       ['查看任务：检查播放量变化', '查看故障记录', '从故障记录回到任务概况'],
       ['查看暂停队列：继续已批准的队列任务', '查看暂停记录', '从恢复记录回到任务概况'],

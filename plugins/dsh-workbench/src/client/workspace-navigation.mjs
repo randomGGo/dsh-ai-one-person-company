@@ -288,7 +288,7 @@ const executionActions = {
   starting: ['正在启动', '等待 Host 确认启动结果'],
   running: ['正在执行', '查看任务进度'],
   interrupted: ['中断，结果待核对', '核对原会话和已保存结果后再决定是否续作', '你'],
-  failed: ['执行失败', '打开任务排查失败原因', '你'],
+  failed: ['执行失败', null, '你'],
 };
 
 const observedQueueActions = {
@@ -444,7 +444,8 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
   const responsible = action[2] ?? (['starting', 'running'].includes(execution.status)
     ? handoff.snapshot?.agent?.name ?? '执行者' : undefined);
   const failure = summarizeTaskFailure(execution);
-  return describe(action, { reason: paused ? taskQueuePauseReason(execution) : failure?.step ?? null, waiting: paused || interrupted, responsible,
+  const failureAction = failure?.category === 'rate-limit' && execution.status === 'failed' ? [action[0], failure.recoveryCondition, action[2]] : action;
+  return describe(failureAction, { reason: paused ? taskQueuePauseReason(execution) : failure?.step ?? null, waiting: paused || interrupted, responsible,
     nextAction: paused ? taskAction('查看暂停队列') : interrupted ? taskAction('核对原会话', 'recovery') : undefined });
 }
 

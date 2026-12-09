@@ -229,6 +229,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
           const focus = await accessibility.send('Runtime.evaluate', { expression: 'document.activeElement' });
           const tree = await accessibility.send('Accessibility.getPartialAXTree', { objectId: focus.result.objectId, fetchRelatives: false });
           expect(tree.nodes[0].role.value).toBe('button');
+          expect(tree.nodes[0].description.value).toContain('执行失败');
           expect(tree.nodes[0].description.value).toContain('模型请求（触发频率限制）');
           expect(tree.nodes[0].description.value).toContain('接下来由 你 处理');
         } finally {
@@ -243,6 +244,8 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         const detail = page.locator('.todo-task-deck > .detail-panel');
         expect(await back.count()).toBe(1);
         await expect.poll(() => detail.evaluate(el => el.scrollTop === 0 && document.activeElement === el.querySelector('.todo-task-heading'))).toBe(true);
+        await detail.getByRole('button', { name: '查看故障记录', exact: true }).press('Enter');
+        await detail.getByRole('region', { name: '执行问题摘要' }).and(page.locator(':focus')).waitFor();
         const deepScroll = await detail.evaluate(el => {
           el.scrollTop = el.scrollHeight;
           return { position: el.scrollTop, max: el.scrollHeight - el.clientHeight };
