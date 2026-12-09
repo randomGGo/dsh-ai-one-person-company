@@ -8,6 +8,7 @@ import { taskIsHidden } from '../task-archive.mjs';
 import { CAPABILITY_VERSIONS } from '../../shared/operations-workspace.mjs';
 import { validateAgentPreset } from '../../shared/agent-preset.mjs';
 import { validAgentTemplateSource } from '../../shared/agent-profile.mjs';
+import { stableJsonString } from '../../shared/stable-json.mjs';
 import { applyOperatingObservationRecord, operatingObservationRecordIdentity, readOperatingObservationRecords } from './operating-recovery-observations.mjs';
 
 const SCOPE_TYPES = Object.freeze({
@@ -455,6 +456,18 @@ export class WorkbenchRecoveryAdapter {
       source_created_at TEXT NOT NULL,
       imported_at TEXT NOT NULL,
       PRIMARY KEY(recovered_into_binding_id,source_binding_id,source_manifest_digest,agent_id,source_version_id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS workbench_archive_recovery_conflicts (
+      binding_id TEXT NOT NULL,
+      conflict_id TEXT NOT NULL CHECK(length(conflict_id)=64),
+      source_manifest_digest TEXT NOT NULL CHECK(length(source_manifest_digest)=64),
+      type TEXT NOT NULL,
+      record_id TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      record_json TEXT NOT NULL,
+      imported_at TEXT NOT NULL,
+      PRIMARY KEY(binding_id,conflict_id)
     ) STRICT;`);
     if (!tableColumns(store.db, 'workbench_archive_recovery_pending_tasks').includes('source_evidence_json')) {
       store.db.exec("ALTER TABLE workbench_archive_recovery_pending_tasks ADD COLUMN source_evidence_json TEXT NOT NULL DEFAULT '{}' ");
@@ -1005,6 +1018,36 @@ export class WorkbenchRecoveryAdapter {
     return Number(inserted.changes) > 0;
   }
 
+  rememberRecoveryConflicts(bindingId, sourceManifestDigest, conflicts) {
+    const insert = this.store.db.prepare(`INSERT INTO workbench_archive_recovery_conflicts
+      (binding_id,conflict_id,source_manifest_digest,type,record_id,updated_at,reason,record_json,imported_at)
+      VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(binding_id,conflict_id) DO NOTHING`);
+    return this.store.transaction(() => conflicts.map(({ type, id, updatedAt, reason, value, relativePath }) => {
+      const summary = { type, id, updatedAt, reason };
+      if (['task:pending-checkpoint', 'task:recovery-evidence', 'task:github-upgrade', 'agent:instruction-draft'].includes(type)) return summary;
+      const incoming = { type, id, updatedAt, value, relativePath };
+      if (!Object.values(SCOPE_TYPES).some(types => types.includes(type)) || id.length > 500
+        || (relativePath !== undefined && !safeRelativeReference(relativePath)) || hasCredentialSignal(incoming)) return summary;
+      const recordJson = stableJsonString(incoming);
+      const conflictId = sha256(recordJson);
+      const explanation = typeof reason === 'string' && !hasCredentialSignal(reason) && reason.trim()
+        ? reason.slice(0, 500) : '本机记录已保留，需要核对传入版本';
+      insert.run(bindingId, conflictId, sourceManifestDigest, type, id, updatedAt, explanation, recordJson, new Date().toISOString());
+      return { ...summary, reason: explanation, conflictId };
+    }));
+  }
+
+  readSavedRecoveryConflict(bindingId, conflictId) {
+    if (!DIGEST.test(conflictId ?? '')) throw new Error('archive-recovery-conflict-invalid');
+    const row = this.store.db.prepare(`SELECT type,record_id,record_json FROM workbench_archive_recovery_conflicts
+      WHERE binding_id=? AND conflict_id=?`).get(bindingId, conflictId);
+    if (!row) throw new Error('archive-recovery-conflict-missing');
+    const scope = Object.keys(SCOPE_TYPES).find(key => SCOPE_TYPES[key].includes(row.type));
+    const local = scope && this.listRecordsSync([scope]).find(item => item.type === row.type && item.id === row.record_id);
+    const format = value => JSON.stringify(value, null, 2).slice(0, 12_000);
+    return { preview: format(JSON.parse(row.record_json)), localPreview: local ? format(local) : null };
+  }
+
   listRecoveryEvidence(recoveredIntoBindingId) {
     if (typeof recoveredIntoBindingId !== 'string' || !recoveredIntoBindingId || recoveredIntoBindingId.length > 150) throw new Error('recovery-binding-invalid');
     const { db } = this.store;
@@ -1020,6 +1063,9 @@ export class WorkbenchRecoveryAdapter {
       });
     return {
       tasks,
+      conflicts: db.prepare(`SELECT type,record_id AS id,updated_at AS updatedAt,reason,conflict_id AS conflictId,
+        source_manifest_digest AS sourceManifestDigest FROM workbench_archive_recovery_conflicts
+        WHERE binding_id=? ORDER BY imported_at DESC,conflict_id`).all(recoveredIntoBindingId),
       agentInstructions: db.prepare(`SELECT agent_id AS agentId,source_agent_name AS sourceAgentName,source_version_id AS sourceVersionId,source_version_number AS sourceVersionNumber,instructions_digest AS instructionsDigest,instructions,source_created_at AS createdAt,source_binding_id AS sourceBindingId,source_manifest_digest AS sourceManifestDigest,imported_at AS importedAt
         FROM workbench_archive_recovery_pending_agent_instructions WHERE recovered_into_binding_id=? ORDER BY imported_at DESC`).all(recoveredIntoBindingId),
     };
