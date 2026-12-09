@@ -34,6 +34,7 @@ export interface RecoverySummary {
   keptLocal: number;
   conflicts: RecoveryRecord[];
   skipped: number;
+  restoredConflictEvidence?: number;
 }
 
 /** Implemented by the host against the active persistence services. */
@@ -49,5 +50,6 @@ export interface RecoveryDataAdapter {
     archiveBindingId?: string;
     sourceManifestDigest?: string;
     sourceArchiveId?: string;
+    pendingConflicts?: unknown;
   }): Promise<RecoverySummary>;
 }

@@ -7,6 +7,7 @@ import { RecoveryService, readManifestSnapshot, writeManifest } from '../../../.
 import { WorkbenchRecoveryAdapter } from './recovery/workbench-recovery-adapter.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value), 'utf8').digest('hex');
+const backupDigest = (records, conflicts) => digest(conflicts.length ? { records, pendingConflicts: conflicts } : records);
 const COVERAGE = new Set(RECOVERY_SCOPES);
 const INTERVAL_MS = 10_000;
 const ATTACHMENT_DIR = '工作台手动备份附件';
@@ -167,14 +168,18 @@ export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requir
 
   async function saveManifest(binding, scopes) {
     const before = await records.listRecords(scopes);
+    const localConflicts = records.exportRecoveryConflicts(binding.bindingId, scopes);
     const previous = await manifest(binding.root).catch(error => {
       if (error?.code === 'incompatible') throw error;
       return null;
     });
     const archivedId = previous?.manifest.archiveId || binding.bindingId;
+    const pendingConflicts = previous?.manifest.pendingConflicts
+      ? records.exportRecoveryConflicts(binding.bindingId, scopes, previous.manifest.pendingConflicts) : localConflicts;
     const result = await service.backup(binding.root, archivedId, scopes, {
       expectedDigest: previous?.digest ?? null,
       attachments: previous?.manifest.attachments,
+      ...(pendingConflicts.length ? { pendingConflicts } : {}),
       verifyBinding: async () => {
         const current = await requireBinding(binding.bindingId);
         return current.root === binding.root;
@@ -184,7 +189,7 @@ export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requir
     if (!verified) throw new Error('archive-recovery-backup-unverified');
     store.db.prepare(`UPDATE workbench_archive_recovery_policy
       SET data_digest=?,manifest_digest=?,last_backup_at=?,last_status='saved' WHERE binding_id=?`)
-      .run(digest(before), verified.digest, result.generatedAt, binding.bindingId);
+      .run(backupDigest(before, localConflicts), verified.digest, result.generatedAt, binding.bindingId);
     return readState(binding);
   }
 
@@ -201,7 +206,7 @@ export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requir
         try {
           if (!location.identityValid || !location.root) throw new Error('archive-recovery-location-unavailable');
           const scopes = JSON.parse(saved.scopes_json);
-          const currentDigest = digest(await records.listRecords(scopes));
+          const currentDigest = backupDigest(await records.listRecords(scopes), records.exportRecoveryConflicts(location.bindingId, scopes));
           if (currentDigest === saved.data_digest && saved.last_status === 'saved') return;
           const existing = await manifest(location.root);
           if (existing && existing.digest !== saved.manifest_digest) throw new Error('archive-recovery-manifest-changed');
