@@ -1506,6 +1506,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
         WHERE request_id=? AND handoff_id=? AND activation_claim_id=? AND pending_only=1`).run(requestId, handoff.id, activationClaimId);
       throw error;
     }
+    if (!activationClaimId && pauseForGitHubSource(row.root_handoff_id)) return;
     const fileTools = JSON.parse(row.policy_json).fileTools;
     if (fileTools?.version === 1) {
       const sessionSettings = role === 'reviewer'
@@ -1934,10 +1935,31 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
       || goalWorkflowPlanDigest(latestPlan) !== row.plan_digest || digest(latestRoot?.snapshot) !== policy.snapshotDigest) {
       throw new Error('goal-workflow-continuation-resume-stale');
     }
+    const sourcePaused = ['github-source-required', 'operating-source-changed'].includes(latest.reason);
+    if (sourcePaused && pauseForGitHubSource(handoffId)) return get(handoffId);
+    // A source pause can occur after reserving a stage, but before starting or charging a model request.
+    const reserved = sourcePaused ? store.db.prepare(`SELECT t.* FROM workbench_goal_workflow_continuation_tasks t
+      JOIN workbench_handoffs h ON h.id=t.handoff_id AND h.request_id=t.request_id
+      WHERE t.root_handoff_id=? AND t.grant_id=? AND t.status='queued' AND t.pending_only=0
+        AND t.authorization_id IS NOT NULL AND t.activation_claim_id IS NULL
+        AND h.execution_status='pending' AND h.execution_request_id IS NULL
+        AND h.execution_session_id IS NULL AND h.execution_prompt_intent_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM workbench_execution_queue q WHERE q.handoff_id=h.id)`)
+      .get(handoffId, row.grant_id) : null;
+    const reservedStep = reserved && latestPlan.steps.find(step => step.id === reserved.step_id);
+    if (reserved && (!reservedStep || reservedStep.attempt !== reserved.attempt
+      || (reserved.role === 'reviewer' ? reservedStep.status !== 'submitted' : reservedStep.status !== 'dispatched'))) {
+      throw new Error('goal-workflow-continuation-binding-stale');
+    }
     const update = store.transaction(() => store.db.prepare(`UPDATE workbench_goal_workflow_continuations SET status='active',reason=NULL,updated_at=?
-      WHERE grant_id=? AND status='paused' AND updated_at=? AND expires_at>? AND model_requests<max_model_requests AND dispatches<max_dispatches`)
-      .run(new Date().toISOString(), row.grant_id, resumeStamp.updatedAt, Date.now()));
+      WHERE grant_id=? AND status='paused' AND updated_at=? AND expires_at>? AND model_requests<max_model_requests
+        AND (dispatches<max_dispatches OR (?=1 AND dispatches=max_dispatches))`)
+      .run(new Date().toISOString(), row.grant_id, resumeStamp.updatedAt, Date.now(), Number(Boolean(reserved))));
     if (Number(update.changes) !== 1) throw new Error('goal-workflow-continuation-grant-unavailable');
+    if (reserved) {
+      await bindAndStart(getRow(handoffId), reservedStep, reserved.role, reserved.agent_id, reserved.attempt);
+      return get(handoffId);
+    }
     return advance(handoffId);
   }
 
