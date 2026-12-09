@@ -23,11 +23,6 @@ export function VideoEditingTaskPanel({ adapter, handoffId, projectName, agents 
     const state = await adapter.getTaskState({ handoffId, sourcePath, outputDirectory: outputDir });
     setTaskState(state);
     setIssue(null);
-    const latest = state.artifacts?.find(item => item.status === 'verified');
-    if (latest && adapter.openArtifact) {
-      const opened = await adapter.openArtifact({ handoffId, attemptId: latest.attemptId });
-      if (opened.status === 'playable') setPlayback(opened.playback);
-    }
   };
 
   useEffect(() => {
@@ -61,7 +56,6 @@ export function VideoEditingTaskPanel({ adapter, handoffId, projectName, agents 
   if (!handoffId) return <p role="status">请从原任务打开视频剪辑。</p>;
 
   const selectSource = async () => {
-    setPlayback(null);
     setRenderStatus(null);
     try {
       const selected = await adapter.selectVideoSource?.({ handoffId });
@@ -75,7 +69,6 @@ export function VideoEditingTaskPanel({ adapter, handoffId, projectName, agents 
     if (!adapter.renderVideo) return setRenderStatus({ status: 'blocked', reason: 'video-renderer-not-connected' });
     setRendering(true);
     setRenderStatus({ status: 'running' });
-    setPlayback(null);
     try {
       const result = await adapter.renderVideo(request);
       setRenderStatus(result);
@@ -158,10 +151,23 @@ export function VideoEditingTaskPanel({ adapter, handoffId, projectName, agents 
       onOpenArtifact={async attemptId => {
         try {
           const result = await adapter.openArtifact({ handoffId, attemptId });
-          if (result.status !== 'playable') throw new Error('video-artifact-unavailable');
+          if (result.status !== 'playable') {
+            if (result.reason === 'video-artifact-changed-or-invalid' || result.reason === 'video-artifact-path-changed'
+              || result.reason === 'video-artifact-path-missing') {
+              const selected = taskState?.artifacts?.find(item => item.attemptId === attemptId);
+              if (selected?.path === playback?.artifactPath) setPlayback(null);
+              setIssue('这版成片的文件已移动或内容已变化。请恢复原文件或打开其他版本。');
+              return;
+            }
+            throw new Error('video-artifact-unavailable');
+          }
           setPlayback(result.playback);
           setIssue(null);
-        } catch { setIssue('这版成片暂时无法打开，请检查原文件与剪辑工具。'); }
+        } catch { setIssue('这版成片暂时无法打开，请检查原文件后重试。'); }
+      }}
+      onPlaybackError={() => {
+        setPlayback(null);
+        setIssue('成片播放链接已失效或文件无法读取。请重新打开成片。');
       }}
       onSelectSource={adapter.selectVideoSource ? selectSource : null}
       onSelectOutputDirectory={null}

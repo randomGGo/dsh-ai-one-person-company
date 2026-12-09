@@ -140,4 +140,28 @@ describe('Host video renderer contract', () => {
       profile: { aspectRatio: '9:16', resolution: '720p', durationSeconds: 8, subtitles: false, cutSilence: false } });
     expect(result).toMatchObject({ status: 'blocked', reason: 'task-scope-not-approved' });
   });
+
+  it('preserves the earlier delivery without publishing the interrupted render', async () => {
+    let approval = true;
+    let receipts = 0;
+    const data = fixture({
+      authorizeTask: async request => approval ? { ...request, status: 'approved', expiresAt: Date.now() + 60_000 } : null,
+      spawnProcess: async (_tool, args) => {
+        fs.writeFileSync(args.at(-1), 'this attempt lost authorization');
+        approval = false;
+        return { code: 0 };
+      },
+      recordTaskArtifact: async () => { receipts++; },
+    });
+    const original = path.join(data.outputDirectory, 'previous.mp4');
+    fs.writeFileSync(original, 'earlier verified delivery');
+    const result = await data.service.render({ handoffId: data.handoffId, ownerConfirmed: true,
+      sourcePath: data.inputPath, outputDirectory: data.outputDirectory,
+      profile: { aspectRatio: '9:16', resolution: '720p', durationSeconds: 8 } });
+    expect(result).toMatchObject({ status: 'failed', reason: 'task-authorization-changed' });
+    expect(fs.readdirSync(data.outputDirectory)).toEqual(['previous.mp4']);
+    expect(fs.readFileSync(original, 'utf8')).toBe('earlier verified delivery');
+    expect(fs.readdirSync(path.join(data.root, 'scratch'))).toEqual([]);
+    expect(receipts).toBe(0);
+  });
 });

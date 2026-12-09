@@ -134,4 +134,29 @@ describe('desktop video adapter synthetic smoke', () => {
       .resolves.toMatchObject({ status: 'blocked', reason: 'ffprobe-not-trusted' });
     await ffmpegOnly.close();
   });
+
+  it('opens an existing verified delivery without rendering tools and rejects changed bytes', async () => {
+    const data = fixture();
+    const cold = createDesktopVideoAdapter({ stateDir: data.stateDir, env: {}, isOwnerAction: () => true });
+    try {
+      const delivered = await data.adapter.renderVideo({ handoffId: data.handoffId, ownerConfirmed: true,
+        sourcePath: data.sourcePath, outputDirectory: data.outputDirectory,
+        profile: { aspectRatio: '9:16', resolution: '720p', durationSeconds: 8 } });
+      expect(delivered.status).toBe('playable');
+      expect(cold.configuration().available).toBe(false);
+      const input = { handoffId: data.handoffId, attemptId: delivered.artifact.attemptId };
+      const reopened = await cold.openArtifact(input);
+      expect(reopened).toMatchObject({ status: 'playable', artifact: { digest: delivered.artifact.digest } });
+      const media = await fetch(reopened.playback.downloadUrl);
+      expect(await media.text()).toBe('synthetic rendered video bytes');
+      const changed = fs.readFileSync(delivered.artifact.path);
+      changed[0] ^= 1;
+      fs.writeFileSync(delivered.artifact.path, changed);
+      expect(await cold.openArtifact(input)).toMatchObject({ status: 'unavailable' });
+      expect(cold.listArtifacts(data.handoffId)).toHaveLength(1);
+    } finally {
+      await cold.close();
+      await data.adapter.close();
+    }
+  });
 });

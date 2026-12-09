@@ -57,7 +57,7 @@ const roleLabels = { director: '剪辑统筹', footage: '素材整理', editor: 
 export function VideoEditingPage({ projectName, handoffId, agents = [], videoTool, authorization,
   selectedSourcePath = null, onSelectSource, outputDirectory, onSelectOutputDirectory,
   artifacts = [], playback = null, renderStatus = null, rendering = false,
-  onRenderOriginalTask, onOpenOriginalTask, onOpenArtifact, onProvisionTeam, onRecheckTools,
+  onRenderOriginalTask, onOpenOriginalTask, onOpenArtifact, onPlaybackError, onProvisionTeam, onRecheckTools,
   onRequestPathAuthorization, toolsRefreshing = false, teamUpdating = false, settingsOnly = false }) {
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [{ templateId, settings }, setPreferences] = useState(readPreferences);
@@ -71,6 +71,7 @@ export function VideoEditingPage({ projectName, handoffId, agents = [], videoToo
   const readiness = assessVideoEditingReadiness({ projectName, handoffId, agents, tool: videoTool,
     authorization, sourcePaths: selectedSourcePath ? [selectedSourcePath] : [], outputDirectory });
   const delivery = videoMp4DeliveryForHandoff({ handoffId, artifacts, playback });
+  const verifiedArtifacts = artifacts.filter(item => item.handoffId === handoffId && item.status === 'verified');
   const save = (next, feedback = '') => {
     setPreferences(next);
     try {
@@ -197,6 +198,8 @@ export function VideoEditingPage({ projectName, handoffId, agents = [], videoToo
       {renderStatus && <p role={renderStatus.status === 'failed' ? 'alert' : 'status'}>
         {renderStatus.status === 'playable' ? '成片已关联原任务并可播放。'
           : renderStatus.reason === 'video-team-incomplete' ? '原项目剪辑团队未齐备。请在本任务补齐成员后重试。'
+            : ['task-scope-not-approved', 'task-authorization-changed', 'source-changed-during-render'].includes(renderStatus.reason)
+              ? '素材或成片目录授权已失效。请在原任务重新确认路径。'
             : renderStatus.reason === 'ffmpeg-not-configured' ? '未配置可信的本机 FFmpeg。'
             : renderStatus.reason === 'local-subtitle-tool-unavailable' ? '本机 Whisper 或模型的文件摘要不匹配，请核对配置。'
               : renderStatus.reason === 'selected-feature-needs-audio' ? '自动字幕与长停顿压缩需要含音轨的素材。'
@@ -211,15 +214,17 @@ export function VideoEditingPage({ projectName, handoffId, agents = [], videoToo
           : delivery.status === 'playback-unavailable' ? 'MP4 文件已核验，原任务播放入口未就绪'
             : '原任务尚无已核验的 MP4 文件'}</p>
       {delivery.status === 'playable' && <>
-        <video controls preload="metadata" src={delivery.playback.url} aria-label="原任务已核验的 MP4 成片" />
+        <video controls preload="metadata" src={delivery.playback.url} onError={onPlaybackError} aria-label="原任务已核验的 MP4 成片" />
         {delivery.artifact.media?.subtitles && <p>成片已写入本机生成的字幕。</p>}
         {typeof delivery.artifact.media?.silenceRemovedSeconds === 'number' &&
           <p>已压缩长停顿 {delivery.artifact.media.silenceRemovedSeconds} 秒。</p>}
         {delivery.playback.downloadUrl && <a href={delivery.playback.downloadUrl} rel="noreferrer">下载 MP4</a>}
       </>}
-      {onOpenArtifact && artifacts.filter(item => item.status === 'verified').length > 1 && <details>
+      {onOpenArtifact && verifiedArtifacts.length === 1 && <button className="button" type="button" disabled={rendering}
+        onClick={() => onOpenArtifact(verifiedArtifacts[0].attemptId)}>{delivery.status === 'playable' ? '重新打开成片' : '打开成片'}</button>}
+      {onOpenArtifact && verifiedArtifacts.length > 1 && <details>
         <summary>成片版本</summary>
-        <ul>{artifacts.filter(item => item.status === 'verified').map((item, index) => <li key={item.attemptId}>
+        <ul>{verifiedArtifacts.map((item, index) => <li key={item.attemptId}>
           <button className="button" type="button" disabled={rendering}
             onClick={() => onOpenArtifact(item.attemptId)}>{index === 0 ? '打开最新成片' : `打开较早成片 ${index}`}</button>
         </li>)}</ul>

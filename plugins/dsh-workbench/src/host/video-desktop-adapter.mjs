@@ -113,22 +113,23 @@ export function createDesktopVideoAdapter({ stateDir, env = process.env, isOwner
   async function openArtifact({ handoffId, attemptId }) {
     if (isOwnerAction() !== true) return { status: 'unavailable', reason: 'owner-action-required' };
     const artifact = artifacts.get(handoffId, attemptId);
-    if (!artifact || !isPinnedFfprobe()) return { status: 'unavailable', reason: 'video-artifact-or-ffprobe-unavailable' };
+    if (!artifact) return { status: 'unavailable', reason: 'video-artifact-unavailable' };
     try {
       const real = fs.realpathSync.native(artifact.path);
+      const stat = fs.lstatSync(artifact.path);
       if (real !== artifact.path || fs.realpathSync.native(artifact.outputDirectory) !== artifact.outputDirectory
-        || path.dirname(real) !== artifact.outputDirectory) return { status: 'unavailable', reason: 'video-artifact-path-changed' };
+        || path.dirname(real) !== artifact.outputDirectory || !stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) {
+        return { status: 'unavailable', reason: 'video-artifact-path-changed' };
+      }
+      if (stat.size !== artifact.sizeBytes) return { status: 'unavailable', reason: 'video-artifact-changed-or-invalid' };
     } catch { return { status: 'unavailable', reason: 'video-artifact-path-missing' }; }
-    const mediaInfo = await inspectMp4(artifact.path, { handoffId, maxBytes: 512 * 1024 * 1024 });
-    if (mediaInfo.status !== 'verified' || mediaInfo.sha256 !== artifact.digest || mediaInfo.sizeBytes !== artifact.sizeBytes
-      || mediaInfo.width !== artifact.media.width || mediaInfo.height !== artifact.media.height
-      || mediaInfo.durationSeconds !== artifact.media.durationSeconds) {
-      return { status: 'unavailable', reason: 'video-artifact-changed-or-invalid' };
-    }
     try {
       const playback = await media.issue({ handoffId, artifactPath: artifact.path, digest: artifact.digest });
       return { status: 'playable', handoffId, artifact, playback };
-    } catch { return { status: 'unavailable', reason: 'video-playback-unavailable' }; }
+    } catch (error) {
+      return { status: 'unavailable', reason: error.message === 'video-playback-file-unverified'
+        ? 'video-artifact-changed-or-invalid' : 'video-playback-unavailable' };
+    }
   }
 
   return {

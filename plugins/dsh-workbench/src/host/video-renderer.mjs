@@ -193,6 +193,7 @@ export function createVideoRenderService({
     let scratch = null;
     let removedSeconds = 0;
     let expectedEditedDuration = null;
+    let failure = 'render-failed';
     try {
       let filter = ['-map', '0:v:0', '-map', '0:a:0?', '-vf', profile.filter];
       if (advanced) {
@@ -218,14 +219,15 @@ export function createVideoRenderService({
         }
       }
       if (!await scoped()) return failed('task-authorization-changed');
-      let draftPath = outputPath;
+      fs.mkdirSync(scratchRoot, { recursive: true });
+      const scratchParent = canonicalDirectory(scratchRoot);
+      if (!scratchParent) return failed('video-render-scratch-unavailable');
+      scratch = fs.mkdtempSync(path.join(scratchParent, 'attempt-'));
+      const stagedPath = path.join(scratch, 'render.mp4');
+      let draftPath = stagedPath;
       let audioPath = null;
       let captions = null;
       if (subtitles) {
-        fs.mkdirSync(scratchRoot, { recursive: true });
-        const scratchParent = canonicalDirectory(scratchRoot);
-        if (!scratchParent) return failed('local-subtitle-scratch-unavailable');
-        scratch = fs.mkdtempSync(path.join(scratchParent, 'attempt-'));
         audioPath = path.join(scratch, 'audio.wav');
         captions = await captionCommand(audioPath);
         if (!captions) return { status: 'blocked', reason: 'local-subtitle-tool-unavailable' };
@@ -253,25 +255,13 @@ export function createVideoRenderService({
         if (!validCaptionFile(path.join(scratch, 'captions.srt'), draft.durationSeconds)) return failed('local-subtitle-timing-invalid');
         if (!await scoped()) return failed('task-authorization-changed');
         const final = await run(executable, [...ffmpegPrefix('error'), ...mp4Input(draftPath), '-map', '0:v:0',
-          '-map', '0:a:0', '-vf', 'subtitles=filename=captions.srt', ...mp4Output('copy', outputPath)], scratch);
+          '-map', '0:a:0', '-vf', 'subtitles=filename=captions.srt', ...mp4Output('copy', stagedPath)], scratch);
         const finalError = failureReason(final, 'local-subtitle-render-failed');
         if (finalError) return failed(finalError);
       }
-    } catch {
-      return failed('render-failed');
-    } finally {
-      if (scratch && canonicalDirectory(scratch) === scratch) {
-        for (const file of ['captions.srt', 'audio.wav', 'draft.mp4']) {
-          try { fs.unlinkSync(path.join(scratch, file)); } catch {}
-        }
-        try { fs.rmdirSync(scratch); } catch {}
-      }
-    }
-
-    try {
-      const output = canonicalFile(outputPath);
-      const outputDirectoryNow = canonicalDirectory(outputDirectory);
-      if (!output || outputDirectoryNow !== outputDirectory || path.dirname(output.path) !== outputDirectory) {
+      failure = 'render-output-verification-failed';
+      const output = canonicalFile(stagedPath);
+      if (!output || path.dirname(output.path) !== scratch) {
         return { status: 'failed', reason: 'render-output-missing-or-invalid', artifact };
       }
       if (output.size > MAX_OUTPUT_BYTES) return { status: 'failed', reason: 'render-output-too-large', artifact };
@@ -281,7 +271,7 @@ export function createVideoRenderService({
         return { status: 'failed', reason: 'source-changed-during-render', artifact };
       }
       const media = await inspectMp4(output.path, { handoffId, maxBytes: MAX_OUTPUT_BYTES });
-      const outputAfterInspection = canonicalFile(output.path);
+      const outputAfterInspection = canonicalFile(stagedPath);
       if (media?.status !== 'verified' || media.container !== 'mp4' || media.video !== true
         || !Number.isFinite(media.durationSeconds) || media.durationSeconds <= 0
         || media.durationSeconds > request.profile.durationSeconds + 1
@@ -295,10 +285,17 @@ export function createVideoRenderService({
         || !/^[a-f0-9]{64}$/i.test(media.sha256 ?? '') || sha256File(output.path) !== media.sha256.toLowerCase()) {
         return { status: 'failed', reason: 'render-output-verification-failed', artifact };
       }
-      const currentAuthorization = await authorizeTask({ handoffId, sourcePath: source.path, outputDirectory, action: 'render-mp4' });
-      if (currentAuthorization?.status !== 'approved' || currentAuthorization.handoffId !== handoffId
-        || currentAuthorization.sourcePath !== source.path || currentAuthorization.outputDirectory !== outputDirectory
-        || currentAuthorization.expiresAt <= Date.now()) return { status: 'failed', reason: 'task-authorization-changed', artifact };
+      if (!await scoped()) return failed('task-authorization-changed');
+      if (canonicalDirectory(outputDirectory) !== outputDirectory) return failed('selected-output-directory-unavailable');
+      try {
+        fs.copyFileSync(output.path, outputPath, fs.constants.COPYFILE_EXCL);
+      } catch (error) {
+        if (error?.code === 'EEXIST') return { status: 'blocked', reason: 'render-attempt-path-exists' };
+        return failed('render-output-copy-failed');
+      }
+      const published = canonicalFile(outputPath);
+      if (published?.path !== outputPath || published.size !== media.sizeBytes
+        || sha256File(published.path) !== media.sha256.toLowerCase()) return failed('render-output-verification-failed');
       artifact.status = 'verified';
       artifact.digest = media.sha256.toLowerCase();
       artifact.sizeBytes = media.sizeBytes;
@@ -310,19 +307,26 @@ export function createVideoRenderService({
       try { recorded = await recordTaskArtifact({ handoffId, artifact: { ...artifact } }); }
       catch { return { status: 'awaiting-task-record', artifact }; }
       if (recorded?.status !== 'saved' || recorded.handoffId !== handoffId
-        || recorded.artifactPath !== output.path || recorded.digest !== artifact.digest) {
+        || recorded.artifactPath !== published.path || recorded.digest !== artifact.digest) {
         return { status: 'awaiting-task-record', artifact };
       }
       let playback;
-      try { playback = await createPlaybackHandle({ handoffId, artifactPath: output.path, digest: artifact.digest }); }
+      try { playback = await createPlaybackHandle({ handoffId, artifactPath: published.path, digest: artifact.digest }); }
       catch { return { status: 'awaiting-playback', artifact }; }
-      if (playback?.handoffId !== handoffId || playback.artifactPath !== output.path || playback.playable !== true
+      if (playback?.handoffId !== handoffId || playback.artifactPath !== published.path || playback.playable !== true
         || typeof playback.url !== 'string' || !playback.url) {
         return { status: 'awaiting-playback', artifact };
       }
       return { status: 'playable', artifact, playback };
     } catch {
-      return { status: 'failed', reason: 'render-output-verification-failed', artifact };
+      return failed(failure);
+    } finally {
+      if (scratch && canonicalDirectory(scratch) === scratch) {
+        for (const file of ['captions.srt', 'audio.wav', 'draft.mp4', 'render.mp4']) {
+          try { fs.unlinkSync(path.join(scratch, file)); } catch {}
+        }
+        try { fs.rmdirSync(scratch); } catch {}
+      }
     }
   }
 
