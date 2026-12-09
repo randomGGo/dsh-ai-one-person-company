@@ -457,6 +457,7 @@
 .workbench .overview-content { display: grid; grid-template-rows: auto minmax(220px, 1fr) auto auto; gap: 8px; min-width: 0; min-height: 0; }
 .workbench .overview-content.has-ceo-goal-intake { grid-template-rows: auto auto minmax(220px, 1fr) auto auto; }
 .workbench .operating-direction-view { display: grid; align-content: start; grid-auto-rows: max-content; gap: 14px; min-width: 0; min-height: 0; overflow-y: auto; }
+.workbench .operating-direction-view[hidden] { display: none; }
 .workbench .ceo-controlled-overview { min-width: 0; border: 1px solid light-dark(var(--wb-light-line), #304755); border-radius: 9px; background: light-dark(color-mix(in srgb, var(--wb-light-raised) 67%, transparent), #111d26aa); }
 .workbench .ceo-controlled-overview > summary { padding: 10px 12px; color: light-dark(var(--wb-light-text), #d7e5ec); cursor: pointer; }
 .workbench .ceo-goal-intake { display: grid; gap: 5px; min-width: 0; border: 1px solid light-dark(var(--wb-light-line), #334d5e); border-radius: 9px; padding: 9px 11px; background: linear-gradient(110deg, light-dark(var(--wb-light-raised), #142631), light-dark(var(--wb-light-raised), #111d28)); }

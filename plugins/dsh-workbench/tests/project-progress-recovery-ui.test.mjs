@@ -25,7 +25,9 @@ const fixtures = `
     adapter.listGitHubProjectSources = async () => [];
   }
   const save = adapter.saveProjectProgress;
-  const stableProgress = window.projectStatusFixtures === 'stable-progress';
+  const videoReturn = window.projectStatusFixtures === 'video-return';
+  const stableProgress = window.projectStatusFixtures === 'stable-progress' || videoReturn;
+  if (videoReturn) adapter.videoEditing = { getTaskState: async () => ({}) };
   const seedProgress = stableProgress && Promise.all(['a', 'b'].map(async (suffix, index) => {
     const projectCardId = 'stable-progress-' + suffix;
     await adapter.saveCard({ id: projectCardId, title: '隔离项目卡 ' + suffix, projectName: '隔离同名项目' });
@@ -52,7 +54,18 @@ const fixtures = `
     if (window.progressReadOffline) throw Error('fixture read failed');
     await seedProgress;
     const data = await read();
-    if (stableProgress) return { ...data, registeredProjectCardIds: ['stable-progress-a', 'stable-progress-b'] };
+    if (stableProgress) {
+      const ids = ['stable-progress-a', 'stable-progress-b'];
+      if (!videoReturn) return { ...data, registeredProjectCardIds: ids };
+      const base = data.handoffs[0];
+      const handoffs = ids.map((cardId, index) => {
+        const card = data.cards.find(item => item.id === cardId);
+        const goal = '剪辑合成项目 ' + (index === 0 ? '甲' : '乙') + ' 的口播';
+        return { ...base, id: 'synthetic-video-' + cardId, cardId, goal, execution: { status: 'pending' },
+          snapshot: { ...base.snapshot, goal, card: { ...base.snapshot.card, id: card.id, title: card.title, projectName: card.projectName } } };
+      });
+      return { ...data, registeredProjectCardIds: ids, handoffs };
+    }
     if (!window.projectStatusFixtures || window.projectStatusFixtures === 'source') return data;
     if (window.projectStatusFixtures === 'brief') return { ...data, reviewRequests: [{
       id: 'brief-user-review', handoffId: 'fixture-handoff-completed-user-review', status: 'pending_user', risk: 'important',
@@ -179,6 +192,25 @@ it('keeps a same-name project created from a direction page separate without ref
   await added.getByRole('button', { name: '编辑项目记录：隔离同名项目', exact: true }).press('Enter');
   await page.getByRole('region', { name: '编辑项目进展' }).waitFor();
 }, 'stable-progress'));
+
+it('opens video work for the selected same-name project and returns to its original button', () => withProjectView(async page => {
+  const nav = page.getByRole('navigation', { name: '工作台主导航' });
+  await nav.getByRole('button', { name: '视频剪辑', exact: true }).press('Enter');
+  const direction = page.getByRole('region', { name: '视频剪辑项目与任务' });
+  const project = direction.getByRole('combobox', { name: '项目', exact: true });
+  await project.selectOption('stable-progress-b');
+  const tasks = direction.getByRole('region', { name: '视频原任务', exact: true });
+  const original = tasks.getByRole('button', { name: '剪辑合成项目 乙 的口播', exact: true });
+  await original.waitFor();
+  expect(await tasks.getByRole('button', { name: '剪辑合成项目 甲 的口播', exact: true }).count()).toBe(0);
+  await original.press('Enter');
+  const detail = page.getByRole('complementary', { name: '业务卡片详情' });
+  await detail.getByRole('heading', { name: '剪辑合成项目 乙 的口播', exact: true }).waitFor();
+  await detail.getByText('视频剪辑与 MP4 成片', { exact: true }).waitFor();
+  await detail.getByRole('button', { name: '返回视频剪辑', exact: true }).press('Enter');
+  await original.and(page.locator(':focus')).waitFor();
+  expect(await project.inputValue()).toBe('stable-progress-b');
+}, 'video-return'));
 
 it('ends the wait, retains the project draft through a read fault, and reconciles one committed save', () => withProjectEditor(async ({ page, trigger, form, checkDate, submit }) => {
   await checkDate.fill('2026-12-02');

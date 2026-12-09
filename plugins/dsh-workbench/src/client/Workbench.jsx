@@ -815,7 +815,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const overviewTaskReturnLabel = overviewTaskOrigin?.deskReturnGoal ? '返回任务安排' : overviewTaskOrigin?.deskArchiveFile
     ? overviewTaskOrigin.deskArchiveFile.restoreTaskAction ? '返回任务档案' : '返回协作档案'
     : { patrol: '返回巡查记录', project: '返回项目周期', card: '返回业务卡',
-    'card-archive': '返回已归档卡片', 'agent-archive': '返回已归档成员', desk: '返回交办台' }[overviewTaskOrigin?.section] ?? '返回 CEO 日报';
+    'card-archive': '返回已归档卡片', 'agent-archive': '返回已归档成员', videoEditing: '返回视频剪辑', desk: '返回交办台' }[overviewTaskOrigin?.section] ?? '返回 CEO 日报';
   useEffect(() => {
     if (activeTab !== 'todo' && overviewTaskOrigin) setOverviewTaskOrigin(null);
   }, [activeTab, overviewTaskOrigin]);
@@ -1783,6 +1783,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     setOverviewTaskOrigin(null);
     if (deskReturnGoal && workspace.unassignedTargets.some(target => target.id === deskReturnGoal.id)) {
       showDeskTarget(deskReturnGoal.id, null, deskReturnGoal.fromTaskList);
+      return true;
+    }
+    if (section === 'videoEditing') {
+      setActiveTab('videoEditing');
+      restoreDetailOrigin(location, () => workbenchNav.current?.querySelector('[aria-current="page"]')?.focus());
       return true;
     }
     setActiveTab(section === 'desk' ? 'desk' : section === 'agent-archive' ? (taskArchiveEnabled ? 'taskArchive' : 'agentSettings') : 'overview');
@@ -3023,7 +3028,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     });
     setHandoffFocusRequest({ handoffId: handoff.id, openDeliverables, openDouyinEvidence, openTaskSection, openMemory, openWorkspace,
       openRecord: Boolean(deliveryAcceptance || sourceTask || cardHistoryView), linkedOrigin: returningFromLink?.origin });
-    if (['desk', 'overview', 'aiWork'].includes(activeTab) || cardHistoryView || openMemory || overviewTaskSource === 'agent-archive') setActiveTab('todo');
+    if (['desk', 'overview', 'aiWork'].includes(activeTab) || cardHistoryView || openMemory
+      || overviewTaskSource === 'agent-archive' || overviewTaskSource === 'videoEditing') setActiveTab('todo');
     return true;
   };
   const restoreTaskReadOrigin = ({ returnOrigin, cardHistoryView, overviewTaskView, overviewTaskSource, overviewTaskFallback }, task) => {
@@ -4717,6 +4723,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const selectedTask = selectedHandoffId ? workspace.handoffs.find((item) => item.id === selectedHandoffId) : null;
   const selectedCeoTarget = ceoTargetsByHandoff.get(selectedTask?.id);
   const selectedQuestion = selectedTask?.snapshot?.purpose === 'query';
+  const direction = WORK_DIRECTION_TABS.find(tab => tab.id === (activeTab === 'todo' && overviewTaskOrigin?.section === 'videoEditing' ? 'videoEditing' : activeTab));
   const selectedAttribution = attributionGoals.has(selectedTask?.id);
   const standaloneQuestion = activeTab === 'todo' && selectedQuestion && selectedTask.cardId === null;
   const showTaskDetail = Boolean(selectedCard || standaloneQuestion);
@@ -5241,13 +5248,13 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       </>}
     </div>}
     <div className={`workbench-grid ${(showTaskDetail || editingCard) && showCardDetail ? 'has-detail' : ''}${todoSplit ? ' todo-task-deck' : ''}${todoDetailActive ? ' todo-task-route' : ''}${activeTab === 'desk' ? ' assignment-grid-inactive' : ''}`}>
-      {WORK_DIRECTION_TABS.some(tab => tab.id === activeTab) && <div className="operating-direction-view">
-        {activeTab === 'videoEditing' && <VideoEditingPage settingsOnly />}
-        <OperatingDirectionEntry adapter={adapter} cards={workspace.cards} registeredProjectCardIds={workspace.registeredProjectCardIds} capability={WORK_DIRECTION_TABS.find(tab => tab.id === activeTab).capability}
+      {direction && <div className="operating-direction-view" hidden={activeTab !== direction.id}>
+        {direction.id === 'videoEditing' && <VideoEditingPage settingsOnly />}
+        <OperatingDirectionEntry adapter={adapter} cards={workspace.cards} registeredProjectCardIds={workspace.registeredProjectCardIds} capability={direction.capability}
           busy={busy} onHandoff={openOperatingHandoff}
           onProjectCreated={rememberOperatingProject}
-          tasks={activeTab === 'videoEditing' ? overviewHandoffs.filter(task => /(MP4|成片|剪辑|视频)/i.test(task.goal ?? task.snapshot?.goal ?? '')) : []}
-          onOpenTask={(task, trigger) => viewOverviewHandoff(task, { trigger, overviewTaskSource: 'desk' })} />
+          tasks={direction.id === 'videoEditing' ? overviewHandoffs.filter(task => /(MP4|成片|剪辑|视频)/i.test(task.goal ?? task.snapshot?.goal ?? '')) : []}
+          onOpenTask={(task, trigger) => viewOverviewHandoff(task, { trigger, expectedCardId: task.cardId, overviewTaskSource: 'videoEditing' })} />
       </div>}
       {(activeTab === 'overview' || (activeTab === 'agentSettings' || readingAgentCardHistory) && graphAgentJourney
         || activeTab === 'todo' && (overviewTaskOrigin || cardHistoryOrigin?.tab === 'overview')) && showOverview && <div className="overview-content overview-command-deck" data-overview-view={overviewView} hidden={activeTab !== 'overview'}>
