@@ -4,15 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const documentsLookup = vi.hoisted(() => ({ fail: false }));
+const documentsLookup = vi.hoisted(() => ({ fail: false, directory: null }));
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
     execFile: (...args) => {
-      if (documentsLookup.fail && args[0] === 'powershell.exe') {
-        args.at(-1)(new Error('synthetic-documents-lookup-failed'), '');
+      if (args[0] === 'powershell.exe' && (documentsLookup.fail || documentsLookup.directory)) {
+        args.at(-1)(documentsLookup.fail ? new Error('synthetic-documents-lookup-failed') : null, documentsLookup.directory ?? '');
         return undefined;
       }
       return actual.execFile(...args);
@@ -28,6 +28,7 @@ const databases = [];
 
 afterEach(async () => {
   documentsLookup.fail = false;
+  documentsLookup.directory = null;
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   for (const db of databases.splice(0)) db.close();
@@ -79,7 +80,7 @@ async function failDefaultDocumentsLookup(base) {
 }
 
 describe.skipIf(!['win32', 'linux'].includes(process.platform))('archive workspace when default Documents lookup fails', () => {
-  it('preserves discovery, manual binding and bound metadata without creating a fallback location', async () => {
+  it('keeps manual binding available and retries the default directory after a transient lookup failure', async () => {
     const { adapter, archiveRoot, base } = await fixture();
     await failDefaultDocumentsLookup(base);
 
@@ -98,6 +99,20 @@ describe.skipIf(!['win32', 'linux'].includes(process.platform))('archive workspa
       expect.objectContaining({ id: 'projects' }),
       expect.objectContaining({ id: 'rules' }),
     ]), directoryPickerAvailable: true });
+
+    const recoveredDocuments = path.join(base, 'RecoveredDocuments');
+    if (process.platform === 'win32') {
+      documentsLookup.fail = false;
+      documentsLookup.directory = recoveredDocuments;
+    } else {
+      vi.mocked(fs.readFile).mockResolvedValueOnce('XDG_DOCUMENTS_DIR="' + recoveredDocuments + '"\n');
+    }
+    await expect(adapter.getArchiveLocation()).resolves.toMatchObject({
+      root: archiveRoot,
+      identityValid: true,
+      defaultLocation: path.join(recoveredDocuments, 'AI一人公司', '协作档案'),
+    });
+    await expect(fs.readdir(base)).resolves.toEqual(beforeCreate);
   });
 });
 
