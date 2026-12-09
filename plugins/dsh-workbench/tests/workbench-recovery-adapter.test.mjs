@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 import { WorkbenchStore } from '../src/host/store.mjs';
+import { GITHUB_UPGRADE_CHECKLIST } from '../src/host/github-upgrade.mjs';
 import { createArchiveWorkspace } from '../src/host/archive-workspace.mjs';
 import { createArchiveRecoveryWorkspace } from '../src/host/archive-recovery-workspace.mjs';
 import { WorkbenchRecoveryAdapter } from '../src/host/recovery/workbench-recovery-adapter.mjs';
@@ -622,8 +623,8 @@ describe('WorkbenchRecoveryAdapter', () => {
     source.db.prepare("INSERT INTO workbench_cards(id,title,project_name,responsible_agent_id,description,created_at,updated_at) VALUES('card-gh','项目卡','示例项目','agent-gh','合成',?,?)").run(at, at);
     source.db.prepare("INSERT INTO workbench_operating_team VALUES('card-gh','director','agent-gh',1,?)").run(at);
     source.db.prepare("INSERT INTO workbench_github_release_changes VALUES('AI一人公司','randomGGo/dsh-ai-one-person-company',74,'v0.1.74','v0.1.73','https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.74','2026-11-01T00:00:00.000Z',?)").run(at);
-    const checklist = [{ id: 'synthetic-check', title: '合成检查', action: '核对合成状态', expected: '通过', basis: '测试' }];
-    const results = { 'synthetic-check': { result: 'passed', recordedAt: at } };
+    const checklist = GITHUB_UPGRADE_CHECKLIST;
+    const results = { [checklist[0].id]: { result: 'passed', recordedAt: at } };
     source.db.prepare(`INSERT INTO workbench_handoffs(id,request_id,request_signature,goal,card_id,agent_id,snapshot_json,status,execution_status,execution_completed_at,created_at)
       VALUES('handoff-gh','request-gh','signature-gh','升级验收', 'card-gh','agent-gh','{"purpose":"github-upgrade"}','pending_execution_adapter','completed',?,?)`).run(at, at);
     source.db.prepare(`INSERT INTO workbench_github_upgrade_tasks(handoff_id,project_name,repository,change_id,is_primary,checklist_json,results_json,checks_version,decision,decided_at,decision_reason)

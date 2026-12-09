@@ -11,6 +11,7 @@ import { ensureDefaultOrganization } from '../src/host/default-organization.mjs'
 import { createGitHubUpgradeActions } from '../src/host/github-upgrade.mjs';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { WorkbenchRecoveryAdapter } from '../src/host/recovery/workbench-recovery-adapter.mjs';
+import { RecoveryService } from '../../../src/main/recovery/recovery-service.ts';
 import { ACTIVE_PROJECT_NAME, DEFAULT_CEO_AGENT_ID } from '../src/shared/default-organization.mjs';
 import { RELEASE_REPOSITORY } from '../src/shared/release-source.mjs';
 
@@ -219,7 +220,8 @@ test('keeps GitHub acceptance evidence when a check is corrected and cleared bef
     const cleared = actions.saveGitHubUpgradeCheck({ ...second, checksVersion: 3, result: 'pending' });
     vi.setSystemTime(new Date('2026-12-09T08:00:06Z'));
     assert.deepEqual(actions.saveGitHubUpgradeCheck({ ...second, checksVersion: 3, result: 'pending' }), cleared);
-    const reloaded = await archiveRecord(reopen().store);
+    const reloadedStore = reopen().store;
+    const reloaded = await archiveRecord(reloadedStore);
     assert.equal(reloaded.type, 'task:github-upgrade');
     assert.equal(reloaded.updatedAt, '2026-12-09T08:00:05.000Z');
     assert.deepEqual(Object.keys(reloaded.value.upgrade.results), [first.itemId]);
@@ -228,27 +230,65 @@ test('keeps GitHub acceptance evidence when a check is corrected and cleared bef
     assert.equal(reloaded.value.upgrade.checks_version, 4);
     assert.equal(reloaded.value.release.url, urlFor(tag));
 
+    const archiveDir = fs.mkdtempSync(path.join(os.tmpdir(), 'synthetic-github-archive-'));
+    t.onTestFinished(() => fs.rmSync(archiveDir, { recursive: true, force: true }));
+    const sourceArchive = new RecoveryService(new WorkbenchRecoveryAdapter(reloadedStore));
+    await sourceArchive.backup(archiveDir, 'synthetic-github-archive', ['tasks']);
     const { store: target, actions: targetActions } = setup(t);
-    const imported = await new WorkbenchRecoveryAdapter(target).applyRecords({
-      mode: 'incremental', scopes: ['tasks'], records: [reloaded], confirmed: true,
-    });
+    const targetArchive = new RecoveryService(new WorkbenchRecoveryAdapter(target));
+    const imported = await targetArchive.restore(archiveDir, 'incremental', ['tasks'], true);
     assert.equal(imported.imported, 1);
     assert.equal(imported.conflicts[0]?.value.upgrade.decision, 'accepted');
     const restored = targetActions.getGitHubUpgradeChecklist({ handoffId });
     assert.equal(restored.recoveredFromArchive, true);
     assert.equal(restored.status, 'pending');
     assert.equal(restored.checksVersion, 0);
+    const original = {
+      updatedAt: reloaded.updatedAt, status: 'accepted', decidedAt: decision.decidedAt, reason: null,
+      checks: [{ id: first.itemId, title: checklist.checklist[0].title, result: 'passed', recordedAt: '2026-12-09T08:00:03.000Z' }],
+    };
+    assert.deepEqual(restored.sourceReceipts, [original]);
+    const copied = await archiveRecord(target);
+    assert.deepEqual(copied.value.sourceReceipts, [original]);
+    assert.equal(copied.updatedAt, reloaded.updatedAt);
+
+    const repeated = await targetArchive.restore(archiveDir, 'incremental', ['tasks'], true);
+    assert.equal(repeated.imported, 0);
+    assert.deepEqual(repeated.conflicts, []);
+    assert.deepEqual(targetActions.getGitHubUpgradeChecklist({ handoffId }).sourceReceipts, [original]);
+
+    const local = targetActions.decideGitHubUpgradeChecklist({ handoffId, decision: 'returned', reason: '需要补验' });
+    const backedUp = await archiveRecord(target);
+    await targetArchive.backup(archiveDir, 'synthetic-github-archive', ['tasks']);
+    const { store: finalStore, actions: finalActions } = setup(t);
+    const finalAdapter = new WorkbenchRecoveryAdapter(finalStore);
+    const changed = structuredClone(backedUp);
+    changed.value.sourceReceipts[0].checks[0].title = '计划之外的检查';
+    const rejected = await finalAdapter.applyRecords({ mode: 'incremental', scopes: ['tasks'], records: [changed], confirmed: true });
+    assert.equal(rejected.imported, 0);
+    assert.equal(rejected.conflicts[0].reason, 'recovery-github-source-receipts-invalid');
+    const movedAgain = await new RecoveryService(finalAdapter).restore(archiveDir, 'incremental', ['tasks'], true);
+    assert.equal(movedAgain.imported, 1);
+    const final = finalActions.getGitHubUpgradeChecklist({ handoffId });
+    assert.equal(final.status, 'pending');
+    assert.equal(final.checksVersion, 0);
+    assert.deepEqual(final.sourceReceipts, [
+      { updatedAt: local.decidedAt, status: 'returned', decidedAt: local.decidedAt, reason: '需要补验', checks: [] },
+      original,
+    ]);
+    assert.equal(finalStore.db.prepare('SELECT COUNT(*) AS n FROM workbench_execution_queue').get().n, 0);
   } finally {
     vi.useRealTimers();
   }
 });
 
-test('keeps existing GitHub acceptance on a store created before check timestamps', async t => {
+test('keeps existing GitHub acceptance on a store created before archive receipt fields', async t => {
   const { store, actions, reopen } = setup(t);
   const release = await actions.refreshGitHubUpgradeRelease();
   const { tasks: [{ id: handoffId }] } = actions.createGitHubUpgradeHandoff({ releaseId: release.id });
   const recorded = actions.decideGitHubUpgradeChecklist({ handoffId, decision: 'accepted' });
-  store.db.exec('ALTER TABLE workbench_github_upgrade_tasks DROP COLUMN checks_updated_at');
+  store.db.exec(`ALTER TABLE workbench_github_upgrade_tasks DROP COLUMN checks_updated_at;
+    ALTER TABLE workbench_github_upgrade_tasks DROP COLUMN source_receipts_json;`);
 
   const restored = reopen();
   assert.deepEqual(restored.actions.getGitHubUpgradeChecklist({ handoffId }), recorded);

@@ -136,7 +136,7 @@ export function GitHubUpgradeChecklist({ adapter, handoff, formatDate, onDecisio
   return <section className="task-first-actions github-upgrade-panel" aria-label="GitHub 升级验收">
     <p role="status"><b>{GITHUB_UPGRADE_STATUS[status]}</b> · CEO 已交付升级验收单</p>
     <details onToggle={event => {
-      if (event.currentTarget.open) void readChecklist();
+      if (event.target === event.currentTarget && event.currentTarget.open) void readChecklist();
     }}>
       <summary>打开升级验收单</summary>
       {working && <p role="status">正在处理…</p>}
@@ -147,6 +147,15 @@ export function GitHubUpgradeChecklist({ adapter, handoff, formatDate, onDecisio
         <div className="project-progress-actions"><b>{checklist.baselineTag} → {checklist.tag}</b>{releaseLink(checklist.url)}</div>
         <p>签收确认收到验收单。实机结果逐项记录。</p>
         {checklist.recoveredFromArchive && <p>这份验收单从协作档案恢复。请在本机重新登记实机检查结果和签收决定。</p>}
+        {!!checklist.sourceReceipts?.length && <details>
+          <summary>查看来源验收记录</summary>
+          <ul>{checklist.sourceReceipts.map((receipt, index) => <li key={`${receipt.updatedAt}-${index}`}>
+            <p>{receipt.status === 'pending' ? '仅登记实机结果' : GITHUB_UPGRADE_STATUS[receipt.status]}
+              {' · '}{formatDate(receipt.decidedAt ?? receipt.updatedAt)}{receipt.reason && ` · ${receipt.reason}`}</p>
+            {receipt.checks.length > 0 && <ul>{receipt.checks.map(item =>
+              <li key={item.id}>{item.title} · {checkStatus[item.result]} · {formatDate(item.recordedAt)}</li>)}</ul>}
+          </li>)}</ul>
+        </details>}
         <ol className="github-upgrade-checklist">
           {checklist.checklist.map(item => <li key={item.id}>
             <b>{item.title}</b><span className="status-pill">{checkStatus[item.result ?? 'pending']}</span>

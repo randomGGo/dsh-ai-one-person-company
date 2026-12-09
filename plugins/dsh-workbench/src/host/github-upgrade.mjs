@@ -145,10 +145,12 @@ export function createGitHubUpgradeActions({ store, isOwnerAction, fetchImpl = g
   function taskView(row) {
     const release = releaseRow(row.change_id);
     const results = JSON.parse(row.results_json);
+    const sourceReceipts = JSON.parse(row.source_receipts_json);
     return {
       handoffId: row.handoff_id, tag: release.tag, baselineTag: release.baseline_tag, url: release.url,
       checklist: JSON.parse(row.checklist_json).map(item => ({ ...item, ...results[item.id] })),
       checksVersion: row.checks_version, ...taskReceipt(row),
+      ...(sourceReceipts.length && { sourceReceipts }),
       recoveredFromArchive: store.getHandoff(row.handoff_id)?.snapshot?.recoveredFromArchive === true,
     };
   }
