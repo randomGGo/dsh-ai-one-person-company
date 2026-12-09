@@ -6,6 +6,7 @@ import { agentInput } from '../client/schemas.mjs';
 import { ceoGoalRequiresDecision, ceoGoalRouting } from './ceo-goal-routing.mjs';
 import { createCeoGoalAutomation } from './ceo-goal-automation.mjs';
 import { normalizeRequiredFiles } from './workflow-file-delivery.mjs';
+import { stableJsonString } from '../shared/stable-json.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const canAnswerAgain = new Set(['clarification', 'question', 'invalid', 'failed', 'stale']);
@@ -281,7 +282,7 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
     });
   }
 
-  function saveProjectCeoTarget({ requestId, goal, cardId, capability, sourceSnapshotId } = {}) {
+  function saveProjectCeoTarget({ requestId, goal, cardId, capability, sourceSnapshotId, githubSource } = {}) {
     requireOwner();
     return store.transaction(() => {
       const prior = store.db.prepare('SELECT id FROM workbench_unassigned_targets WHERE request_id=?').get(requestId ?? null);
@@ -289,12 +290,12 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       if (prior) {
         const operating = JSON.parse(find.get(target.id)?.scope_json ?? '{}').operating;
         if (!operating || operating.cardId !== cardId || operating.capability !== capability || target.cardId !== cardId
-          || operating.sourceSnapshotId !== sourceSnapshotId) {
+          || operating.sourceSnapshotId !== sourceSnapshotId || stableJsonString(operating.githubSource) !== stableJsonString(githubSource)) {
           throw new Error('request-id-conflict');
         }
         return target;
       }
-      const operating = captureOperatingScope({ cardId, capability, sourceSnapshotId });
+      const operating = captureOperatingScope({ cardId, capability, sourceSnapshotId, githubSource });
       const assigned = store.updateUnassignedTargetCard({ targetId: target.id, cardId, expectedCardId: null });
       prepare({ targetId: target.id }, true, null, operating);
       return assigned;

@@ -320,6 +320,61 @@ it.each([false, true])('keeps the original project paused when its repository or
   expect(starts).toEqual([ceo.handoffId]);
 });
 
+it('keeps the GitHub observations selected before refresh and binds retries to the same evidence', async () => {
+  const { store, call, read, begin, complete, starts } = await fixture();
+  const card = store.saveCard({ title: '合成发布复盘', projectName: '合成发布复盘', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  const other = store.saveCard({ title: '合成发布复盘', projectName: '合成发布复盘', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+  for (const projectCard of [card, other]) {
+    registerOperatingProjectForCard(store, projectCard.id);
+    await call('addOperatingProjectCapability', { cardId: projectCard.id, capability: 'github' });
+  }
+  const at = '2026-12-09T03:00:00.000Z', later = '2026-12-09T03:05:00.000Z';
+  const addBinding = projectCard => {
+    const id = randomUUID();
+    store.db.prepare(`INSERT INTO workbench_github_project_bindings (binding_id,project_id,project_card_id,repository_owner,repository_name,
+      status,traffic_permission,last_success_at,last_error,created_at,updated_at) VALUES(?,?,?,'synthetic','release','active',1,?,NULL,?,?)`)
+      .run(id, projectCard.id, projectCard.id, later, at, later);
+    return id;
+  };
+  const binding = addBinding(card), otherBinding = addBinding(other);
+  const addObservation = (projectCard, bindingId, time, metric = 'releases') => {
+    const id = randomUUID();
+    store.db.prepare(`INSERT INTO workbench_github_project_observations (observation_id,binding_id,project_id,project_card_id,
+      repository_owner,repository_name,metric,captured_at,payload_json) VALUES(?,?,?,?,'synthetic','release',?,?,'[]')`)
+      .run(id, bindingId, projectCard.id, projectCard.id, metric, time);
+    return id;
+  };
+  const original = addObservation(card, binding, at);
+  const foreign = addObservation(other, otherBinding, at);
+  const traffic = addObservation(card, binding, at, 'traffic');
+  const fresh = addObservation(card, binding, later);
+  expect((await call('getGitHubProjectObservations', { bindingId: binding })).metrics.releases.id).toBe(fresh);
+  const input = { requestId: randomUUID(), cardId: card.id, capability: 'github', goal: '请按已选证据写三句复盘',
+    githubSource: { repository: 'synthetic/release', observationIds: [original, traffic] } };
+  expect(() => call('saveProjectCeoTarget', { ...input, githubSource: { ...input.githubSource, observationIds: [foreign] } }))
+    .toThrow('github-suggestion-source-unavailable');
+  expect(() => call('saveProjectCeoTarget', { ...input, githubSource: { ...input.githubSource, repository: 'synthetic/wrong' } }))
+    .toThrow('github-suggestion-source-unavailable');
+  const saved = await call('saveProjectCeoTarget', input);
+  expect(await call('saveProjectCeoTarget', input)).toMatchObject({ id: saved.id, cardId: card.id });
+  expect(() => call('saveProjectCeoTarget', { ...input, githubSource: { ...input.githubSource, observationIds: [fresh] } }))
+    .toThrow('request-id-conflict');
+  expect(starts).toEqual([]);
+  const ceo = await begin(saved.id);
+  expect(ceo.scope.operating).toMatchObject({ cardId: card.id, source: 'synthetic/release', githubSource: input.githubSource,
+    evidence: [{ id: original, capturedAt: at, metric: 'releases' }, { id: traffic, capturedAt: at, metric: 'traffic' }] });
+  store.db.prepare('UPDATE workbench_github_project_bindings SET traffic_permission=0 WHERE binding_id=?').run(binding);
+  expect(() => call('saveProjectCeoTarget', { ...input, requestId: randomUUID() })).toThrow('github-suggestion-source-unavailable');
+  await complete(ceo.handoffId, { kind: 'existing', reason: '沿原卡复盘', cardRef: 'C1', ownerId: DEFAULT_PROJECT_MANAGER_AGENT_ID, steps: oneStep });
+  const result = await read(saved.id);
+  expect(result).toMatchObject({ status: 'applied', receipt: { cardId: card.id, firstTaskId: null },
+    automation: { reason: 'github-source-required' }, operating: { githubSource: input.githubSource,
+      evidence: [{ id: original }, { id: traffic }] } });
+  expect(await call('saveProjectCeoTarget', input)).toMatchObject({ id: saved.id, cardId: card.id });
+  expect(starts).toEqual([ceo.handoffId]);
+  expect(store.db.prepare('SELECT count(*) AS n FROM workbench_unassigned_targets').get().n).toBe(1);
+});
+
 it('adds one missing project specialist only after the Owner confirms and reuses the original CEO task', async () => {
   const { store, starts, complete, call, read, begin } = await fixture();
   const projectName = '合成办公代码交办';

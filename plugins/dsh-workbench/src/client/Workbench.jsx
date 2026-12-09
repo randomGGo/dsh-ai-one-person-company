@@ -1916,11 +1916,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }),
   }));
 
-  const openOperatingHandoff = (card, proposedGoal, capability = null, sourceSnapshotId) => {
+  const openOperatingHandoff = (card, proposedGoal, capability = null, sourceSelection) => {
     if (capability && typeof adapter.saveProjectCeoTarget === 'function' && typeof adapter.beginCeoGoal === 'function') {
       if (ceoGoal.trim() || hasUnsavedDraft) { setError('请先保存或放弃当前草稿，再打开此项目交办。'); return false; }
       if (!changeTab('desk')) return false;
-      setCeoOperatingDraft({ cardId: card.id, capability, ...(sourceSnapshotId && { sourceSnapshotId }) });
+      setCeoOperatingDraft({ cardId: card.id, capability, ...sourceSelection });
       ceoRequestId.current = null;
       setCeoGoal(String(proposedGoal).slice(0, 500));
       setCeoGoalSaveFeedback(null);
@@ -1928,6 +1928,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       requestAnimationFrame(() => deskGoalInput.current?.focus());
       return true;
     }
+    if (sourceSelection?.githubSource) return false;
     if (busyRef.current || hasUnsavedDraft) { setError('请先处理当前草稿，再打开此项目交办。'); return; }
     if (!startCardHandoff(card)) return false;
     setGoal(String(proposedGoal).slice(0, 500));
@@ -2878,7 +2879,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     }
   }, undefined, (error) => setCeoGoalSaveFeedback(error === 'douyin-source-snapshot-unavailable'
     ? { error: '所选抖音快照已不可用，原输入已保留。请先在原项目核对账号和快照。' }
-    : { canCheck: true, error: `暂未确认目标已保存。可核对本次保存，或按原内容重试。${error ? ` ${error}` : ''}` }));
+    : error === 'github-suggestion-source-unavailable'
+      ? { error: 'GitHub 建议的来源或权限已变化，原输入已保留。请在原项目重新核对建议依据。' }
+      : { canCheck: true, error: `暂未确认目标已保存。可核对本次保存，或按原内容重试。${error ? ` ${error}` : ''}` }));
 
   const checkCeoGoalSave = () => run(async () => {
     const attempt = ceoRequestId.current;
@@ -5356,11 +5359,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                   onStateChanged={() => { refreshOperatingAttention(); refreshCapabilities(); }}
                   defaultRepository={builtinGitHub ? RELEASE_REPOSITORY : undefined}
                   version={profile?.capabilities.find(item => item.capability === 'github')?.version ?? 2}
-                  onOpenSuggestionHandoff={goal => openOperatingHandoff(card, goal, 'github')} />
+                  onOpenSuggestionHandoff={(goal, githubSource) => openOperatingHandoff(card, goal, 'github', { githubSource })} />
               </div>}
             {profile?.capabilities.some(item => item.capability === 'douyin') && workspace.douyinObservationCapability === true &&
               <div data-operating-source="douyin" tabIndex={-1}>
-                <ProjectDouyin key={card.id} adapter={adapter} card={card} onAction={(sourceCard, text, snapshotId) => openOperatingHandoff(sourceCard, text, 'douyin', snapshotId)}
+                <ProjectDouyin key={card.id} adapter={adapter} card={card} onAction={(sourceCard, text, snapshotId) => openOperatingHandoff(sourceCard, text, 'douyin', { sourceSnapshotId: snapshotId })}
                   onStateChanged={refreshOperatingAttention} onCreateHandoffDraft={useDouyinProjectDraft} onViewLinkedHandoff={viewDouyinHandoff} />
               </div>}
           </>}

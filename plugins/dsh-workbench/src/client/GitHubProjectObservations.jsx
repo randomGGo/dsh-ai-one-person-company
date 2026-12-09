@@ -37,6 +37,7 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
   const [repository, setRepository] = useState('');
   const [suggestionTitle, setSuggestionTitle] = useState('');
   const [suggestionBody, setSuggestionBody] = useState('');
+  const [suggestionBasis, setSuggestionBasis] = useState(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
 
@@ -97,7 +98,12 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
   const source = useMemo(() => binding ? `${binding.repository_owner}/${binding.repository_name}` : '', [binding]);
   const sameRepository = source === `${owner.trim().toLowerCase()}/${repository.trim().toLowerCase()}`;
 
+  const observationsMatchSource = Boolean(binding && observations?.bindingId === binding.binding_id && observations.repository === source);
+  const suggestionSourceChanged = suggestionBasis && (suggestionBasis.repository !== source
+    || suggestionBasis.observations.some(item => item.metric !== 'releases' && moduleVersion < 2 || item.metric === 'traffic' && !hasTraffic));
+
   const seedSuggestion = () => {
+    if (!observationsMatchSource) return;
     const evidence = [];
     const releases = list(metrics.releases?.data);
     const stars = metrics.stars?.data;
@@ -105,20 +111,24 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
     if (releases.length) evidence.push(`最近发行：${releases[0].tag} ${releases[0].url}`);
     if (stars) evidence.push(`星标：${stars.count} ${stars.url}`);
     if (feedback.length) evidence.push(`近期反馈：${feedback.length} 条，示例 ${feedback[0].url}`);
-    if (metrics.traffic?.data) evidence.push(`流量窗口 ${metrics.traffic.data.window}：${metrics.traffic.data.viewCount} 次浏览，${metrics.traffic.data.cloneCount} 次克隆`);
+    if (hasTraffic && metrics.traffic?.data) evidence.push(`流量窗口 ${metrics.traffic.data.window}：${metrics.traffic.data.viewCount} 次浏览，${metrics.traffic.data.cloneCount} 次克隆`);
+    const selected = Object.entries(metrics).filter(([metric, item]) => item.id && (metric !== 'traffic' || hasTraffic))
+      .map(([metric, item]) => ({ metric, id: item.id, capturedAt: item.capturedAt }));
+    setSuggestionBasis({ repository: source, observations: selected });
     setSuggestionTitle(`复盘 GitHub ${source} 的近期变化`);
-    setSuggestionBody(`请根据以下已读取证据判断是否需要后续行动：\n${evidence.length ? evidence.map(item => `- ${item}`).join('\n') : '- 暂无已读取的观察数据'}`);
+    setSuggestionBody(`请根据以下已读取证据判断是否需要后续行动。交付简短结论、引用依据和一项可执行的下一步。\n${evidence.length ? evidence.map(item => `- ${item}`).join('\n') : '- 暂无已读取的观察数据'}`);
   };
 
   const openSuggestionHandoff = () => {
-    const observedAt = Object.entries(metrics).filter(([, item]) => item.capturedAt)
-      .map(([metric, item]) => `${METRIC_LABELS[metric]} ${item.capturedAt}`).join(' · ');
-    const goal = [suggestionTitle.trim(), source, observedAt, suggestionBody.trim()].filter(Boolean).join('\n');
+    if (!suggestionBasis || suggestionSourceChanged) return;
+    const observedAt = suggestionBasis.observations.map(item => `${METRIC_LABELS[item.metric]} ${item.capturedAt}`).join(' · ');
+    const goal = [suggestionTitle.trim(), suggestionBasis.repository, observedAt, suggestionBody.trim()].filter(Boolean).join('\n');
     if (goal.length > 500) {
       setNotice('交办目标最多 500 字。请精简标题或建议后再打开，保留仓库和取数时间。');
       return;
     }
-    if (!onOpenSuggestionHandoff?.(goal)) {
+    const githubSource = { repository: suggestionBasis.repository, observationIds: suggestionBasis.observations.map(item => item.id) };
+    if (!onOpenSuggestionHandoff?.(goal, githubSource)) {
       setNotice('未打开项目交办。请先核对当前草稿或项目负责人。');
     }
   };
@@ -191,11 +201,16 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
           <MetricValue metric={item.metric} data={item.data} formatDate={formatDate} />
         </details></li>)}</ul>}
       </details>
-      <details onToggle={event => { if (event.currentTarget.open && !suggestionTitle) seedSuggestion(); }}>
+      <details onToggle={event => { if (event.currentTarget.open && !suggestionBasis) seedSuggestion(); }}>
         <summary>根据观察拟一条交办建议</summary>
         <label>标题 <input value={suggestionTitle} onChange={event => setSuggestionTitle(event.target.value)} maxLength={160} /></label>
         <label>建议与依据 <textarea value={suggestionBody} onChange={event => setSuggestionBody(event.target.value)} rows={5} maxLength={4000} /></label>
-        <button className="button button-primary" type="button" disabled={busy || !suggestionTitle.trim() || !suggestionBody.trim() || !onOpenSuggestionHandoff}
+        {(!suggestionBasis || suggestionSourceChanged) && <div className="project-progress-actions">
+          {suggestionSourceChanged && <span role="status">仓库或数据权限已变化，请重新核对建议依据。</span>}
+          <button className="button" type="button" disabled={busy || !observationsMatchSource} onClick={seedSuggestion}>按当前数据拟建议</button>
+        </div>}
+        <button className="button button-primary" type="button"
+          disabled={busy || !suggestionBasis || suggestionSourceChanged || !suggestionTitle.trim() || !suggestionBody.trim() || !onOpenSuggestionHandoff}
           onClick={openSuggestionHandoff}>打开项目交办</button>
       </details>
     </>}

@@ -134,7 +134,25 @@ function douyinProjectSourceEvidence(db, accountIdentity, snapshotId, includeWor
   return evidence;
 }
 
-export function captureOperatingTaskScope(store, { cardId, capability, sourceSnapshotId }) {
+function selectedGitHubEvidence(db, cardId, binding, githubSource, version) {
+  if (!binding || githubSource.repository !== `${binding.repository_owner}/${binding.repository_name}`) return null;
+  const find = db.prepare(`SELECT observation_id AS id,metric,captured_at AS capturedAt FROM workbench_github_project_observations
+    WHERE observation_id=? AND binding_id=? AND project_id=? AND project_card_id=? AND repository_owner=? AND repository_name=?`);
+  const evidence = githubSource.observationIds.map(id => find.get(
+    id, binding.binding_id, cardId, cardId, binding.repository_owner, binding.repository_name));
+  if (evidence.some(item => !item || item.metric !== 'releases' && version < 2 || item.metric === 'traffic' && !binding.traffic_permission)
+    || new Set(evidence.map(item => item.metric)).size !== evidence.length) return null;
+  return evidence;
+}
+
+export function captureOperatingTaskScope(store, { cardId, capability, sourceSnapshotId, githubSource }) {
+  if (githubSource !== undefined && (capability !== 'github' || !githubSource || Array.isArray(githubSource)
+    || Object.keys(githubSource).some(key => key !== 'repository' && key !== 'observationIds')
+    || typeof githubSource.repository !== 'string' || !Array.isArray(githubSource.observationIds)
+    || githubSource.observationIds.length > 4 || new Set(githubSource.observationIds).size !== githubSource.observationIds.length
+    || githubSource.observationIds.some(id => typeof id !== 'string' || !id.trim() || id.length > 100))) {
+    throw new Error('github-suggestion-source-unavailable');
+  }
   if (sourceSnapshotId !== undefined && (capability !== 'douyin'
     || typeof sourceSnapshotId !== 'string' || !sourceSnapshotId.trim() || sourceSnapshotId.length > 100)) {
     throw new Error('douyin-source-snapshot-unavailable');
@@ -145,9 +163,15 @@ export function captureOperatingTaskScope(store, { cardId, capability, sourceSna
   const scope = { cardId, capability };
   const { db } = store;
   if (capability === 'github') {
-    const binding = db.prepare(`SELECT binding_id,repository_owner,repository_name FROM workbench_github_project_bindings
+    const binding = db.prepare(`SELECT binding_id,repository_owner,repository_name,traffic_permission FROM workbench_github_project_bindings
       WHERE project_id=? AND project_card_id=?`).get(cardId, cardId);
-    if (binding) {
+    if (githubSource !== undefined) {
+      const evidence = selectedGitHubEvidence(db, cardId, binding, githubSource, effectiveOperatingCapabilityVersion(store, cardId, 'github'));
+      if (!evidence) throw new Error('github-suggestion-source-unavailable');
+      scope.source = githubSource.repository;
+      scope.githubSource = { repository: githubSource.repository, observationIds: [...githubSource.observationIds] };
+      scope.evidence = evidence;
+    } else if (binding) {
       scope.source = `${binding.repository_owner}/${binding.repository_name}`;
       const latest = db.prepare(`SELECT observation_id AS id,metric,captured_at AS capturedAt FROM workbench_github_project_observations
         WHERE binding_id=? AND repository_owner=? AND repository_name=? ORDER BY captured_at DESC,observation_id DESC LIMIT 12`)
@@ -198,6 +222,7 @@ export function operatingSourceBlocker(store, { cardId, goal, operating } = {}) 
     const binding = db.prepare(`SELECT * FROM workbench_github_project_bindings WHERE project_card_id=? AND project_id=?`).get(cardId, cardId);
     if (!binding || binding.status !== 'active' || !binding.last_success_at) return 'github-source-required';
     const version = effectiveOperatingCapabilityVersion(store, cardId, 'github');
+    if (operating?.githubSource && !selectedGitHubEvidence(db, cardId, binding, operating.githubSource, version)) return 'github-source-required';
     const available = new Set(db.prepare(`SELECT DISTINCT metric FROM workbench_github_project_observations
       WHERE binding_id=? AND repository_owner=? AND repository_name=?`).all(
       binding.binding_id, binding.repository_owner, binding.repository_name).map(row => row.metric));
