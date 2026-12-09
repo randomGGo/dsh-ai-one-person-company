@@ -551,9 +551,11 @@ export class WorkbenchRecoveryAdapter {
           const rawResults = JSON.parse(row.results_json);
           results = Object.fromEntries(Object.entries(rawResults).map(([id, value]) => [id, rowValue(value, ['result','recordedAt'])]));
         } catch { checklist = null; results = null; }
-        const completeCheckHistory = Number(row.checks_version) === Object.keys(results && typeof results === 'object' && !Array.isArray(results) ? results : {}).length;
-        const changedAt = [...Object.values(results && typeof results === 'object' ? results : {}).map((value) => value?.recordedAt), handoff.created_at]
-          .filter((value) => typeof value === 'string' && Number.isFinite(Date.parse(value))).sort().at(-1) ?? '';
+        const savedChecks = Object.values(results ?? {});
+        const checkTimeKnown = timestampIsValid(row.checks_updated_at)
+          || (row.checks_updated_at === null && row.checks_version === savedChecks.length);
+        const changedAt = [handoff.created_at, row.decided_at, row.checks_updated_at, ...savedChecks.map((check) => check.recordedAt)]
+          .filter(timestampIsValid).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? '';
         const value = {
           handoff: { id: handoff.id, requestId: handoff.request_id, requestSignature: handoff.request_signature, goal: handoff.goal,
             cardId: handoff.card_id, agentId: handoff.agent_id, snapshot: safeSnapshot(handoff.snapshot_json), createdAt: handoff.created_at,
@@ -563,10 +565,10 @@ export class WorkbenchRecoveryAdapter {
             is_primary: row.is_primary, checklist, results, checks_version: row.checks_version, decision: row.decision,
             decided_at: row.decided_at, decision_reason: row.decision_reason },
         };
-        if (handoff.execution_status === 'completed' && completeCheckHistory && timestampIsValid(changedAt)
+        if (handoff.execution_status === 'completed' && checkTimeKnown && timestampIsValid(changedAt)
           && validGithubUpgrade(value) && !hasCredentialSignal(value.upgrade.decision_reason ?? '')) records.push(record('task:github-upgrade', handoff.id, changedAt, value));
         else records.push(record('task:pending-checkpoint', handoff.id, '', { originalTaskId: handoff.id, goal: handoff.goal,
-          cardId: handoff.card_id, createdAt: handoff.created_at, sourceStatus: handoff.execution_status, state: '待核对', reason: completeCheckHistory
+          cardId: handoff.card_id, createdAt: handoff.created_at, sourceStatus: handoff.execution_status, state: '待核对', reason: checkTimeKnown
             ? 'GitHub 升级验收任务状态不完整，需人工核对' : '检查项有无时间戳的变更，需人工核对' }));
       }
       for (const row of readRows(db, 'workbench_handoffs')) {
@@ -879,7 +881,7 @@ export class WorkbenchRecoveryAdapter {
       checks_version,decision,decided_at,decision_reason) VALUES(?,?,?,?,?,?,?,?,NULL,NULL,NULL)
       ON CONFLICT(handoff_id) DO UPDATE SET project_name=excluded.project_name,repository=excluded.repository,change_id=excluded.change_id,
       is_primary=excluded.is_primary,checklist_json=excluded.checklist_json,results_json=excluded.results_json,
-      checks_version=excluded.checks_version,decision=NULL,decided_at=NULL,decision_reason=NULL`)
+      checks_version=excluded.checks_version,checks_updated_at=NULL,decision=NULL,decided_at=NULL,decision_reason=NULL`)
       .run(upgrade.handoff_id,upgrade.project_name,upgrade.repository,upgrade.change_id,upgrade.is_primary,json(GITHUB_UPGRADE_CHECKLIST),
         '{}',0);
   }

@@ -10,6 +10,7 @@ import { createWorkbenchRemoteService } from '../src/host/remote-service.mjs';
 import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
 import { createGitHubUpgradeActions } from '../src/host/github-upgrade.mjs';
 import { WorkbenchStore } from '../src/host/store.mjs';
+import { WorkbenchRecoveryAdapter } from '../src/host/recovery/workbench-recovery-adapter.mjs';
 import { ACTIVE_PROJECT_NAME, DEFAULT_CEO_AGENT_ID } from '../src/shared/default-organization.mjs';
 import { RELEASE_REPOSITORY } from '../src/shared/release-source.mjs';
 
@@ -183,6 +184,78 @@ test('owner decisions are singular, with independent manual results and original
   assert.deepEqual(restarted.getGitHubUpgradeChecklist({ handoffId }), failed);
   assert.deepEqual(restarted.getGitHubUpgradeChecklist({ handoffId: second }), returned);
   assert.deepEqual(restarted.listGitHubUpgradeReleases()[0].tasks.map(task => task.status), ['accepted', 'returned']);
+});
+
+test('keeps GitHub acceptance evidence when a check is corrected and cleared before archive recovery', async t => {
+  const { store, actions, reopen } = setup(t);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date('2026-12-09T08:00:00Z'));
+    const release = await actions.refreshGitHubUpgradeRelease();
+    const { tasks: [{ id: handoffId }] } = actions.createGitHubUpgradeHandoff({ releaseId: release.id });
+    const checklist = actions.getGitHubUpgradeChecklist({ handoffId });
+    const first = { handoffId, itemId: checklist.checklist[0].id };
+    const second = { handoffId, itemId: checklist.checklist[1].id };
+    const archiveRecord = async (currentStore) => (await new WorkbenchRecoveryAdapter(currentStore).listRecords(['tasks']))
+      .find(record => record.id === handoffId);
+
+    vi.setSystemTime(new Date('2026-12-09T08:00:01Z'));
+    const decision = actions.decideGitHubUpgradeChecklist({ handoffId, decision: 'accepted' });
+    assert.equal((await archiveRecord(store)).updatedAt, decision.decidedAt);
+
+    vi.setSystemTime(new Date('2026-12-09T08:00:02Z'));
+    actions.saveGitHubUpgradeCheck({ ...first, checksVersion: 0, result: 'failed' });
+    vi.setSystemTime(new Date('2026-12-09T08:00:03Z'));
+    actions.saveGitHubUpgradeCheck({ ...first, checksVersion: 1, result: 'passed' });
+    const corrected = await archiveRecord(store);
+    assert.equal(corrected.type, 'task:github-upgrade');
+    assert.equal(corrected.updatedAt, '2026-12-09T08:00:03.000Z');
+    assert.equal(corrected.value.upgrade.results[first.itemId].result, 'passed');
+    assert.equal(corrected.value.upgrade.decision, 'accepted');
+
+    vi.setSystemTime(new Date('2026-12-09T08:00:04Z'));
+    actions.saveGitHubUpgradeCheck({ ...second, checksVersion: 2, result: 'passed' });
+    vi.setSystemTime(new Date('2026-12-09T08:00:05Z'));
+    const cleared = actions.saveGitHubUpgradeCheck({ ...second, checksVersion: 3, result: 'pending' });
+    vi.setSystemTime(new Date('2026-12-09T08:00:06Z'));
+    assert.deepEqual(actions.saveGitHubUpgradeCheck({ ...second, checksVersion: 3, result: 'pending' }), cleared);
+    const reloaded = await archiveRecord(reopen().store);
+    assert.equal(reloaded.type, 'task:github-upgrade');
+    assert.equal(reloaded.updatedAt, '2026-12-09T08:00:05.000Z');
+    assert.deepEqual(Object.keys(reloaded.value.upgrade.results), [first.itemId]);
+    assert.equal(reloaded.value.upgrade.decision, 'accepted');
+    assert.equal(reloaded.value.upgrade.decided_at, decision.decidedAt);
+    assert.equal(reloaded.value.upgrade.checks_version, 4);
+    assert.equal(reloaded.value.release.url, urlFor(tag));
+
+    const { store: target, actions: targetActions } = setup(t);
+    const imported = await new WorkbenchRecoveryAdapter(target).applyRecords({
+      mode: 'incremental', scopes: ['tasks'], records: [reloaded], confirmed: true,
+    });
+    assert.equal(imported.imported, 1);
+    assert.equal(imported.conflicts[0]?.value.upgrade.decision, 'accepted');
+    const restored = targetActions.getGitHubUpgradeChecklist({ handoffId });
+    assert.equal(restored.recoveredFromArchive, true);
+    assert.equal(restored.status, 'pending');
+    assert.equal(restored.checksVersion, 0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('keeps existing GitHub acceptance on a store created before check timestamps', async t => {
+  const { store, actions, reopen } = setup(t);
+  const release = await actions.refreshGitHubUpgradeRelease();
+  const { tasks: [{ id: handoffId }] } = actions.createGitHubUpgradeHandoff({ releaseId: release.id });
+  const recorded = actions.decideGitHubUpgradeChecklist({ handoffId, decision: 'accepted' });
+  store.db.exec('ALTER TABLE workbench_github_upgrade_tasks DROP COLUMN checks_updated_at');
+
+  const restored = reopen();
+  assert.deepEqual(restored.actions.getGitHubUpgradeChecklist({ handoffId }), recorded);
+  const [entry] = await new WorkbenchRecoveryAdapter(restored.store).listRecords(['tasks']);
+  assert.equal(entry.type, 'task:github-upgrade');
+  assert.equal(entry.value.upgrade.decision, 'accepted');
+  assert.equal(entry.updatedAt, recorded.decidedAt);
 });
 
 test('desktop Owner can follow the original handoff from a compact overview and guest calls are denied', async t => {

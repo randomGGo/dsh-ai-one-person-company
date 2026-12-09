@@ -286,6 +286,7 @@ export const WORKBENCH_BASE_SCHEMA_DDL = `
     decision TEXT CHECK (decision IN ('accepted','returned')),
     decided_at TEXT,
     decision_reason TEXT,
+    checks_updated_at TEXT,
     FOREIGN KEY (project_name, repository, change_id)
       REFERENCES workbench_github_release_changes(project_name, repository, release_id)
   ) STRICT;
