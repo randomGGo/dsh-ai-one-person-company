@@ -162,7 +162,7 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
       <p>以下内容不会进入执行队列，也不会修改 Agent 当前配置。</p>
       {evidence.tasks.length > 0 && <details open><summary>普通任务摘要（{evidence.tasks.length}）</summary><ul>
         {evidence.tasks.map(item => <li key={`${item.sourceBindingId}:${item.sourceManifestDigest}:${item.id}`}>
-          <b>{item.goal}</b><p>档案来源任务编号 <input aria-label="原任务编号" readOnly value={item.id} onClick={event => event.currentTarget.select()} /> · 来源状态 {item.sourceEvidence?.sourceState?.status ?? item.sourceStatus} · {item.reason}</p>
+          <b>{item.goal}</b><p>档案来源任务编号 <input aria-label="原任务编号" readOnly value={item.id} onClick={event => event.currentTarget.select()} /> · 来源状态 {item.sourceStatus === 'pending' ? '待启动' : item.sourceEvidence?.sourceState?.status ?? item.sourceStatus} · {item.reason}</p>
           <button className="button" type="button" disabled={busy || typeof adapter.readArchiveRecoveryEvidenceTask !== 'function'}
             onClick={() => run(async () => { setSourceStoppedConfirmed(false); setTaskEvidenceDetail(await adapter.readArchiveRecoveryEvidenceTask({ bindingId, taskId: item.id,
               sourceBindingId: item.sourceBindingId, sourceManifestDigest: item.sourceManifestDigest })); })}>
@@ -172,9 +172,9 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
       {taskEvidenceDetail && <section aria-label="原任务只读恢复详情">
         <h4>原任务只读详情：{taskEvidenceDetail.id}</h4>
         <p role="note">以下内容来自恢复档案，未经本机核验；来源签收、成果和文件记录都不构成本机签收或执行授权。本机恢复回执只记录证据复核，不创建任务、不排队执行，也不恢复旧 Session 或权限。</p>
-        <p>来源任务编号 <code>{taskEvidenceDetail.id}</code> · 原状态 {taskEvidenceDetail.sourceStatus} · 创建时间 {taskEvidenceDetail.createdAt || '未记录'}</p>
+        <p>来源任务编号 <code>{taskEvidenceDetail.id}</code> · 原状态 {taskEvidenceDetail.sourceStatus === 'pending' ? '待启动' : taskEvidenceDetail.sourceStatus} · 创建时间 {taskEvidenceDetail.createdAt || '未记录'}</p>
         <p>{taskEvidenceDetail.reason}</p>
-        {taskEvidenceDetail.sourceEvidence?.sourceState?.kind && <p>任务类型 {taskEvidenceDetail.sourceEvidence.sourceState.kind} · 来源阶段 {taskEvidenceDetail.sourceEvidence.sourceState.status ?? '未知'}</p>}
+        {taskEvidenceDetail.sourceStatus !== 'pending' && taskEvidenceDetail.sourceEvidence?.sourceState?.kind && <p>任务类型 {taskEvidenceDetail.sourceEvidence.sourceState.kind} · 来源阶段 {taskEvidenceDetail.sourceEvidence.sourceState.status ?? '未知'}</p>}
         {taskEvidenceDetail.sourceEvidence?.checkpoint?.stage && <><h5>来源进度检查点</h5>
           <p>阶段：{taskEvidenceDetail.sourceEvidence.checkpoint.stage}</p>
           {taskEvidenceDetail.sourceEvidence.checkpoint.progress && <p>进展：{taskEvidenceDetail.sourceEvidence.checkpoint.progress}</p>}
@@ -201,9 +201,13 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
             ? '之后请在原任务中重新选择本机素材和输出目录，并由 Owner 确认后手动生成成片。'
             : '之后仍需在原任务详情中重新选择当前模型与权限范围，并由 Owner 明确授权后手动启动。'}</p>
           {taskEvidenceDetail.continuationReady
-            ? <p>原任务编号、创建时间、项目卡、停止状态、检查点及当前档案成果引用均可核对。</p>
+            ? <p>{taskEvidenceDetail.sourceStatus === 'pending'
+              ? '已找到原任务编号、创建时间、项目卡和负责人，来源记录显示尚未启动。'
+              : '原任务编号、创建时间、项目卡、停止状态、检查点及当前档案成果引用均可核对。'}</p>
             : <><p>当前证据不足，不能创建续作任务：</p><ul>{(taskEvidenceDetail.continuationBlockers ?? ['尚未获得可靠恢复断点']).map((reason, index) => <li key={index}>{reason}</li>)}</ul></>}
-          <label><input type="checkbox" checked={sourceStoppedConfirmed} onChange={event => setSourceStoppedConfirmed(event.target.checked)} />我已确认来源任务已停止在上述断点；此确认不恢复来源设备上的权限或执行状态</label>
+          <label><input type="checkbox" checked={sourceStoppedConfirmed} onChange={event => setSourceStoppedConfirmed(event.target.checked)} />{taskEvidenceDetail.sourceStatus === 'pending'
+            ? '我已确认来源任务仍未启动'
+            : '我已确认来源任务已停止在上述断点。恢复后需要在本机重新确认权限与执行范围。'}</label>
           <button className="button button-primary" type="button" disabled={busy || !taskEvidenceDetail.continuationReady || !sourceStoppedConfirmed
             || typeof adapter.prepareArchiveRecoveryTaskContinuation !== 'function' || typeof onOpenRecoveredTask !== 'function'}
             onClick={event => {

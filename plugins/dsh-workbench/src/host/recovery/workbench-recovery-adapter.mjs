@@ -68,6 +68,11 @@ function sanitizeSourceEvidence(value) {
   if (['draft-target','attribution-target','review','checkpoint'].includes(sourceState.kind)) result.sourceState.kind = sourceState.kind;
   if (['pending','pending_attribution','pending_review','pending_user','accepted','rejected','in_progress','archived','deleted','unknown'].includes(sourceState.status)) result.sourceState.status = sourceState.status;
   if (Number.isSafeInteger(sourceState.revision) && sourceState.revision >= 0) result.sourceState.revision = sourceState.revision;
+  if (sourceState.kind === 'unstarted' && sourceState.status === 'pending' && execution.status === 'pending'
+    && typeof sourceState.agentId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(sourceState.agentId)) {
+    result.sourceState.kind = 'unstarted';
+    result.sourceState.agentId = sourceState.agentId;
+  }
   for (const field of ['stage','progress','nextStep']) {
     if (typeof checkpoint[field] === 'string' && checkpoint[field].length <= (field === 'nextStep' ? 1000 : 4000)
       && !hasCredentialSignal(checkpoint[field])) result.checkpoint[field] = checkpoint[field];
@@ -191,25 +196,34 @@ function taskEvidenceIsComplete(item, referenceChecks) {
     && DIGEST.test(review.resultDigest ?? '') && referenceChecks.every(reference => reference.verified === true);
 }
 
+function isUnstartedRecovery(sourceStatus, evidence) {
+  return sourceStatus === 'pending' && evidence?.execution?.status === 'pending'
+    && evidence?.sourceState?.kind === 'unstarted' && evidence.sourceState.status === 'pending';
+}
+
 function recoveryContinuationBlockers(item, referenceChecks) {
   const blockers = [];
   const checkpoint = item.sourceEvidence?.checkpoint;
   if (!UUID.test(item.id ?? '')) blockers.push('原任务编号不是可信 UUID');
-  if (!['failed', 'interrupted'].includes(item.sourceStatus)
-    || item.sourceEvidence?.execution?.status !== item.sourceStatus) blockers.push('来源任务没有明确停止状态');
+  const unstarted = isUnstartedRecovery(item.sourceStatus, item.sourceEvidence);
+  if (!unstarted && (!['failed', 'interrupted'].includes(item.sourceStatus)
+    || item.sourceEvidence?.execution?.status !== item.sourceStatus)) blockers.push('来源任务没有明确的未启动或停止证据');
   if (['archived', 'deleted'].includes(item.sourceEvidence?.sourceState?.status)) blockers.push('来源任务已归档或删除');
   const reviewStates = ['pending_review', 'pending_user', 'accepted', 'rejected'];
   if (reviewStates.includes(item.sourceEvidence?.review?.status)
     || reviewStates.includes(item.sourceEvidence?.sourceState?.status)) blockers.push('来源已进入审核或签收流程');
   if (!item.goal?.trim() || item.goal.trim().length > 500) blockers.push('来源任务目标不符合当前交办长度限制');
   if (!timestampIsValid(item.createdAt)) blockers.push('来源创建时间无效');
-  if (typeof checkpoint?.stage !== 'string' || !checkpoint.stage.trim()
-    || typeof checkpoint?.nextStep !== 'string' || !checkpoint.nextStep.trim()) blockers.push('来源检查点缺少阶段或下一步');
+  if (!unstarted && (typeof checkpoint?.stage !== 'string' || !checkpoint.stage.trim()
+    || typeof checkpoint?.nextStep !== 'string' || !checkpoint.nextStep.trim())) blockers.push('来源检查点缺少阶段或下一步');
   if (referenceChecks.some(reference => reference.verified !== true)) blockers.push('来源成果引用无法在当前绑定档案中核实');
   return blockers;
 }
 
 function recoveryContinuationCheckpoint(item) {
+  if (isUnstartedRecovery(item.sourceStatus, item.sourceEvidence)) {
+    return { stage: '待启动', progress: '来源交办尚未启动', nextStep: '在本机核对负责人和执行范围后手动启动' };
+  }
   const checkpoint = item.sourceEvidence?.checkpoint ?? {};
   const paths = new Set(checkpoint.evidenceRefs);
   const verifiedReferences = (item.referenceChecks ?? []).filter(reference =>
@@ -230,15 +244,26 @@ function sameArchiveRecoveryHandoff(handoff, item, evidenceDigest) {
     && saved?.sourceBindingId === item.sourceBindingId
     && saved?.sourceManifestDigest === item.sourceManifestDigest && saved?.evidenceDigest === evidenceDigest
     && (saved?.operatingVideo === true) === (item.sourceEvidence?.operatingVideo === true)
+    && (saved?.unstarted === true) === isUnstartedRecovery(item.sourceStatus, item.sourceEvidence)
     && JSON.stringify(checkpoint) === JSON.stringify(expected);
 }
 
-function sourceEvidenceForHandoff(db, row, operatingVideo) {
+function sourceEvidenceForHandoff(db, row, operatingVideo, trackedExecution) {
   const evidence = { sourceState: {}, checkpoint: {}, execution: { status: row.execution_status }, review: {}, deliverables: [] };
-  let saved;
-  try { saved = JSON.parse(row.snapshot_json ?? 'null')?.archiveRecovery; }
+  let snapshot;
+  try { snapshot = JSON.parse(row.snapshot_json ?? 'null'); }
   catch { /* Keep the source state if an old snapshot is unreadable. */ }
+  const saved = snapshot?.archiveRecovery;
   if (operatingVideo || saved?.operatingVideo === true) evidence.operatingVideo = true;
+  const isOrdinaryAssignment = snapshot?.version === 1 && snapshot.card?.id === row.card_id
+    && snapshot.card.responsibleAgentId === row.agent_id
+    && Object.keys(snapshot).every(key => ['version', 'capturedAt', 'goal', 'card', 'agent', 'archiveRecovery'].includes(key));
+  if (isOrdinaryAssignment && (!saved || saved.unstarted === true) && !trackedExecution && row.execution_status === 'pending'
+    && !row.execution_session_id && !row.execution_request_id && !row.execution_source_id && !row.execution_host_json
+    && !row.execution_started_at && !row.execution_completed_at && !row.execution_prompt_intent_at && !row.execution_result_json
+    && !row.execution_error && !row.execution_diagnostic_json && !row.execution_telemetry_json) {
+    evidence.sourceState = { kind: 'unstarted', status: 'pending', agentId: row.agent_id };
+  }
   if (exists(db, 'workbench_context_governance')) {
     try {
       const checkpoint = JSON.parse(db.prepare('SELECT checkpoint_json FROM workbench_context_governance WHERE handoff_id=?').get(row.id)?.checkpoint_json ?? 'null');
@@ -248,7 +273,8 @@ function sourceEvidenceForHandoff(db, row, operatingVideo) {
       }
     } catch { /* Keep other source details if a checkpoint is unreadable. */ }
   }
-  if (!evidence.checkpoint.nextStep && saved?.checkpoint && exists(db, 'workbench_archive_recovery_pending_tasks')) {
+  if (evidence.sourceState.kind !== 'unstarted' && !evidence.checkpoint.nextStep && saved?.checkpoint
+    && exists(db, 'workbench_archive_recovery_pending_tasks')) {
     try {
       const rows = db.prepare(`SELECT source_task_id AS id,source_status AS sourceStatus,goal,card_id AS cardId,source_created_at AS createdAt,reason,
         source_evidence_json AS sourceEvidenceJson,source_binding_id AS sourceBindingId,source_manifest_digest AS sourceManifestDigest
@@ -581,14 +607,20 @@ export class WorkbenchRecoveryAdapter {
       }
       const operatingVideoCards = new Map(exists(db, 'workbench_unassigned_target_handoffs')
         ? this.store.listOperatingVideoTaskLinks().map(({ handoffId, cardId }) => [handoffId, cardId]) : []);
+      const trackedExecution = new Set(['workbench_execution_queue', 'workbench_goal_workflows',
+        'workbench_unassigned_target_handoffs'].flatMap(table => exists(db, table)
+        ? db.prepare(`SELECT handoff_id FROM ${table}`).all().map(row => row.handoff_id) : []));
       for (const row of readRows(db, 'workbench_handoffs')) {
         if (githubHandoffs.has(row.id)) continue;
+        const sourceEvidence = sourceEvidenceForHandoff(db, row, operatingVideoCards.get(row.id) === row.card_id,
+          trackedExecution.has(row.id));
+        const unstarted = isUnstartedRecovery(row.execution_status, sourceEvidence);
         records.push(record('task:pending-checkpoint', row.id, '', {
           originalTaskId: row.id, goal: row.goal, cardId: row.card_id, createdAt: row.created_at, sourceStatus: row.execution_status,
-          sourceEvidence: sourceEvidenceForHandoff(db, row, operatingVideoCards.get(row.id) === row.card_id),
-          state: '待核对', reason: row.execution_status === 'completed'
-            ? '原工作台签收不能由清单摘要证明，需在本机原任务重新确认'
-            : '原任务执行结果需在原环境核实',
+          sourceEvidence, state: unstarted ? '待启动' : '待核对',
+          reason: unstarted ? '来源交办尚未启动，核对后可按原编号恢复'
+            : row.execution_status === 'completed' ? '原工作台签收不能由清单摘要证明，需在本机原任务重新确认'
+              : '原任务执行结果需在原环境核实',
         }));
       }
       const engaged = new Set(['workbench_ceo_goal_plans', 'workbench_unassigned_target_handoffs',
@@ -913,14 +945,16 @@ export class WorkbenchRecoveryAdapter {
       || typeof value.goal !== 'string' || !value.goal.trim() || value.goal.length > 2000 || hasCredentialSignal(value)) {
       throw new Error('普通任务证据格式无效');
     }
-    const sourceStatus = ['starting','running','interrupted','completed','failed','cancelled','pending_attribution','unknown'].includes(value.sourceStatus)
+    const sourceEvidence = sanitizeSourceEvidence(value.sourceEvidence);
+    const sourceStatus = isUnstartedRecovery(value.sourceStatus, sourceEvidence)
+      || ['starting','running','interrupted','completed','failed','cancelled','pending_attribution','unknown'].includes(value.sourceStatus)
       ? value.sourceStatus : 'unknown';
     const row = { recovered_into_binding_id: recoveredIntoBindingId, source_binding_id: value.sourceBindingId,
       source_manifest_digest: value.sourceManifestDigest, source_task_id: value.originalTaskId, source_status: sourceStatus,
       goal: value.goal, card_id: typeof value.cardId === 'string' ? value.cardId : null,
       source_created_at: typeof value.createdAt === 'string' ? value.createdAt : '',
       reason: typeof value.reason === 'string' ? value.reason.slice(0, 500) : '原任务状态需核对',
-      source_evidence_json: json({ sourceEvidence: sanitizeSourceEvidence(value.sourceEvidence), localReview: null,
+      source_evidence_json: json({ sourceEvidence, localReview: null,
         importedHistory: sanitizeImportedRecoveryHistory(value.sourceReceipts) }), imported_at: new Date().toISOString() };
     const inserted = db.prepare(`INSERT OR IGNORE INTO workbench_archive_recovery_pending_tasks
       (recovered_into_binding_id,source_binding_id,source_manifest_digest,source_task_id,source_status,goal,card_id,source_created_at,reason,source_evidence_json,imported_at)
@@ -931,7 +965,7 @@ export class WorkbenchRecoveryAdapter {
     const savedEvidence = saved && readStoredRecoveryEvidence(saved.source_evidence_json);
     if (!saved || saved.source_status !== row.source_status || saved.goal !== row.goal || saved.card_id !== row.card_id
       || saved.source_created_at !== row.source_created_at || saved.reason !== row.reason
-      || json(savedEvidence.sourceEvidence) !== json(sanitizeSourceEvidence(value.sourceEvidence))) throw new Error('已有不同任务证据，保留本机记录');
+      || json(savedEvidence.sourceEvidence) !== json(sourceEvidence)) throw new Error('已有不同任务证据，保留本机记录');
     const mergedHistory = [...savedEvidence.importedHistory, ...sanitizeImportedRecoveryHistory(value.sourceReceipts)];
     const uniqueHistory = [...new Map(mergedHistory.map(item => [`${item.phase}:${item.status}:${item.evidenceDigest}:${item.decidedAt}`, item])).values()].slice(-40);
     const historyChanged = json(uniqueHistory) !== json(savedEvidence.importedHistory);
@@ -1018,6 +1052,10 @@ export class WorkbenchRecoveryAdapter {
       } catch { return { ...reference, verified: false }; }
     }));
     const continuationBlockers = recoveryContinuationBlockers(item, referenceChecks);
+    if (isUnstartedRecovery(item.sourceStatus, item.sourceEvidence)
+      && this.store.getCard?.(item.cardId)?.responsibleAgentId !== item.sourceEvidence.sourceState.agentId) {
+      continuationBlockers.push('本机项目的当前负责人与来源交办不一致');
+    }
     return { ...item, referenceChecks, evidenceReady: taskEvidenceIsComplete(item, referenceChecks),
       continuationReady: continuationBlockers.length === 0, continuationBlockers, sourceOnly: true };
   }
@@ -1033,8 +1071,7 @@ export class WorkbenchRecoveryAdapter {
     }
     const current = await this.readRecoveryTaskEvidence(recoveredIntoBindingId, { taskId, sourceBindingId, sourceManifestDigest });
     if (!current || current.evidenceDigest !== expectedEvidenceDigest) throw new Error('recovery-task-evidence-changed');
-    const blockers = recoveryContinuationBlockers(current, current.referenceChecks ?? []);
-    if (blockers.length) throw new Error('recovery-task-continuation-evidence-incomplete');
+    if (!current.continuationReady) throw new Error('recovery-task-continuation-evidence-incomplete');
 
     const existing = this.store.getHandoff?.(taskId);
     if (existing) {
@@ -1053,7 +1090,8 @@ export class WorkbenchRecoveryAdapter {
     const handoff = this.store.restoreArchiveHandoff({ originalTaskId: taskId, cardId: current.cardId, agentId,
       goal: current.goal, sourceBindingId, sourceManifestDigest, evidenceDigest: expectedEvidenceDigest,
       createdAt: current.createdAt, checkpoint: recoveryContinuationCheckpoint(current),
-      operatingVideo: current.sourceEvidence?.operatingVideo === true });
+      operatingVideo: current.sourceEvidence?.operatingVideo === true,
+      unstarted: isUnstartedRecovery(current.sourceStatus, current.sourceEvidence) });
     if (!sameArchiveRecoveryHandoff(handoff, current, expectedEvidenceDigest)) throw new Error('recovery-task-local-conflict');
     return handoff;
   }

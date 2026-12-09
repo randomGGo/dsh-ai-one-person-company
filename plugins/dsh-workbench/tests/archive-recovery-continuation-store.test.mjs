@@ -180,6 +180,80 @@ it.each([false, true])('restores the original task only after local checkpoint v
   }
 });
 
+it('recovers a provably unstarted assignment while leaving queued and unknown tasks as evidence', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-unstarted-archive-'));
+  const source = new WorkbenchStore(path.join(root, 'source'));
+  const target = new WorkbenchStore(path.join(root, 'target'));
+  const nextStore = new WorkbenchStore(path.join(root, 'next'));
+  const archive = path.join(root, 'archive');
+  fs.mkdirSync(path.join(archive, '00-入口'), { recursive: true });
+  const recoveryFor = async (store, name) => {
+    ensureDefaultOrganization(store);
+    const archiveWorkspace = createArchiveWorkspace({ store, stateDir: path.join(root, name), discoveryRoots: [] });
+    const { bindingId } = await archiveWorkspace.bindArchiveLocation(archive);
+    const workspace = createArchiveRecoveryWorkspace({ store, archiveWorkspace, requireOwner() {}, autoUpdate: false });
+    return { bindingId, ...workspace };
+  };
+  let a, b;
+  try {
+    a = await recoveryFor(source, 'source');
+    b = await recoveryFor(target, 'target');
+    const card = source.saveCard({ title: '合成项目', projectName: '合成项目', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+    const add = goal => source.createHandoff({ requestId: randomUUID(), cardId: card.id, agentId: DEFAULT_PROJECT_MANAGER_AGENT_ID, goal });
+    const draft = add('整理合成资料的第一部分');
+    const queued = add('整理合成资料的第二部分');
+    const unclear = add('核对已有合成结果');
+    source.db.prepare("INSERT INTO workbench_execution_queue (handoff_id,state,requested_at) VALUES(?,'queued',?)").run(queued.id, queued.createdAt);
+    source.db.prepare('UPDATE workbench_handoffs SET execution_prompt_intent_at=? WHERE id=?').run(unclear.createdAt, unclear.id);
+    const scopes = ['projects', 'tasks', 'agents'];
+    const { manifest } = await a.actions.backupArchiveRecovery({ bindingId: a.bindingId, scopes });
+    const restore = { bindingId: b.bindingId, scopes, mode: 'incremental', confirmed: true, fingerprint: manifest.fingerprint };
+    await b.actions.restoreArchiveRecovery(restore);
+    expect((await b.actions.restoreArchiveRecovery(restore)).imported).toBe(0);
+    const read = task => b.actions.readArchiveRecoveryEvidenceTask({ bindingId: b.bindingId, taskId: task.id });
+    const unstarted = await read(draft);
+    expect(unstarted).toMatchObject({ sourceStatus: 'pending', continuationReady: true,
+      sourceEvidence: { sourceState: { kind: 'unstarted', status: 'pending', agentId: draft.agentId } } });
+    for (const task of [queued, unclear]) {
+      expect(await read(task)).toMatchObject({ sourceStatus: 'unknown', continuationReady: false });
+      expect(target.getHandoff(task.id)).toBeNull();
+    }
+    const input = { bindingId: b.bindingId, taskId: draft.id, sourceBindingId: unstarted.sourceBindingId,
+      sourceManifestDigest: unstarted.sourceManifestDigest, expectedEvidenceDigest: unstarted.evidenceDigest };
+    await expect(b.actions.prepareArchiveRecoveryTaskContinuation(input)).rejects.toThrow('recovery-task-continuation-confirmation-required');
+    expect(target.getHandoff(draft.id)).toBeNull();
+    const other = await target.createAgent({ name: '合成替换负责人' });
+    const recoveredCard = target.getCard(card.id);
+    target.saveCard({ ...recoveredCard, responsibleAgentId: other.id });
+    expect((await read(draft)).continuationBlockers).toContain('本机项目的当前负责人与来源交办不一致');
+    await expect(b.actions.prepareArchiveRecoveryTaskContinuation({ ...input, sourceStoppedConfirmed: true }))
+      .rejects.toThrow('recovery-task-continuation-evidence-incomplete');
+    target.saveCard(recoveredCard);
+    const restored = await b.actions.prepareArchiveRecoveryTaskContinuation({ ...input, sourceStoppedConfirmed: true });
+    expect(restored).toMatchObject({ id: draft.id, cardId: card.id, agentId: draft.agentId, createdAt: draft.createdAt,
+      snapshot: { archiveRecovery: { unstarted: true, checkpoint: { stage: '待启动' } } },
+      execution: { status: 'pending', queue: null, requestId: null, sessionId: null } });
+    expect(target.getNativeTextAuthorization(draft.id)).toBeNull();
+    expect(() => target.queueHandoffExecution(draft.id)).toThrow('archive-recovery-text-scope-required');
+    expect(await b.actions.prepareArchiveRecoveryTaskContinuation({ ...input, sourceStoppedConfirmed: true })).toEqual(restored);
+    expect(target.db.prepare('SELECT count(*) AS count FROM workbench_handoffs WHERE id=?').get(draft.id).count).toBe(1);
+    const reExport = await b.actions.backupArchiveRecovery({ bindingId: b.bindingId, scopes, fingerprint: manifest.fingerprint });
+    const next = await recoveryFor(nextStore, 'next');
+    try {
+      await next.actions.restoreArchiveRecovery({ ...restore, bindingId: next.bindingId, fingerprint: reExport.manifest.fingerprint });
+      const all = await next.actions.listArchiveRecoveryEvidence({ bindingId: next.bindingId });
+      const current = all.tasks.find(task => task.id === draft.id && task.sourceManifestDigest === reExport.manifest.fingerprint);
+      expect(current).toMatchObject({ sourceStatus: 'pending', sourceEvidence: { sourceState: { kind: 'unstarted' } } });
+    } finally {
+      await next.close();
+    }
+  } finally {
+    await a?.close(); await b?.close();
+    source.close(); target.close(); nextStore.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('pins an archive recovery handoff to one original ID while new local authorization and start remain explicit', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-archive-continued-task-'));
   const store = new WorkbenchStore(root);
