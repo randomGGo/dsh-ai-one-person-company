@@ -77,7 +77,7 @@ function safeMetricPayload(metric, value, owner, repository) {
   return false;
 }
 
-function parseGitHubPayload(row) {
+export function parseGitHubObservationPayload(row) {
   let payload;
   try { payload = JSON.parse(row.payload_json); } catch { throw new Error('recovery-github-observation-payload-invalid'); }
   if (!safeMetricPayload(row.metric, payload, row.repository_owner, row.repository_name)) throw new Error('recovery-github-observation-payload-invalid');
@@ -87,7 +87,7 @@ function parseGitHubPayload(row) {
     assets: (release.assets ?? []).map(asset => ({ id: asset.id, name: asset.name, size: asset.size ?? 0,
       downloadUrl: asset.downloadUrl, downloadCount: asset.downloadCount ?? 0 })),
   }));
-  return json(payload);
+  return payload;
 }
 
 function snapshotParts(row) {
@@ -149,7 +149,7 @@ function parseRecord(type, value) {
       || !validText(value.repository_owner, 100) || !validText(value.repository_name, 100)
       || value.repository_owner !== value.repository_owner.toLowerCase() || value.repository_name !== value.repository_name.toLowerCase()
       || !METRICS.has(value.metric) || !validDate(value.captured_at)) throw new Error('recovery-github-observation-invalid');
-    return { ...value, payload_json: parseGitHubPayload(value) };
+    return { ...value, payload_json: json(parseGitHubObservationPayload(value)) };
   }
   if (type === 'project:douyin-binding') {
     const keys = ['account_identity', 'card_id', 'reader_scope', 'last_success_at', 'updated_at'];

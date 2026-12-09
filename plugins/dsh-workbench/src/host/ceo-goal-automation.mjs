@@ -182,6 +182,12 @@ export function createCeoGoalAutomation({
   async function startTextStage(targetId, row, handoffId) {
     const task = store.getHandoff(handoffId);
     if (task?.execution.status !== 'pending') return;
+    const operating = readPlan(targetId).scope?.operating;
+    const sourceBlocked = () => operating?.githubSource && getSourceBlocker({
+      cardId: operating.cardId, goal: store.getUnassignedTarget(targetId)?.goal, operating,
+    });
+    let reason = sourceBlocked();
+    if (reason) { markPaused(reason, targetId); return; }
     const preview = await nativeAuthorization.preview({ handoffId });
     const live = find(targetId);
     if (live?.plan_handoff_id !== row.plan_handoff_id || live.pause_reason || live.expires_at <= Date.now()
@@ -198,6 +204,8 @@ export function createCeoGoalAutomation({
       || previous.snapshotDigest !== preview.snapshotDigest) {
       throw new Error('model-scope-changed');
     }
+    reason = sourceBlocked();
+    if (reason) { markPaused(reason, targetId); return; }
     await start(handoffId);
   }
 
@@ -423,8 +431,18 @@ export function createCeoGoalAutomation({
     if (existing) {
       const current = readPlan(targetId);
       const operating = current.scope?.operating ?? current.operating;
-      const sourceReady = ['github-source-required', 'douyin-source-required'].includes(existing.pause_reason)
-        && current.receipt?.cardId && !getSourceBlocker({ cardId: current.receipt.cardId, goal: store.getUnassignedTarget(targetId)?.goal, operating });
+      const grant = current.receipt && continuation.get(current.receipt.handoffId);
+      const workflowSourcePaused = grant?.status === 'paused' && operating?.githubSource
+        && ['github-source-required', 'operating-source-changed'].includes(grant.reason);
+      const sourcePaused = ['github-source-required', 'douyin-source-required'].includes(existing.pause_reason)
+        || existing.pause_reason === 'operating-source-changed' && operating?.githubSource;
+      const cardId = current.receipt?.cardId ?? (operating?.githubSource ? operating.cardId : null);
+      const sourceReady = (sourcePaused || workflowSourcePaused) && cardId
+        && !getSourceBlocker({ cardId, goal: store.getUnassignedTarget(targetId)?.goal, operating });
+      if (workflowSourcePaused && sourceReady) {
+        await continuation.resume(current.receipt.handoffId);
+        return read(targetId);
+      }
       if ((sourceReady || existing.pause_reason === 'video-output-unavailable' && canPrepareVideoTask()) && existing.expires_at > Date.now()) {
         store.db.prepare('UPDATE workbench_ceo_goal_automation SET pause_reason=NULL WHERE target_id=? AND pause_reason=?')
           .run(targetId, existing.pause_reason);

@@ -5,7 +5,7 @@ import { createVideoTaskWorkspace } from './video-task-workspace.mjs';
 import { createArchiveRecoveryWorkspace } from './archive-recovery-workspace.mjs';
 import { createGitHubProjectObservations } from './github-project-observations.mjs';
 import { createGitHubCliTrafficCredential } from './github-cli-traffic-credential.mjs';
-import { captureOperatingTaskScope, createOperationsWorkspaceActions, effectiveOperatingCapabilityVersion, operatingSourceBlocker, operatingTaskMemberAllowed, registerOperatingProjectForCard, rollBackUnverifiedGitHubVersion, validOperatingProjectScope } from './operations-workspace.mjs';
+import { captureOperatingTaskScope, createOperationsWorkspaceActions, effectiveOperatingCapabilityVersion, getGitHubTaskEvidence, operatingSourceBlocker, operatingTaskMemberAllowed, registerOperatingProjectForCard, rollBackUnverifiedGitHubVersion, validOperatingProjectScope } from './operations-workspace.mjs';
 import { createGitHubUpgradeActions } from './github-upgrade.mjs';
 import { createGoalWorkflowService } from './goal-workflow.mjs';
 import { createWorkflowFileDeliveryInspector } from './workflow-file-delivery.mjs';
@@ -1468,6 +1468,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       const archiveBindingId = grant?.allowArchiveExcerpts ? await currentArchiveBinding() : null;
       if (grant?.allowArchiveExcerpts && !archiveBindingId) return { authorized: false, covered: true };
       if (handoff.snapshot?.ceoPlanScope && !store.isCurrentCeoGoalPlanHandoff(binding.handoffId)) return { authorized: false, covered: true };
+      if (getGitHubTaskEvidence(store, handoff, grant.goalWorkflowStage?.rootHandoffId)?.reason) return { authorized: false, covered: true };
       return store.authorizeNativeModelRequest({ attemptId, sessionId, requestId, provider, model, archiveBindingId });
     },
     async authorizeModelRoute({ handoffId, sessionId, requestId, provider, model }) {
@@ -1482,6 +1483,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
       const archiveBindingId = grant?.allowArchiveExcerpts ? await currentArchiveBinding() : null;
       if (grant?.allowArchiveExcerpts && !archiveBindingId) return { authorized: false, covered: true };
       if (handoff.snapshot?.ceoPlanScope && !store.isCurrentCeoGoalPlanHandoff(handoffId)) return { authorized: false, covered: true };
+      if (getGitHubTaskEvidence(store, handoff, grant.goalWorkflowStage?.rootHandoffId)?.reason) return { authorized: false, covered: true };
       return store.authorizeNativeModelRoute({ handoffId, sessionId, requestId, provider, model, archiveBindingId });
     },
     async authorizeToolOperation(input) {

@@ -1,5 +1,7 @@
 import { createOperatingSourceAttention } from './operating-source-attention.mjs';
 import { createOperatingVideoTeam } from './operating-video-team.mjs';
+import { parseGitHubObservationPayload } from './recovery/operating-recovery-observations.mjs';
+import { stableJsonString } from '../shared/stable-json.mjs';
 import { DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../shared/default-organization.mjs';
 import { DOUYIN_PROJECT_METRICS, latestThreeDouyinWorks } from '../shared/douyin-observation.mjs';
 import { VIDEO_EDITING_ROLE_KEYS } from '../shared/video-editing-readiness.mjs';
@@ -134,15 +136,65 @@ function douyinProjectSourceEvidence(db, accountIdentity, snapshotId, includeWor
   return evidence;
 }
 
+function gitHubObservationFacts(row) {
+  try {
+    const value = parseGitHubObservationPayload(row);
+    switch (row.metric) {
+      case 'releases':
+        return value.map(({ id, tag, publishedAt, url }) => ({ id, tag, publishedAt, url }));
+      case 'feedback':
+        return { sampledCount: value.length, example: value[0] ? { number: value[0].number, url: value[0].url } : null };
+      case 'stars':
+        return value;
+      case 'traffic': {
+        const { window, viewCount, uniqueVisitors, cloneCount, uniqueCloners } = value;
+        return { window, viewCount, uniqueVisitors, cloneCount, uniqueCloners };
+      }
+      default: return null;
+    }
+  } catch { return null; }
+}
+
 function selectedGitHubEvidence(db, cardId, binding, githubSource, version) {
   if (!binding || githubSource.repository !== `${binding.repository_owner}/${binding.repository_name}`) return null;
-  const find = db.prepare(`SELECT observation_id AS id,metric,captured_at AS capturedAt FROM workbench_github_project_observations
+  const find = db.prepare(`SELECT observation_id AS id,metric,captured_at AS capturedAt,payload_json,repository_owner,repository_name
+    FROM workbench_github_project_observations
     WHERE observation_id=? AND binding_id=? AND project_id=? AND project_card_id=? AND repository_owner=? AND repository_name=?`);
   const evidence = githubSource.observationIds.map(id => find.get(
     id, binding.binding_id, cardId, cardId, binding.repository_owner, binding.repository_name));
   if (evidence.some(item => !item || item.metric !== 'releases' && version < 2 || item.metric === 'traffic' && !binding.traffic_permission)
     || new Set(evidence.map(item => item.metric)).size !== evidence.length) return null;
-  return evidence;
+  return evidence.map(row => ({ id: row.id, metric: row.metric, capturedAt: row.capturedAt, facts: gitHubObservationFacts(row) }));
+}
+
+function checkPinnedGitHubEvidence(store, operating) {
+  const { cardId, githubSource } = operating;
+  if (!validOperatingProjectScope(store, { cardId, projectId: cardId })) return { reason: 'operating-source-changed' };
+  const binding = store.db.prepare(`SELECT * FROM workbench_github_project_bindings
+    WHERE project_id=? AND project_card_id=?`).get(cardId, cardId);
+  if (binding && githubSource.repository !== `${binding.repository_owner}/${binding.repository_name}`) return { reason: 'operating-source-changed' };
+  if (binding?.status !== 'active' || !binding.last_success_at) return { reason: 'github-source-required' };
+  const observations = selectedGitHubEvidence(store.db, cardId, binding, githubSource,
+    effectiveOperatingCapabilityVersion(store, cardId, 'github'));
+  if (!observations || !Array.isArray(operating.evidence) || observations.length !== operating.evidence.length
+    || observations.some((item, index) => {
+      const saved = operating.evidence[index];
+      return item.id !== saved?.id || item.metric !== saved.metric || item.capturedAt !== saved.capturedAt
+        || saved.facts !== undefined && stableJsonString(item.facts) !== stableJsonString(saved.facts);
+    })) return { reason: 'github-source-required' };
+  return { evidence: { repository: githubSource.repository, observations } };
+}
+
+export function getGitHubTaskEvidence(store, handoff, rootHandoffId = null) {
+  let operating = handoff?.snapshot?.ceoPlanScope?.operating;
+  if (rootHandoffId && !operating && store.db.prepare("SELECT 1 FROM sqlite_master WHERE name='workbench_unassigned_target_handoffs'").get()) {
+    const plan = store.db.prepare(`SELECT p.scope_json FROM workbench_ceo_goal_plans p
+      JOIN workbench_unassigned_target_handoffs h ON h.target_id=p.target_id WHERE h.handoff_id=?`).get(rootHandoffId);
+    if (plan) operating = JSON.parse(plan.scope_json).operating;
+  }
+  if (!operating?.githubSource) return null;
+  if (rootHandoffId && handoff?.cardId !== operating.cardId) return { reason: 'operating-source-changed' };
+  return checkPinnedGitHubEvidence(store, operating);
 }
 
 export function captureOperatingTaskScope(store, { cardId, capability, sourceSnapshotId, githubSource }) {
@@ -209,7 +261,11 @@ export function operatingTaskMemberAllowed(store, cardId, agent) {
 }
 
 export function operatingSourceBlocker(store, { cardId, goal, operating } = {}) {
-  if (operating?.source && captureOperatingTaskScope(store, { cardId, capability: operating.capability }).source !== operating.source) {
+  if (operating?.githubSource) {
+    if (cardId !== operating.cardId) return 'operating-source-changed';
+    const blocked = checkPinnedGitHubEvidence(store, operating).reason;
+    if (blocked) return blocked;
+  } else if (operating?.source && captureOperatingTaskScope(store, { cardId, capability: operating.capability }).source !== operating.source) {
     return 'operating-source-changed';
   }
   if (!cardId || typeof goal !== 'string' || !operating && !/读取|查看|核对|观察|统计|取数|复盘|比较|分析|汇总/.test(goal)) return null;
@@ -222,7 +278,6 @@ export function operatingSourceBlocker(store, { cardId, goal, operating } = {}) 
     const binding = db.prepare(`SELECT * FROM workbench_github_project_bindings WHERE project_card_id=? AND project_id=?`).get(cardId, cardId);
     if (!binding || binding.status !== 'active' || !binding.last_success_at) return 'github-source-required';
     const version = effectiveOperatingCapabilityVersion(store, cardId, 'github');
-    if (operating?.githubSource && !selectedGitHubEvidence(db, cardId, binding, operating.githubSource, version)) return 'github-source-required';
     const available = new Set(db.prepare(`SELECT DISTINCT metric FROM workbench_github_project_observations
       WHERE binding_id=? AND repository_owner=? AND repository_name=?`).all(
       binding.binding_id, binding.repository_owner, binding.repository_name).map(row => row.metric));

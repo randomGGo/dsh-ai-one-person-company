@@ -5,6 +5,7 @@ import { createFailedReviewRecovery, failedReviewRecoveryStatus, ownerReturnedRe
 import { DEFAULT_CEO_AGENT_ID } from '../shared/default-organization.mjs';
 import { execAtomicSchema } from './sqlite-schema-batch.mjs';
 import { ceoGoalRequestsToolFreeOutput } from './ceo-goal-routing.mjs';
+import { getGitHubTaskEvidence } from './operations-workspace.mjs';
 
 const minimumReviewRequests = (fileTools, finalTextReview = false) => fileTools ? 3 : finalTextReview ? 1 : 2;
 const minimumExecutorRequests = fileTools => fileTools ? 2 : 1;
@@ -1403,7 +1404,15 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
     return store.transaction(() => claimDispatchInTransaction(row, step, role, agentId, attempt));
   }
 
+  function pauseForGitHubSource(handoffId) {
+    const reason = getGitHubTaskEvidence(store, store.getHandoff(handoffId), handoffId)?.reason;
+    if (!reason) return false;
+    setStatus(handoffId, 'paused', reason);
+    return true;
+  }
+
   async function bindAndStart(row, step, role, agentId, attempt, activationClaimId = null, { assertCurrent = () => {} } = {}) {
+    if (pauseForGitHubSource(row.root_handoff_id)) return;
     const requestId = goalWorkflowRequestIdFor(row.root_handoff_id, role === 'executor' ? step.id : `${step.id}:review`, attempt);
     let task = store.db.prepare('SELECT * FROM workbench_goal_workflow_continuation_tasks WHERE request_id=?').get(requestId);
     if (!task) task = claimDispatch(row, step, role, agentId, attempt);
@@ -1647,6 +1656,7 @@ export function createGoalWorkflowContinuation({ store, workflow, resolveRoute, 
         const sourceAttempt = step.attempts?.at(-1);
         const authorizedStep = policy.plan.find((item) => item.id === step.id);
         if (!binding && policy.routineRework) {
+          if (pauseForGitHubSource(handoffId)) return get(handoffId);
           const block = store.transaction(() => {
             const live = getRow(handoffId);
             if (live?.grant_id !== row.grant_id || live.status !== 'active' || live.expires_at <= Date.now()
