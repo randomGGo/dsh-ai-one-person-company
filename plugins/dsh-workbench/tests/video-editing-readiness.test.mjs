@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { VideoEditingPage } from '../src/client/VideoEditingPage.jsx';
 import { assessVideoEditingReadiness, videoMp4DeliveryForHandoff } from '../src/shared/video-editing-readiness.mjs';
 
 const projectName = '合成视频项目';
@@ -51,5 +54,12 @@ describe('MP4 delivery for the original task', () => {
     expect(videoMp4DeliveryForHandoff({ handoffId, artifacts: [artifact] }).status).toBe('playback-unavailable');
     expect(videoMp4DeliveryForHandoff({ handoffId, artifacts: [{ ...artifact, handoffId: 'other-task' }] }).status)
       .toBe('missing-artifact');
+  });
+
+  it('offers a way to reopen the sole verified MP4 without rendering authorization', () => {
+    const html = renderToStaticMarkup(createElement(VideoEditingPage, { handoffId, projectName,
+      artifacts: [{ ...artifact, attemptId: 'first' }], onOpenArtifact: () => {} }));
+    expect(html).toContain('打开成片</button>');
+    expect(html).not.toContain('<video');
   });
 });
