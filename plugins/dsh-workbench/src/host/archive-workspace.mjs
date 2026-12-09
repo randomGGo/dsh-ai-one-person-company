@@ -901,7 +901,8 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
           await verifyOpenedEntry(opened, before, after, bytesRead);
           if (bytesRead !== length) throw new Error('archive-preview-changed-during-read');
           const truncated = opened.size > length;
-          return { relativePath: rel, type: 'text', text: decodeArchiveText(buffer, truncated), truncated };
+          return { relativePath: rel, type: 'text', text: decodeArchiveText(buffer, truncated), truncated,
+            ...(!truncated && { contentSha256: createHash('sha256').update(buffer).digest('hex') }) };
         } finally { await opened.handle.close(); }
       }
       return { ...entry, previewAllowed: false };

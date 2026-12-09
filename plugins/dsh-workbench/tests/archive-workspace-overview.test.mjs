@@ -618,7 +618,15 @@ describe('archive workspace overview and safe preview', () => {
     await adapter.bindArchiveLocation(archiveRoot);
     await expect(adapter.previewArchiveEntry('00-入口/README.md')).resolves.toMatchObject({ type: 'markdown', text: '# 合成入口\n正文仅供预览测试 body-only-token', truncated: false });
     await expect(adapter.previewArchiveEntry('01-个人档案/个人说明.txt')).resolves.toMatchObject({ type: 'text', text: '合成个人说明\n纯文本', truncated: false });
-    await expect(adapter.previewArchiveEntry('02-项目档案/项目甲/preview.txt')).resolves.toMatchObject({ type: 'text', truncated: true });
+    const csv = '月份,金额\r\n2026-12,42\r\n';
+    const csvBytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(csv)]);
+    await fs.writeFile(path.join(archiveRoot, '02-项目档案/项目甲/经营月报.csv'), csvBytes);
+    await expect(adapter.previewArchiveEntry('02-项目档案/项目甲/经营月报.csv')).resolves.toMatchObject({
+      type: 'text', text: csv, truncated: false, contentSha256: createHash('sha256').update(csvBytes).digest('hex'),
+    });
+    const truncated = await adapter.previewArchiveEntry('02-项目档案/项目甲/preview.txt');
+    expect(truncated).toMatchObject({ type: 'text', truncated: true });
+    expect(truncated.contentSha256).toBeUndefined();
     await expect(adapter.previewArchiveEntry('02-项目档案/项目甲/truncated-utf8.txt')).resolves.toMatchObject({ type: 'text', truncated: true });
     await expect(adapter.previewArchiveEntry('02-项目档案/项目甲/invalid-utf8.txt')).rejects.toThrow('archive-text-not-valid-encoding');
     await expect(adapter.previewArchiveEntry('02-项目档案/项目甲/image.png')).resolves.toMatchObject({ type: 'image', mimeType: 'image/png', base64: expect.any(String) });
