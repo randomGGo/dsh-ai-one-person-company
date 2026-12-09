@@ -91,11 +91,15 @@ export async function resolveLinuxDocumentsDir(home = homedir(), env = process.e
 function resolveDocumentsDir(provided) {
   if (provided) return Promise.resolve(provided);
   if (!knownDocumentsDirPromise) {
-    knownDocumentsDirPromise = process.platform === 'win32'
+    const lookup = process.platform === 'win32'
       ? new Promise((resolve, reject) => execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', WINDOWS_DOCUMENTS_COMMAND], { windowsHide: true, timeout: 10000, maxBuffer: 4096 }, (error, stdout) => error ? reject(new Error('archive-documents-folder-unavailable')) : resolve(stdout.trim() || path.join(process.env.USERPROFILE ?? '', 'Documents'))))
       : process.platform === 'linux'
         ? resolveLinuxDocumentsDir()
         : Promise.resolve(nonWindowsDocumentsDir(process.env.USERPROFILE, homedir()));
+    knownDocumentsDirPromise = lookup.catch(error => {
+      knownDocumentsDirPromise = undefined;
+      throw error;
+    });
   }
   return knownDocumentsDirPromise;
 }
