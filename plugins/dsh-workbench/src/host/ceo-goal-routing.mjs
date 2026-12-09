@@ -60,7 +60,7 @@ export function ceoGoalRequestsToolFreeOutput(goal) {
     && !clauses.some(clause => !negated.test(clause) && (codeWorkspaceAction.test(clause) || codeFileDeliverable.test(clause)));
 }
 
-export function ceoGoalRouting(goal) {
+export function ceoGoalRouting(goal, videoProjectName = null) {
   const trimmed = goal.trim();
   if (nonExecution.test(trimmed)) return null;
   const clauses = trimmed.split(/[，,。！？；;\n]/u).map(clause => clause.trim())
@@ -77,7 +77,11 @@ export function ceoGoalRouting(goal) {
   const requiresVideoOutput = videoClauses.some((clause, index) => !videoPlanning.test(clause)
     && (videoOutput.test(clause) || videoWorkflows[index]?.id === 'video-existing-footage-edit'));
   const videoTask = Boolean(video || requiresVideoOutput || videoClauses.some(clause => videoPlanning.test(clause)));
-  if (code === videoTask) return null;
+  if (code === videoTask) {
+    return !code && videoProjectName && !ceoGoalRequestsToolFreeOutput(goal)
+      ? { kind: 'video', projectName: videoProjectName, needsWorkspace: true, requiresVideoOutput: true }
+      : null;
+  }
   if (code) {
     const inlineSource = clauses.some(clause => inlineCodeOnly.test(clause))
       && !clauses.some(clause => codeWorkspaceAction.test(clause) || codeFileDeliverable.test(clause));

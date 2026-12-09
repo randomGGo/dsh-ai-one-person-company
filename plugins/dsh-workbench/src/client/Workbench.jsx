@@ -6,6 +6,7 @@ import pluginPackage from '../../package.json';
 
 import { GitHubProjectObservations } from './GitHubProjectObservations.jsx';
 import { VideoEditingTaskPanel } from './VideoEditingTaskPanel.jsx';
+import { hasVideoTaskGoal } from '../shared/video-editing-readiness.mjs';
 import { OperatingDirectionEntry } from './ProjectCatalog.jsx';
 import { VideoEditingPage } from './VideoEditingPage.jsx';
 import { ProjectDouyin } from './ProjectDouyin.jsx';
@@ -434,6 +435,11 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const ceoTargetsByHandoff = useMemo(() => new Map(workspace.unassignedTargets
     .filter(target => target.ceoPlanApplied && target.handoffId).map(target => [target.handoffId, target])),
   [workspace.unassignedTargets]);
+  const operatingVideoCards = useMemo(() => new Map(workspace.unassignedTargets
+    .filter(target => target.operatingVideo && target.handoffId && target.cardId)
+    .map(target => [target.handoffId, target.cardId])), [workspace.unassignedTargets]);
+  const isVideoTask = task => hasVideoTaskGoal(task.goal ?? task.snapshot?.goal)
+    || Boolean(task.cardId && operatingVideoCards.get(task.id) === task.cardId);
   const completedWorkflowIds = useMemo(() => new Set(workspace.completedWorkflowHandoffIds), [workspace.completedWorkflowHandoffIds]);
   const completedDeliveryByTask = useMemo(() => new Map(workspace.completedWorkflowDeliverySummaries?.map(item => [item.handoffId, item])),
     [workspace.completedWorkflowDeliverySummaries]);
@@ -5253,7 +5259,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <OperatingDirectionEntry adapter={adapter} cards={workspace.cards} registeredProjectCardIds={workspace.registeredProjectCardIds} capability={direction.capability}
           busy={busy} onHandoff={openOperatingHandoff}
           onProjectCreated={rememberOperatingProject}
-          tasks={direction.id === 'videoEditing' ? overviewHandoffs.filter(task => /(MP4|成片|剪辑|视频)/i.test(task.goal ?? task.snapshot?.goal ?? '')) : []}
+          tasks={direction.id === 'videoEditing' ? overviewHandoffs.filter(isVideoTask) : []}
           onOpenTask={(task, trigger) => viewOverviewHandoff(task, { trigger, expectedCardId: task.cardId, overviewTaskSource: 'videoEditing' })} />
       </div>}
       {(activeTab === 'overview' || (activeTab === 'agentSettings' || readingAgentCardHistory) && graphAgentJourney
@@ -5801,7 +5807,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         </section>}
         {todoTaskHeading && selectedTask && <TaskAttentionHistory adapter={adapter} handoffId={selectedTask.id} formatDate={formatDate} />}
         {todoTaskHeading && selectedTask?.snapshot?.card?.projectName && selectedTask.snapshot.purpose !== 'query'
-          && typeof adapter.videoEditing?.getTaskState === 'function' && /(MP4|成片|剪辑|视频)/i.test(selectedTask.goal) &&
+          && typeof adapter.videoEditing?.getTaskState === 'function' && isVideoTask(selectedTask) &&
           <details className="task-first-actions"><summary>视频剪辑与 MP4 成片</summary>
             <VideoEditingTaskPanel key={`video-editing-${selectedTask.id}`} adapter={adapter.videoEditing} handoffId={selectedTask.id}
               projectName={selectedTask.snapshot.card.projectName} agents={workspace.agents} />

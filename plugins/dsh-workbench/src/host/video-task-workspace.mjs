@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createDesktopVideoAdapter } from './video-desktop-adapter.mjs';
+import { hasVideoTaskGoal } from '../shared/video-editing-readiness.mjs';
 
 const APPROVAL_MS = 15 * 60_000;
 
@@ -16,7 +17,7 @@ export function createVideoTaskWorkspace({ store, stateDir, isOwnerAction, canRe
   function originalTask(handoffId) {
     const task = typeof handoffId === 'string' ? store.getHandoff(handoffId) : null;
     if (!task?.cardId || !store.getCard(task.cardId)?.projectName || task.snapshot?.purpose === 'query'
-      || !/(MP4|成片|剪辑|视频)/i.test(task.goal)) throw new Error('video-original-task-unavailable');
+      || (!hasVideoTaskGoal(task.goal) && !store.hasOperatingVideoTask(task.id, task.cardId))) throw new Error('video-original-task-unavailable');
     return task;
   }
   function requireOwner(handoffId) {

@@ -149,11 +149,12 @@ export function createCeoGoalPlanning({ store, goalWorkflow, unassignedTargetHan
       const confirming = prior?.status === 'clarification';
       if (confirming && confirmedRewriteDigest !== prior.proposalDigest) throw new Error('ceo-plan-rewrite-confirmation-required');
       const confirmedRewrite = confirming ? prior.proposal.rewrite : prior?.status !== 'stale' ? prior?.scope?.confirmedRewrite : null;
-      const routing = automated ? ceoGoalRouting(target.goal) : null;
       const activeCards = automated || prior?.scope?.businessCardIds?.length ? availableCards(current.card_id) : store.listCards();
       if (automated && current.card_id && !activeCards.some(card => card.id === current.card_id)) throw new Error('ceo-plan-card-changed');
       const operating = operatingScope ?? prior?.scope?.operating;
       if (operating && current.card_id !== operating.cardId) throw new Error('ceo-plan-card-changed');
+      const videoProjectName = operating?.capability === 'video' ? activeCards.find(card => card.id === operating.cardId)?.projectName : null;
+      const routing = automated ? ceoGoalRouting(target.goal, videoProjectName) : null;
       const businessCards = operating ? activeCards.filter(card => card.id === operating.cardId)
         : automated || prior?.scope?.businessCardIds?.length ? namedBusinessCards(activeCards, target.goal, current.card_id, answer) : [];
       if (automated && previous && prior?.proposal?.businessConflict && (businessCards.length !== 1

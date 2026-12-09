@@ -2,6 +2,8 @@ import { teamAgentMatchesRole } from './team-workflows.mjs';
 
 export const VIDEO_EDITING_ROLE_KEYS = ['director', 'footage', 'editor', 'contentReviewer'];
 
+export const hasVideoTaskGoal = (goal) => typeof goal === 'string' && /(MP4|成片|剪辑|视频)/i.test(goal);
+
 function enabledProjectMembers(agents, projectName, roleKey) {
   return agents.filter((agent) => agent.projectName === projectName
     && agent.status === 'enabled' && teamAgentMatchesRole(agent, roleKey));

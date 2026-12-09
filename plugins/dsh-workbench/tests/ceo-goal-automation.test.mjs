@@ -348,12 +348,12 @@ it('adds one missing project specialist only after the Owner confirms and reuses
   expect(starts).toEqual([ceo.handoffId, pending.staffingProgress.handoffId, result.receipt.firstTaskId]);
 });
 
-it('fills the video team on the original CEO task and opens that task even when local rendering is unavailable', async () => {
+it.each(['将已有口播素材剪成可播放 MP4', '按已确认的 A 版交付，请先核对缺项'])(
+  'fills the original video team and keeps the task available for the goal %s', async goal => {
   const { store, starts, complete, call, read, begin } = await fixture();
   const card = store.saveCard({ title: '合成剪辑项目', projectName: '合成剪辑项目', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
   registerOperatingProjectForCard(store, card.id);
-  const target = await call('saveProjectCeoTarget', { requestId: randomUUID(), cardId: card.id, capability: 'video',
-    goal: '将已有口播素材剪成可播放 MP4' });
+  const target = await call('saveProjectCeoTarget', { requestId: randomUUID(), cardId: card.id, capability: 'video', goal });
   const ceo = await begin(target.id);
   await complete(ceo.handoffId, { kind: 'existing', reason: '沿原视频项目', cardRef: 'C1', steps: oneStep });
   const pending = await read(target.id);
@@ -369,6 +369,11 @@ it('fills the video team on the original CEO task and opens that task even when 
   expect(team.map(row => row.role).sort()).toEqual(['contentReviewer', 'director', 'editor', 'footage']);
   expect(new Set(team.map(row => row.agent_id)).size).toBe(4);
   expect(store.getHandoff(ready.receipt.handoffId).execution.status).toBe('pending');
+  const opened = await call('getVideoTaskState', { handoffId: ready.receipt.handoffId });
+  expect(opened).toMatchObject({ handoffId: ready.receipt.handoffId, authorization: null, videoTeam: expect.any(Array) });
+  expect(store.listUnassignedTargets({ includeHandoffIds: true }).find(item => item.id === target.id))
+    .toMatchObject({ cardId: card.id, handoffId: ready.receipt.handoffId, operatingVideo: true });
+  expect(store.hasOperatingVideoTask(ready.receipt.handoffId, 'other-project')).toBe(false);
   expect(starts).toEqual([ceo.handoffId, pending.staffingProgress.handoffId]);
 });
 
@@ -1264,6 +1269,9 @@ it.each([
 });
 
 it('leaves negative requests and independent mixed deliverables to planning', () => {
+  expect(ceoGoalRouting('调研现有 A 版素材的节奏', '合成视频项目')).toBeNull();
+  expect(ceoGoalRouting('写一页 A 版说明，只交正文，不调用工具。', '合成视频项目')).toBeNull();
+  expect(ceoGoalRouting('写口播视频脚本和分镜', '合成视频项目')).toMatchObject({ kind: 'video', needsWorkspace: false });
   expect(ceoGoalRouting('不要写视频脚本')).toBeNull();
   expect(ceoGoalRouting('不要生成 shipment-counts.mjs，只读项目目标。')).toBeNull();
   expect(ceoGoalRouting('写一段介绍 shipment-counts.mjs 的说明。')).toBeNull();
