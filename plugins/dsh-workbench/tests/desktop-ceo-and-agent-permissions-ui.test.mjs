@@ -159,8 +159,9 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
     await page.getByRole('button', { name: '返回 CEO 日报', exact: true }).press('Enter');
     await acceptanceButton.and(page.locator(':focus')).waitFor();
 
-    const view = page.getByRole('group', { name: '总览视图', exact: true });
-    await view.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+    const nav = page.getByRole('navigation', { name: '工作台主导航', exact: true });
+    await nav.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+    await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
     const cards = page.locator('.overview-card-list');
     const cardAcceptance = cards.getByRole('button', { name: /^查看待终验：合成日报事件 10/u });
     await cardAcceptance.press('Enter');
@@ -168,7 +169,7 @@ it('keeps current CEO follow-up above a busy timeline and returns to an older ev
     await page.getByRole('button', { name: '返回业务卡', exact: true }).press('Enter');
     await cardAcceptance.and(page.locator(':focus')).waitFor();
 
-    await view.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
+    await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
     const projectWorkflow = page.locator('.overview-project-list').getByRole('button', { name: /^查看工作流：合成日报事件 9/u });
     await projectWorkflow.press('Enter');
     await reviewControl.waitFor();
@@ -331,6 +332,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await page.goto(fixtureUrl);
     await page.addStyleTag({ content: styles });
     await page.addScriptTag({ content: bundle });
+    const nav = page.getByRole('navigation', { name: '工作台主导航', exact: true });
     const support = page.getByRole('region', { name: 'CEO 工作区' });
     const summaries = support.locator(':scope > details > summary');
     await summaries.last().waitFor();
@@ -367,7 +369,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
       const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
       return node === document.activeElement && rect.top >= 0 && rect.bottom <= innerHeight && node.contains(hit);
     })).toBe(true);
-    expect(await page.getByRole('button', { name: '关系画布', exact: true }).getAttribute('aria-pressed')).toBe('true');
+    expect(await nav.getByRole('button', { name: '关系画布', exact: true }).getAttribute('aria-current')).toBe('page');
     await backToOverview.press('Enter');
     await jump.and(page.locator(':focus')).waitFor();
     await toolbar.waitFor({ state: 'hidden' });
@@ -396,7 +398,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await page.setViewportSize({ width: 2560, height: 1080 });
     await support.locator('.ceo-goal-intake > summary').press('Enter');
     const intakeBody = support.locator('.overview-intake-body');
-    const hintId = await intakeBody.getByText('保存后可在待办查看。', { exact: true }).getAttribute('id');
+    const hintId = await intakeBody.getByText(/CEO 会判断业务归属和岗位/u).getAttribute('id');
     expect(hintId).toBeTruthy();
     expect(await intakeBody.getByRole('textbox', { name: '交办目标' }).getAttribute('aria-describedby')).toBe(hintId);
     expect(await intakeBody.locator('form').evaluate(el => {
@@ -496,7 +498,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await editor.getByRole('button', { name: '放弃未保存修改' }).press('Enter');
     await page.setViewportSize({ width: 1040, height: 660 });
     await page.evaluate(() => { location.hash = '#unavailable'; });
-    await page.getByRole('button', { name: '总览', exact: true }).press('Enter');
+    await nav.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
     await page.getByRole('button', { name: 'Agent 设置', exact: true }).press('Enter');
     await page.getByRole('button', { name: '继续配置成员：合成权限成员' }).press('Enter');
     await permissions.press('Enter');
@@ -701,11 +703,11 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     const goal = '合成 CEO 目标定位';
     const goalInput = historicalSupport.getByRole('textbox', { name: '交办目标', exact: true });
     await goalInput.fill(goal);
-    const saveGoal = historicalSupport.getByRole('button', { name: '保存目标', exact: true });
+    const saveGoal = historicalSupport.getByRole('button', { name: '交给 CEO', exact: true });
     const saveProgress = historicalSupport.getByRole('status').filter({ hasText: '正在保存目标' });
     const saveFailure = historicalSupport.getByRole('alert').filter({ hasText: '暂未确认目标已保存' });
     const checkSave = historicalSupport.getByRole('button', { name: '核对本次保存', exact: true });
-    const receipt = historicalSupport.getByRole('button', { name: '在待办中查看', exact: true });
+    const receipt = historicalSupport.getByRole('button', { name: '打开原交办', exact: true });
     const goalStatusRegion = await historicalSupport.locator('.ceo-goal-intake [role="status"]').elementHandle();
     const goalAlertRegion = await historicalSupport.locator('.ceo-goal-intake [role="alert"]').elementHandle();
     await historical.clock.install();
@@ -745,19 +747,19 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     await historical.keyboard.press('Enter');
     const targets = historical.getByRole('region', { name: '目标归属记录' });
     const targetRow = targets.locator('#unassigned-target-synthetic-ceo-target');
+    const attributionAction = targetRow.getByRole('button', { name: '请 CEO 判断项目归属', exact: true });
+    await expect.poll(() => attributionAction.evaluate(control => control === document.activeElement)).toBe(true);
+    await targetRow.getByText('我自己选项目', { exact: true }).press('Enter');
     const cardSelect = targetRow.getByRole('combobox', { name: `关联业务卡片：${goal}`, exact: true });
-    await expect.poll(() => cardSelect.evaluate(control => {
-      const rect = control.getBoundingClientRect();
-      return control === document.activeElement && rect.top >= 0 && rect.bottom <= innerHeight;
-    })).toBe(true);
+    await cardSelect.waitFor();
 
-    const saveAssociation = targetRow.getByRole('button', { name: '保存关联', exact: true });
+    const saveAssociation = targetRow.getByRole('button', { name: '确认业务卡片', exact: true });
     const createHandoff = targetRow.getByRole('button', { name: '创建交办', exact: true });
     const associationProgress = targetRow.getByRole('status').filter({ hasText: '正在保存关联' });
     const associationError = targetRow.getByRole('alert').filter({ hasText: '暂未确认关联已保存' });
     const rowStatusRegion = await targetRow.getByRole('status').elementHandle();
     const rowAlertRegion = await targetRow.getByRole('alert').elementHandle();
-    expect(await createHandoff.isDisabled()).toBe(true);
+    expect(await createHandoff.count()).toBe(0);
     await cardSelect.selectOption('fixture-card-1');
     await saveAssociation.press('Enter');
     await associationProgress.waitFor();
@@ -795,13 +797,18 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     ]);
     await historical.evaluate(() => window.completeTargetHandoff());
     await targetRow.getByRole('status').filter({ hasText: '交办已创建' }).waitFor();
-    const openHandoff = targetRow.getByRole('button', { name: '打开交办', exact: true });
+    const openHandoff = targetRow.getByRole('button', { name: '打开任务', exact: true });
     await expect.poll(() => openHandoff.evaluate(button => document.activeElement === button)).toBe(true);
     await historical.keyboard.press('Enter');
     await historical.getByRole('heading', { name: goal, exact: true }).waitFor();
-    await historical.getByRole('button', { name: '返回待办', exact: true }).press('Enter');
+    await historical.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+    await historical.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/u }).press('Enter');
+    const pending = targets.locator('summary').filter({ hasText: /待安排|尚未派发/u });
+    await pending.waitFor();
+    if (!(await pending.evaluate(control => control.parentElement.open))) await pending.press('Enter');
+    await targets.getByRole('button', { name: /^合成 CEO 待判断目标/u }).press('Enter');
     const attributionRow = targets.getByRole('listitem').filter({ hasText: '合成 CEO 待判断目标' });
-    const createAttribution = attributionRow.getByRole('button', { name: '创建 CEO 归属任务', exact: true });
+    const createAttribution = attributionRow.getByRole('button', { name: '请 CEO 判断项目归属', exact: true });
     const attributionProgress = attributionRow.getByRole('status').filter({ hasText: '正在创建 CEO 归属任务' });
     await createAttribution.press('Enter');
     await attributionProgress.waitFor();
@@ -816,7 +823,7 @@ it('opens compact CEO panels and exposes Agent permission declarations directly 
     ]);
     await historical.evaluate(() => window.completeTargetAttribution());
     await attributionRow.getByRole('status').filter({ hasText: '已关联 CEO 归属任务，状态为待手动执行' }).waitFor();
-    const openAttribution = attributionRow.getByRole('button', { name: '打开 CEO 归属任务', exact: true });
+    const openAttribution = attributionRow.getByRole('button', { name: '请 CEO 判断项目归属', exact: true });
     await expect.poll(() => openAttribution.evaluate(button => document.activeElement === button)).toBe(true);
     await historical.keyboard.press('Enter');
     await historical.getByRole('heading', { name: 'CEO 判断归属 · 合成 CEO 待判断目标', exact: true }).waitFor();

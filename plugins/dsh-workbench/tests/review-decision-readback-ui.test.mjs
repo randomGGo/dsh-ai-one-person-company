@@ -129,7 +129,10 @@ it('keeps task and review reads in their source rows and retries only the select
     window.writes = 0;
     fixture.getWorkspace().then(base => {
       const full = { ...base,
-        handoffs: base.handoffs.filter(task => [decisionTask, deliveryTask, failedTask].includes(task.id)),
+        handoffs: base.handoffs.filter(task => [decisionTask, deliveryTask, failedTask].includes(task.id)).map(task => {
+          const at = new Date().toISOString();
+          return { ...task, createdAt: at, execution: { ...task.execution, startedAt: at, completedAt: at } };
+        }),
         unassignedTargets: Array.from({ length: 9 }, (_, index) => ({
           id: 'fixture-unassigned-' + index, goal: '待安排的目标 ' + index, status: 'pending_attribution', cardId: null,
         })),
@@ -205,25 +208,30 @@ it('keeps task and review reads in their source rows and retries only the select
     expect(await notice.count()).toBe(0);
     await finish(3, 'fail');
 
-    await nav.locator('.workbench-management > summary').press('Enter');
-    await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
-    await page.locator('.daily-report > summary').press('Enter');
-    const failedSummary = page.locator('.daily-report summary').filter({ hasText: /^失败诊断 · 1 条$/u });
+    await nav.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+    await page.getByRole('heading', { name: '业务总览', exact: true }).waitFor();
+    await page.getByRole('button', { name: '前往 CEO 工作区', exact: true }).press('Enter');
+    await page.getByRole('group', { name: 'CEO 工作区导航', exact: true }).waitFor();
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: '前往 CEO 日报', exact: true }).press('Enter');
+    const dailyReport = page.locator('.overview-command-support .daily-report');
+    await dailyReport.locator(':scope > summary').and(page.locator(':focus')).waitFor();
+    const failedSummary = dailyReport.locator('summary').filter({ hasText: /^失败诊断 · 1 条$/u });
     await failedSummary.press('Enter');
     const failedRow = failedSummary.locator('..').getByRole('article');
-    const failedTrigger = failedRow.getByRole('button', { name: /^查看任务：/u });
+    const failedTrigger = failedRow.getByRole('button', { name: /^查看(?:任务|结果)：检查播放量变化/u });
     await failedTrigger.press('Enter');
     await failedRow.getByRole('status').filter({ hasText: '正在读取任务详情' }).waitFor();
     await finish(4, 'fail');
     await failedRow.getByRole('alert').filter({ hasText: '无法打开任务详情' }).waitFor();
     expect(await failedRow.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await failedSummary.press('Enter');
-    await page.locator('.daily-report-body > .task-read-notice').waitFor();
+    await dailyReport.locator('.daily-report-body > .task-read-notice').waitFor();
     await failedSummary.press('Enter');
     await failedRow.locator('.task-read-notice').waitFor();
     await close.press('Enter');
     await failedTrigger.and(page.locator(':focus')).waitFor();
-    const queueSummary = page.locator('.daily-report summary').filter({ hasText: /^验收队列 ·/u });
+    const queueSummary = dailyReport.locator('summary').filter({ hasText: /^验收队列 ·/u });
     await queueSummary.press('Enter');
     const review = page.getByRole('button', { name: /^查看复核记录：/ });
     const row = review.locator('..');
@@ -233,7 +241,7 @@ it('keeps task and review reads in their source rows and retries only the select
     await row.getByRole('alert').filter({ hasText: '无法打开任务详情' }).waitFor();
     expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await queueSummary.press('Enter');
-    await page.locator('.daily-report-body > .task-read-notice').waitFor();
+    await dailyReport.locator('.daily-report-body > .task-read-notice').waitFor();
     await queueSummary.press('Enter');
     await row.locator('.task-read-notice').waitFor();
     await retry.press('Enter');
@@ -253,10 +261,13 @@ it('keeps task and review reads in their source rows and retries only the select
     expect(await deskTasks.getByRole('listitem').nth(0).innerText()).toContain('核对本期播放量');
     expect(await deskTasks.getByRole('listitem').nth(1).innerText()).toContain('复核内容互动记录');
     expect(await deskTasks.getByRole('listitem').nth(2).innerText()).toContain('待安排的目标');
-    const lastGoal = deskTasks.getByRole('button', { name: /^待安排的目标 8\s+待选业务卡片$/u });
+    const lastGoal = deskTasks.locator('[data-desk-target-id="fixture-unassigned-8"]');
     expect(await lastGoal.count()).toBe(0);
     await deskTasks.getByRole('button', { name: '显示更多（还有 4 项）' }).press('Enter');
-    await deskTasks.getByRole('button', { name: /^待安排的目标 6\s+待选业务卡片$/u }).and(page.locator(':focus')).waitFor();
+    const firstNewRow = deskTasks.getByRole('listitem').nth(8);
+    await firstNewRow.getByRole('button').and(page.locator(':focus')).waitFor();
+    await lastGoal.waitFor();
+    expect(await lastGoal.innerText()).toContain('待安排的目标 8');
     await lastGoal.press('Enter');
     const arrangement = page.getByRole('region', { name: '安排当前任务' });
     await arrangement.getByText('待安排的目标 8', { exact: true }).waitFor();
@@ -544,7 +555,7 @@ it('reconciles unconfirmed review submissions before allowing an exact retry', a
       }, mode);
       await page.addScriptTag({ content: bundle });
       const nav = page.getByRole('navigation', { name: '工作台主导航' });
-      const management = nav.locator('.workbench-management > summary');
+      const management = nav.getByRole('button', { name: '项目总览', exact: true });
       await nav.getByRole('button', { name: /^任务/u }).press('Enter');
       const progress = page.getByRole('region', { name: '当前任务进展', exact: true });
       const review = page.getByRole('region', { name: '成果与验收', exact: true });

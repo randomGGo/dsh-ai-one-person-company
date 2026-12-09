@@ -925,7 +925,7 @@
   --wb-command-muted: light-dark(var(--wb-light-muted), #b6bdc5);
   --wb-command-accent: light-dark(var(--wb-light-link), #a2d2bc);
   --wb-active-surface: light-dark(var(--wb-light-selected), #283a34);
-  --wb-selection-line: light-dark(var(--wb-light-selected-line), #7da897);
+  --wb-selection-line: light-dark(#657fb0, #7da897);
   --wb-inset-surface: light-dark(var(--wb-light-inset), #14191e);
   --wb-quiet-line: light-dark(var(--wb-light-line), #2b333c);
   scrollbar-color: light-dark(var(--wb-light-control-line), #748489) light-dark(var(--wb-light-raised), #20262d);

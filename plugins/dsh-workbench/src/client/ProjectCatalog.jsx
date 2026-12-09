@@ -73,10 +73,10 @@ const directionGoals = {
   code: handoffGoals.code,
 };
 
-export function OperatingDirectionEntry({ adapter, cards = [], capability, busy, onHandoff, onProjectCreated, tasks = [], onOpenTask }) {
+export function OperatingDirectionEntry({ adapter, cards = [], registeredProjectCardIds, capability, busy, onHandoff, onProjectCreated, tasks = [], onOpenTask }) {
   const operating = useOperatingProjects(adapter);
   const profiles = new Map(operating.profiles.map(profile => [profile.cardId, profile]));
-  const anchors = new Set(operating.profiles.filter(profile => profile.registered).map(profile => profile.cardId));
+  const anchors = new Set(registeredProjectCardIds ?? operating.profiles.filter(profile => profile.registered).map(profile => profile.cardId));
   const candidates = groupCardsByProject(cards.filter(card => !card.archivedAt && !card.deletedAt), [], [], undefined, anchors)
     .filter(project => project.name).map(project => {
       const card = operatingProjectCard(project);
@@ -84,6 +84,8 @@ export function OperatingDirectionEntry({ adapter, cards = [], capability, busy,
     });
   const [selectedCardId, setSelectedCardId] = useState('');
   const selected = candidates.find(item => item.card.id === selectedCardId) ?? candidates[0];
+  const nameCounts = new Map();
+  for (const { card } of candidates) nameCounts.set(card.projectName, (nameCounts.get(card.projectName) ?? 0) + 1);
   const label = PROJECT_CAPABILITIES[capability];
   return <section className="operating-direction-entry" aria-label={`${label}项目与任务`}>
     <header><h2>{label}</h2><p>选择现有项目，或新建项目后使用工作台交办。</p></header>
@@ -91,7 +93,9 @@ export function OperatingDirectionEntry({ adapter, cards = [], capability, busy,
       onSaved={saved => { operating.refresh(); if (saved?.card?.id) setSelectedCardId(saved.card.id); onProjectCreated?.(saved); }} />
     {candidates.length > 0 ? <>
       <label>项目<select value={selected?.card.id ?? ''} onChange={event => setSelectedCardId(event.target.value)}>
-        {candidates.map(({ card }) => <option key={card.id} value={card.id}>{card.projectName || card.title}</option>)}
+        {candidates.map(({ card }) => <option key={card.id} value={card.id}>
+          {card.projectName}{nameCounts.get(card.projectName) > 1 ? ` · 编号 ${card.id}` : ''}
+        </option>)}
       </select></label>
       {selected && <ProjectCapabilityControls key={`${selected.card.id}:${capability}`} adapter={adapter} card={selected.card} profile={selected.profile} busy={busy}
         builtinGitHub={selected.card.id === 'dsh-workbench-default-card-v1-workbench'} onChange={operating.refresh}

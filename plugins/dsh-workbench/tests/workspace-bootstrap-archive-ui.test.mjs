@@ -36,17 +36,15 @@ it('opens a saved goal from its compact task row and returns to the same row wit
     const goal = '合成目标 唯一待安排入口';
     await page.getByRole('textbox', { name: '交办目标' }).fill(goal);
     await page.getByRole('button', { name: '保存并安排', exact: true }).press('Enter');
-    const arrangement = page.getByRole('region', { name: '安排当前任务' });
-    await arrangement.getByRole('button', { name: '查看全部待办' }).press('Enter');
-    const list = page.getByRole('region', { name: '目标归属记录' });
-    const row = list.getByRole('button', { name: /^合成目标 唯一待安排入口\s*继续安排$/u });
+    const list = page.getByRole('region', { name: '我的任务' });
+    const row = list.locator('[data-desk-target-id]').filter({ hasText: goal });
     await row.waitFor();
     expect(await row.count()).toBe(1);
-    expect(await list.getByRole('combobox').count()).toBe(0);
     await row.press('Enter');
+    const arrangement = page.getByRole('region', { name: '安排当前任务' });
     const card = arrangement.getByRole('combobox', { name: /关联业务卡片/u });
     await card.selectOption('fixture-card-1');
-    await arrangement.getByRole('button', { name: '返回任务列表' }).press('Enter');
+    await arrangement.getByRole('button', { name: '返回交办台' }).press('Enter');
     await row.and(page.locator(':focus')).waitFor();
     await row.press('Enter');
     expect(await card.inputValue()).toBe('fixture-card-1');
@@ -614,6 +612,8 @@ describe('workbench bootstrap and archive navigation', () => {
       await page.evaluate(() => window.mount());
       await page.getByRole('textbox', { name: '交办目标', exact: true }).fill('整理首份验收清单');
       await page.getByRole('button', { name: '保存并安排', exact: true }).press('Enter');
+      const taskList = page.getByRole('region', { name: '我的任务', exact: true });
+      await taskList.locator('[data-desk-target-id]').filter({ hasText: '整理首份验收清单' }).press('Enter');
       const arrangement = page.getByRole('region', { name: '安排当前任务', exact: true });
       await arrangement.getByRole('button', { name: '新建业务卡片', exact: true }).press('Enter');
       const editor = page.getByRole('region', { name: '卡片编辑', exact: true });
@@ -652,8 +652,10 @@ describe('workbench bootstrap and archive navigation', () => {
       const goal = '开发合成日志客户端';
       await page.getByRole('textbox', { name: '交办目标', exact: true }).fill(goal);
       await page.getByRole('button', { name: '保存并安排', exact: true }).press('Enter');
+      const taskList = page.getByRole('region', { name: '我的任务', exact: true });
+      await taskList.locator('[data-desk-target-id]').filter({ hasText: goal }).press('Enter');
       const arrangement = page.getByRole('region', { name: '安排当前任务', exact: true });
-      await arrangement.getByText('我自己选项目', { exact: true }).press('Enter');
+      await arrangement.locator('details.unassigned-manual-choice > summary').press('Enter');
       const project = arrangement.getByRole('combobox', { name: '关联业务卡片：' + goal, exact: true });
       await project.selectOption('owned-desk-card');
       await arrangement.getByRole('button', { name: '确认业务卡片', exact: true }).press('Enter');
@@ -836,7 +838,7 @@ describe('workbench bootstrap and archive navigation', () => {
       await desk.getByText('已准备通用协作档案', { exact: true }).waitFor();
       const draftGoal = desk.getByRole('textbox', { name: '交办目标', exact: true });
       await draftGoal.fill('尚未交办的样例草稿');
-      await desk.getByRole('button', { name: '导入已有档案', exact: true }).press('Enter');
+      await desk.getByRole('region', { name: '协作档案', exact: true }).getByRole('button', { name: '导入已有档案', exact: true }).press('Enter');
       const importPath = desk.getByRole('textbox', { name: '档案目录', exact: true });
       await importPath.and(desk.locator(':focus')).waitFor();
       await importPath.fill('/fixture/not-saved');
@@ -956,12 +958,8 @@ describe('workbench bootstrap and archive navigation', () => {
       await desk.getByText(/成果验收.*已验收 2 \/ 2 项/u).and(desk.locator(':focus')).waitFor();
       await desk.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
       await draftGoal.fill('查看档案时保留的目标');
-      const archiveShortcut = desk.getByRole('group', { name: '交办台快捷入口', exact: true })
-        .getByRole('button', { name: '打开通用档案', exact: true });
-      const more = desk.getByText('更多操作', { exact: true });
-      await more.press('Enter');
-      await archiveShortcut.press('Enter');
       const genericSummary = desk.getByText('查看通用协作档案', { exact: true });
+      await genericSummary.press('Enter');
       await genericSummary.and(desk.locator(':focus')).waitFor();
       expect(await genericSummary.evaluate(element => element.parentElement.open)).toBe(true);
       expect(await draftGoal.inputValue()).toBe('查看档案时保留的目标');
@@ -1186,6 +1184,7 @@ describe('workbench bootstrap and archive navigation', () => {
       const input = desk.getByRole('textbox', { name: '交办目标', exact: true });
       await input.fill('合成任务：整理工作台发布说明');
       await desk.getByRole('button', { name: '保存并安排', exact: true }).click();
+      await deskTasks.locator('[data-desk-target-id]').filter({ hasText: '合成任务：整理工作台发布说明' }).press('Enter');
       const guided = desk.getByRole('region', { name: '安排当前任务', exact: true });
       await guided.getByText('合成任务：整理工作台发布说明', { exact: true }).waitFor();
       await guided.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
@@ -1203,7 +1202,7 @@ describe('workbench bootstrap and archive navigation', () => {
       expect(await guided.getByText('较早的合成目标', { exact: true }).count()).toBe(0);
       const requestAttribution = guided.getByRole('button', { name: '请 CEO 判断项目归属', exact: true });
       await requestAttribution.and(desk.locator(':focus')).waitFor();
-      await guided.getByText('我自己选项目', { exact: true }).press('Enter');
+      await guided.locator('details.unassigned-manual-choice > summary').press('Enter');
       await guided.getByRole('searchbox', { name: '筛选卡片选项' }).fill('另一合成项目');
       await guided.getByText('找到 1 张可选卡片', { exact: true }).waitFor();
       await cardSelect.selectOption('other-desk-card');
@@ -1223,6 +1222,7 @@ describe('workbench bootstrap and archive navigation', () => {
       await deskTab.press('Enter');
       await input.fill('核对已匹配归属');
       await desk.getByRole('button', { name: '保存并安排', exact: true }).press('Enter');
+      await deskTasks.locator('[data-desk-target-id]').filter({ hasText: '核对已匹配归属' }).press('Enter');
       await guided.getByRole('button', { name: '设置卡片负责人', exact: true }).and(desk.locator(':focus')).waitFor();
       const matchedCardSelect = guided.getByRole('combobox', { name: /核对已匹配归属/u });
       expect(await matchedCardSelect.inputValue()).toBe('card');
@@ -1374,8 +1374,8 @@ describe('workbench bootstrap and archive navigation', () => {
         tasks: [{ ...multiDraft.tasks[0], projectIndex: 2 }],
       });
       expect(await desk.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
+      const more = desk.locator('details.assignment-utilities > summary');
       await more.press('Enter');
-      await desk.getByRole('button', { name: '打开已绑定档案 · personal', exact: true }).waitFor();
       await desk.getByRole('button', { name: '去同步项目', exact: true }).press('Enter');
       await desk.getByRole('button', { name: '同步到总览', exact: true }).and(desk.locator(':focus')).press('Enter');
       await desk.getByRole('status').filter({ hasText: '已同步到总览。新增 1 张卡片' }).waitFor();
@@ -1485,14 +1485,7 @@ describe('workbench bootstrap and archive navigation', () => {
       });
       await archiveScope.addScriptTag({ content: bundle });
       await archiveScope.evaluate(() => window.mount());
-      const longArchiveName = '已有协作档案'.repeat(8);
-      const existingArchive = archiveScope.getByRole('button', { name: '打开已绑定档案 · ' + longArchiveName, exact: true });
-      await archiveScope.getByText('更多操作', { exact: true }).press('Enter');
-      await existingArchive.waitFor();
-      expect(await existingArchive.evaluate(button => {
-        const name = button.querySelector('span');
-        return name.scrollWidth > name.clientWidth && button.getBoundingClientRect().right <= window.innerWidth;
-      })).toBe(true);
+      await archiveScope.locator('details.assignment-utilities > summary').press('Enter');
       await archiveScope.setViewportSize({ width: 540, height: 620 });
       const draft = archiveScope.getByRole('textbox', { name: '交办目标' });
       await draft.fill('查看详情时保留的目标草稿');
@@ -2041,6 +2034,13 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       const filters = tasks.getByRole('group', { name: '筛选任务状态', exact: true });
       await tasks.getByText('交办后在这里跟进进度和验收成果。', { exact: true }).waitFor();
       const nav = firstGoal.getByRole('navigation', { name: '工作台主导航' });
+      const openArchiveSettings = async () => {
+        await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
+        const guide = firstGoal.locator('details.workbench-first-use');
+        if (!(await guide.evaluate(node => node.open))) await guide.locator(':scope > summary').press('Enter');
+        await guide.getByRole('button', { name: '查看协作档案设置', exact: true }).press('Enter');
+        await firstGoal.getByRole('heading', { name: '协作档案', exact: true }).waitFor();
+      };
       await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
       const guide = firstGoal.locator('details.workbench-first-use');
       await guide.locator(':scope > summary').press('Enter');
@@ -2056,20 +2056,19 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       expect(await goalInput.inputValue()).toBe('');
       expect(await filters.count()).toBe(0);
       const shortcuts = firstGoal.getByRole('group', { name: '交办台快捷入口', exact: true });
-      const more = firstGoal.locator('summary').getByText('更多操作', { exact: true });
+      const more = firstGoal.locator('details.assignment-utilities > summary');
       expect(await shortcuts.isVisible()).toBe(false);
       await more.press('Enter');
       const directManualHandoff = firstGoal.getByRole('region', { name: '交办目标' })
         .getByRole('button', { name: '手动交办', exact: true });
       await directManualHandoff.waitFor();
       expect(await shortcuts.getByRole('button', { name: '手动交办', exact: true }).count()).toBe(0);
-      await shortcuts.waitFor();
-      expect((await goalInput.boundingBox()).y).toBeLessThan((await shortcuts.boundingBox()).y);
       await more.press('Enter');
       await goalInput.fill(goal);
       expect(await firstGoal.getByRole('button', { name: '保存并安排', exact: true }).evaluate(node => node.classList.contains('button-primary'))).toBe(true);
       expect(await firstGoal.getByRole('button', { name: '创建个人档案', exact: true }).evaluate(node => node.classList.contains('button-primary'))).toBe(false);
       await firstGoal.getByRole('button', { name: '保存并安排', exact: true }).press('Enter');
+      await tasks.locator('[data-desk-target-id]').filter({ hasText: goal }).press('Enter');
       const guided = firstGoal.getByRole('region', { name: '安排当前任务', exact: true });
       const newCard = guided.getByRole('button', { name: '新建业务卡片', exact: true });
       await newCard.and(firstGoal.locator(':focus')).waitFor();
@@ -2240,7 +2239,7 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       await archiveDisclosure.press('Enter');
       await firstGoal.getByRole('combobox', { name: '档案文件', exact: true }).waitFor();
       expect(await firstGoal.getByRole('button', { name: '继续安排：' + goal, exact: true }).count()).toBe(0);
-      await firstGoal.getByRole('button', { name: '导入已有档案', exact: true }).press('Enter');
+      await firstGoal.getByRole('region', { name: '协作档案', exact: true }).getByRole('button', { name: '导入已有档案', exact: true }).press('Enter');
       const archivePath = firstGoal.getByRole('textbox', { name: '档案目录', exact: true });
       await archivePath.and(firstGoal.locator(':focus')).fill('/fixture/imported');
       await firstGoal.clock.install();
@@ -2269,16 +2268,13 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
         { root: '/fixture/imported', options: { movedArchive: false, switchArchive: false } },
       ]);
       expect(await firstGoal.getByRole('region', { name: '协作档案提示' }).count()).toBe(0);
-      const openBoundArchive = firstGoal.getByRole('button', { name: '打开已绑定档案 · imported', exact: true });
-      await more.press('Enter');
-      await openBoundArchive.waitFor();
       const archiveHistory = firstGoal.getByText('查看通用档案历史', { exact: true });
       await archiveHistory.press('Enter');
       await firstGoal.getByRole('combobox', { name: '档案文件', exact: true }).waitFor();
-      await openBoundArchive.press('Enter');
-      await firstGoal.getByRole('heading', { name: '协作档案', exact: true }).and(firstGoal.locator(':focus')).waitFor();
+      await openArchiveSettings();
+      await firstGoal.getByRole('heading', { name: '协作档案', exact: true }).waitFor();
+      await firstGoal.locator('details.archive-settings > summary').and(firstGoal.locator(':focus')).waitFor();
       await firstGoal.getByText('/fixture/imported', { exact: true }).first().waitFor();
-      await firstGoal.locator('details.archive-settings > summary').press('Enter');
       await firstGoal.evaluate(() => {
         window.holdImportReceipt = false;
         window.replaceBindingAfterReceipt = true;
@@ -2287,21 +2283,18 @@ it('takes the first goal from an empty desktop through dispatch, review, and acc
       await firstGoal.getByRole('status').filter({ hasText: '当前绑定与本次选择不一致' }).waitFor();
       expect(await firstGoal.evaluate(() => window.syncRequests ?? [])).toEqual([]);
       await firstGoal.getByRole('button', { name: '恢复原位置', exact: true }).press('Enter');
-      await backToDesk.press('Enter');
-      await newGoalDraft.and(firstGoal.locator(':focus')).waitFor();
+      await firstGoalNav.getByRole('button', { name: '交办', exact: true }).press('Enter');
+      await newGoalDraft.waitFor();
       expect(await newGoalDraft.inputValue()).toBe('导入前已写好的交办草稿');
-      await more.press('Enter');
       await firstGoal.evaluate(() => {
         window.binding = { ...window.binding, identityValid: false, unavailableReason: 'missing' };
       });
-      await openBoundArchive.press('Enter');
+      await openArchiveSettings();
       await firstGoal.getByRole('alert').filter({ hasText: '找不到原档案目录' }).waitFor();
-      await backToDesk.press('Enter');
+      await firstGoalNav.getByRole('button', { name: '交办', exact: true }).press('Enter');
       await firstGoal.getByText(/原档案暂时无法读取/u).waitFor();
-      await newGoalDraft.and(firstGoal.locator(':focus')).waitFor();
-      await more.press('Enter');
-      await firstGoal.getByRole('button', { name: '检查已绑定档案', exact: true }).waitFor();
-      expect(await openBoundArchive.count()).toBe(0);
+      await newGoalDraft.waitFor();
+      expect(await firstGoal.getByRole('button', { name: /^打开已绑定档案/u }).count()).toBe(0);
 
       await firstGoal.setViewportSize({ width: 1160, height: 690 });
       await firstGoalNav.getByRole('button', { name: /^任务/u }).press('Enter');

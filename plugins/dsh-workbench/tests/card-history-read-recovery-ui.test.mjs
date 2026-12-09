@@ -32,7 +32,7 @@ const fixture = `
   const sameNameTask = { ...task, id:'different-agent-task', agentId:sameName.id, goal:'其他同名成员的交办',
     snapshot:{...task.snapshot, agent:sameName} };
   const memberTasks = [task, oldTask, sameNameTask];
-  const memberWorkspace = { ...data, companyRolesCapability:true,
+  const memberWorkspace = { ...data, companyRolesCapability:true, taskArchiveCapability:true,
     organizationCatalog:catalog,
     overviewHandoffs:memberTasks.map(({requestId,...entry}) => entry),
     unreadableHandoffs:[{handoffId:'member-broken-task', goal:'原成员暂不可读', cardId:card.id, agentId:person.id},
@@ -72,6 +72,8 @@ const fixture = `
       return { ...original, cardId:otherCard.id, snapshot:{ ...original.snapshot, card:otherCard } };
     },
     listArchivedCards: async () => [lostCard,sameTitle],
+    listArchivedTasks: async () => [],
+    changeTaskArchive: async () => { throw Error('unexpected-task-archive-write'); },
     setCardArchived: async () => { throw Error('unexpected-card-archive-write'); },
     previewAgentReactivation: async agentId => {
       if (agentId !== person.id) throw Error('unexpected-reactivation-preview');
@@ -101,7 +103,8 @@ async function withCardList(run, unreadableMode = null, archivedAgentFixture = f
     await page.addStyleTag({ content:styles });
     await page.evaluate(flags => Object.assign(window, flags), { unreadableMode, archivedAgentFixture, archivedCardFixture });
     await page.addScriptTag({ content:bundle });
-    const list = page.getByRole('group',{ name:'总览视图' }).getByRole('button',{ name:'卡片列表', exact:true });
+    await page.getByRole('navigation', { name:'工作台主导航' }).getByRole('button', { name:'关系画布', exact:true }).press('Enter');
+    const list = page.getByRole('button',{ name:'卡片列表', exact:true });
     await list.press('Enter');
     const cardSearch = page.getByRole('searchbox',{ name:'查找卡片', exact:true });
     await cardSearch.fill('合成业务卡');
@@ -120,8 +123,7 @@ async function withHistory(run, unreadableMode = null) {
 }
 
 it('opens original tasks from a disabled member and returns to the same history filter and row', () => withCardList(async ({ page }) => {
-  await page.getByRole('navigation',{name:'工作台主导航'}).getByRole('button',{name:'Agent 设置',exact:true}).press('Enter');
-  await page.getByText('已归档 / 已停用',{exact:true}).press('Enter');
+  await page.getByRole('navigation',{name:'工作台主导航'}).getByRole('button',{name:'归档',exact:true}).press('Enter');
   const archiveSearch = page.getByRole('searchbox',{name:'查找已归档或已停用成员'});
   await archiveSearch.fill('合成 Agent');
   await page.getByText('匹配 2 位归档或停用成员',{exact:true}).waitFor();
@@ -138,9 +140,9 @@ it('opens original tasks from a disabled member and returns to the same history 
   await archiveSearch.fill('交付审核');
   await page.getByText('匹配 1 位归档或停用成员',{exact:true}).waitFor();
   await archiveSearch.fill('找不到的岗位');
-  await page.getByText('没有匹配的归档或停用成员。',{exact:true}).waitFor();
+  await page.getByRole('group',{name:'已归档或已停用成员恢复'}).getByRole('status').filter({hasText:'没有匹配的归档或停用成员。'}).waitFor();
   await archiveSearch.fill('FIXTURE-AGENT');
-  const member = page.getByRole('region',{name:'合成 Agent 重新启用'}).filter({hasText:'原归档项目'});
+  const member = page.getByRole('region',{name:'合成 Agent 重新启用 · 原归档项目 · fixture-agent',exact:true});
   await member.getByText('查看历史交办',{exact:true}).press('Enter');
   const history = member.getByRole('region',{name:'该成员的历史交办'});
   await history.getByText('该成员有 1 条交办暂不可读。',{exact:true}).waitFor();
@@ -233,10 +235,15 @@ it('keeps an archived card’s read and retry on the original task and preserves
 }, null, false, true), 15000);
 
 it('keeps read recovery bound to the original task when an overview card starts showing another handoff', () => withCardList(async ({ page }) => {
-  const viewGroup = page.getByRole('group', { name:'总览视图' });
+  const nav = page.getByRole('navigation', { name:'工作台主导航' });
   const refresh = page.getByRole('button', { name:'刷新工作台', exact:true });
   for (const [view, searchLabel] of [['卡片列表', '查找卡片'], ['项目总览', '查找项目']]) {
-    await viewGroup.getByRole('button', { name:view, exact:true }).press('Enter');
+    if (view === '卡片列表') {
+      await nav.getByRole('button', { name:'关系画布', exact:true }).press('Enter');
+      await page.getByRole('button', { name:'卡片列表', exact:true }).press('Enter');
+    } else {
+      await nav.getByRole('button', { name:view, exact:true }).press('Enter');
+    }
     await page.evaluate(() => { window.replaceCardSummary = false; window.historyOutcome = 'failure'; });
     await refresh.press('Enter');
     const search = page.getByRole('searchbox', { name:searchLabel, exact:true });

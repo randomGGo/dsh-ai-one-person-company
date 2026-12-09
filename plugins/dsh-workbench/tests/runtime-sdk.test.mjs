@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,21 +34,21 @@ describe('DSH runtime packages', () => {
   it('reuses the ESM instance for the RC5 Zod dependency', async () => {
     const { root, zod } = await createRuntime();
     const existing = await import(pathToFileURL(path.join(zod, 'index.js')).href);
-    expect(await loadRuntimePackage('zod', root)).toBe(existing);
+    assert.strictEqual(await loadRuntimePackage('zod', root), existing);
   });
 
   it('uses the standard package resolution when the declared import entry is different', async () => {
     const { root } = await createRuntime({ importEntry: './other.js' });
-    expect((await loadRuntimePackage('zod', root)).z.entry).toBe('require');
+    assert.equal((await loadRuntimePackage('zod', root)).z.entry, 'require');
   });
 
   it('uses the standard package resolution when the known import target is missing', async () => {
     const { root } = await createRuntime({ esm: false });
-    expect((await loadRuntimePackage('zod', root)).z.entry).toBe('require');
+    assert.equal((await loadRuntimePackage('zod', root)).z.entry, 'require');
   });
 
   it('reports the dependency unavailable if neither entry can load', async () => {
     const { root } = await createRuntime({ esm: false, commonjs: false });
-    await expect(loadRuntimePackage('zod', root)).rejects.toThrow('dsh-runtime-package-unavailable:zod');
+    await assert.rejects(loadRuntimePackage('zod', root), { message: 'dsh-runtime-package-unavailable:zod' });
   });
 });

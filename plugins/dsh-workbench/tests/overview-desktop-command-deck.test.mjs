@@ -143,9 +143,14 @@ it('identifies the representative task on desktop business cards in both list vi
     await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div>');
     await page.addStyleTag({ content: css });
     await page.addScriptTag({ content: bundle });
-    const tabs = page.getByRole('group', { name: '总览视图', exact: true });
+    const nav = page.getByRole('navigation', { name: '工作台主导航', exact: true });
     for (const name of ['卡片列表', '项目总览']) {
-      await tabs.getByRole('button', { name, exact: true }).press('Enter');
+      if (name === '卡片列表') {
+        await nav.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+        await page.getByRole('button', { name, exact: true }).press('Enter');
+      } else {
+        await nav.getByRole('button', { name, exact: true }).press('Enter');
+      }
       const search = page.getByRole('searchbox', { name: name === '卡片列表' ? '查找卡片' : '查找项目', exact: true });
       await search.fill('合成交办项目');
       const card = (title) => page.locator('.workspace-business-card')
@@ -179,7 +184,8 @@ it('identifies the representative task on desktop business cards in both list vi
       await open.and(page.locator(':focus')).waitFor();
       expect(await search.inputValue()).toBe('合成交办项目');
     }
-    await tabs.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+    await nav.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+    await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
     const scrollList = page.locator('.overview-card-list');
     const scrollGrid = scrollList.locator('.business-card-grid').first();
     for (const viewport of [{ width: 900, height: 640 }, { width: 2560, height: 900 }]) {
@@ -250,19 +256,17 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div>');
     await page.addStyleTag({ content: css });
     await page.addScriptTag({ content: bundle });
-    const tabs = page.getByRole('group', { name: '总览视图', exact: true });
+    const nav = page.getByRole('navigation', { name: '工作台主导航', exact: true });
     const camera = page.getByRole('group', { name: '视图与布局', exact: true });
     await camera.waitFor();
-    expect(await tabs.getByRole('button').count()).toBe(3);
     expect(await camera.getByRole('button').count()).toBe(5);
-    const currentView = tabs.getByRole('button', { pressed: true });
-    expect(await currentView.evaluate(el => getComputedStyle(el).borderBlockEndColor)).toBe('rgb(125, 168, 151)');
+    const list = page.getByRole('button', { name: '卡片列表', exact: true });
+    expect(await nav.getByRole('button', { name: '关系画布', exact: true }).getAttribute('aria-current')).toBe('page');
     await page.emulateMedia({ forcedColors: 'active' });
-    await tabs.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
-    expect(await currentView.textContent()).toBe('卡片列表');
-    expect(await tabs.getByRole('button').evaluateAll(buttons => buttons.map(el => getComputedStyle(el).borderBlockEndWidth)))
-      .toEqual(['1px', '3px', '1px']);
-    await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+    await list.press('Enter');
+    expect(await list.getAttribute('aria-pressed')).toBe('true');
+    await nav.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+    expect(await nav.getByRole('button', { name: '关系画布', exact: true }).getAttribute('aria-current')).toBe('page');
     await page.emulateMedia({ forcedColors: 'none' });
     for (const width of [900, 1366, 2560]) {
       await page.setViewportSize({ width, height: 768 });
@@ -284,7 +288,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
         }).map(node => ({id:node.dataset.graphNodeId,stage:stage.toJSON(),node:node.getBoundingClientRect().toJSON(),
           client: [el.clientWidth,el.clientHeight],scroll:[el.scrollLeft,el.scrollTop],zoom:el.querySelector('.graph-world').style.transform}));
       })).toEqual([]);
-      await tabs.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+      await list.press('Enter');
       for (const selector of ['.overview-command-header', '.overview-view:not([hidden])', '.overview-command-support']) {
         await centered(page, selector);
       }
@@ -292,7 +296,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
         Math.abs(el.querySelector('.workspace-card-open-label').getBoundingClientRect().top - el.getBoundingClientRect().top)));
       expect(arrowDeltas.length).toBeGreaterThan(0);
       expect(Math.max(...arrowDeltas)).toBeLessThanOrEqual(2);
-      await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+      await nav.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
       const graphSpacing = await page.locator('.overview-command-deck').evaluate(el => {
         const box = selector => el.querySelector(selector).getBoundingClientRect();
         return [box('.overview-view:not([hidden])').top - box('.overview-command-header').bottom,
@@ -300,7 +304,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       });
       expect(graphSpacing[0]).toBeGreaterThanOrEqual(8);
       expect(graphSpacing[1]).toBeGreaterThanOrEqual(8);
-      const projectTab = tabs.getByRole('button', { name: '项目总览', exact: true });
+      const projectTab = nav.getByRole('button', { name: '项目总览', exact: true });
       await projectTab.press('Enter');
       for (const selector of ['.overview-command-header', '.overview-view:not([hidden])', '.overview-command-support']) {
         await centered(page, selector, 88 * 16);
@@ -311,7 +315,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       });
       expect(aligned[0]).toBeGreaterThanOrEqual(16);
       expect(aligned[0]).toBe(aligned[1]);
-      await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+      await nav.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
     }
     const world = page.locator('.graph-world');
@@ -337,9 +341,13 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     await camera.getByRole('button', { name: '放大画布' }).press('Enter');
     expect(await currentZoom()).not.toBe('100%');
     for (const label of ['卡片列表', '项目总览', '关系画布']) {
-      const target = tabs.getByRole('button', { name: label, exact: true });
+      const target = label === '卡片列表' ? list : nav.getByRole('button', { name: label, exact: true });
+      if (label === '卡片列表') {
+        await nav.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+      }
       await target.press('Enter');
-      expect(await target.getAttribute('aria-pressed')).toBe('true');
+      expect(await target.getAttribute(label === '卡片列表' ? 'aria-pressed' : 'aria-current'))
+        .toBe(label === '卡片列表' ? 'true' : 'page');
       expect(await target.evaluate(el => document.activeElement === el)).toBe(true);
       expect(await camera.isVisible()).toBe(label === '关系画布');
     }
@@ -366,7 +374,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     await page.keyboard.press('Escape');
     await cardPreview.waitFor({ state: 'hidden' });
 
-    await tabs.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
+    await page.getByRole('button', { name: '卡片列表', exact: true }).press('Enter');
     const listCard = page.locator('.overview-card-list').getByRole('button', { name: cardTitle, exact: true });
     await listCard.waitFor();
     expect(await listCard.evaluate(el => {
@@ -393,7 +401,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     await clearCardSearch.press('Enter');
     expect(await cardSearch.inputValue()).toBe('');
     await cardSearch.fill('合成卡片');
-    await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+    await nav.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
     for (const count of [0, 1, 12]) {
       await page.setViewportSize({ width: count === 1 ? 900 : 2560, height: 768 });
       const zoomAfterSwitch = await currentZoom();
@@ -414,7 +422,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       await page.keyboard.press('Escape');
       expect(await agent.evaluate(el => document.activeElement === el)).toBe(true);
       // After Escape the original refocus preserves tab position; refocus from another element to reopen.
-      await tabs.getByRole('button', { name: '关系画布', exact: true }).focus();
+      await nav.getByRole('button', { name: '关系画布', exact: true }).focus();
       await agent.focus();
       await popup.waitFor();
       await agent.press('ArrowRight');
@@ -448,7 +456,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
       expect(await currentZoom()).toBe(zoomAfterSwitch);
     }
     expect(await page.locator('.overview-command-support details.daily-report').getAttribute('open')).toBeNull();
-    await tabs.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
+    await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
     const projects = page.locator('.overview-project-list');
     const projectSearch = projects.getByRole('searchbox', { name: '查找项目' });
     const projectCount = await projects.getByRole('status').elementHandle();
@@ -477,7 +485,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     await state.selectOption('waiting_input');
     const statusReason = editor.getByLabel('状态原因（可选）');
     await statusReason.fill('仅用于取消回归的等待原因');
-    const toList = tabs.getByRole('button', { name: '卡片列表', exact: true });
+    const toList = page.getByRole('button', { name: '卡片列表', exact: true });
     await expect.poll(() => toList.getAttribute('aria-disabled')).toBe('true');
     await toList.press('Enter');
     expect(await editor.isVisible()).toBe(true);
@@ -521,7 +529,7 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     await toList.press('Enter');
     expect(await toList.getAttribute('aria-pressed')).toBe('true');
 
-    await tabs.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
+    await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
     await page.getByRole('button', { name: /^编辑项目记录/ }).first().press('Enter');
     const filteredEditor = page.getByRole('region', { name: '编辑项目进展' });
     await filteredEditor.getByLabel('检查日').fill('2026-11-21');
@@ -570,10 +578,8 @@ it('keeps the dense overview wide, preserves keyboard focus across views and ret
     await formActions.getByRole('button', { name: '取消', exact: true }).press('Enter');
     await discard.getByRole('button', { name: '放弃未保存修改' }).press('Enter');
     await expect.poll(() => editAgent.evaluate(el => document.activeElement === el)).toBe(true);
-    const overviewNav = page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: '总览', exact: true });
     expect(await page.getByRole('button', { name: '返回关系画布', exact: true }).count()).toBe(0);
-    await overviewNav.press('Enter');
-    await tabs.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
+    await nav.getByRole('button', { name: '关系画布', exact: true }).press('Enter');
     for (const width of [900, 1366, 2560]) {
       await page.setViewportSize({ width, height: 600 });
       await camera.getByRole('button', { name: '全图定位' }).press('Enter');
@@ -713,7 +719,7 @@ it('keeps card deletion in a secondary menu, preserves pending focus and keeps c
       }
       await detail.getByRole('button', { name: '关闭详情', exact: true }).click();
       const nav = page.getByRole('navigation', { name: '工作台主导航' });
-      for (const [label, selector] of [[/待办/, '.todo-page'], [/Agent 设置/, '.agent-settings-page'], [/工作台设置/, '.desktop-settings']]) {
+      for (const [label, selector] of [[/任务/, '.todo-page'], [/Agent 设置/, '.agent-settings-page'], [/工作台设置/, '.desktop-settings']]) {
         await nav.getByRole('button', { name: label }).click();
         await centered(page, selector);
       }

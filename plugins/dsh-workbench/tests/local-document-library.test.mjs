@@ -173,7 +173,20 @@ stream = io.BytesIO(); image.save(stream, format='PNG')
 fixtures['scan.png'] = base64.b64encode(stream.getvalue()).decode('ascii')
 print(json.dumps(fixtures))`;
 
-const fixtureOutput = execFileSync('py', ['-3', '-c', FIXTURE_SCRIPT], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
+function runFixturePython(script, { timeout = 15000, input } = {}) {
+  const options = { encoding: 'utf8', windowsHide: true, timeout, input };
+  try { return execFileSync('python', ['-c', script], options); }
+  catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'ENOENT') throw error;
+    return execFileSync('py', ['-3', '-c', script], options);
+  }
+}
+function chineseOcrFixtureDir() {
+  const directory = process.env.WORKBENCH_OCR_TESSDATA_DIR;
+  if (!directory || !path.isAbsolute(directory)) throw new Error('Set WORKBENCH_OCR_TESSDATA_DIR to the pinned Chinese OCR fixture directory.');
+  return path.normalize(directory);
+}
+const fixtureOutput = runFixturePython(FIXTURE_SCRIPT, { timeout: 20000 });
 const fixtures = Object.fromEntries(Object.entries(JSON.parse(fixtureOutput)).map(([name, value]) => [name, Buffer.from(value, 'base64')]));
 const temporaryRoots = new Set();
 
@@ -300,7 +313,7 @@ describe('local document library', () => {
     const [repeated] = await library.search('ALPHA');
     expect(repeated.matchesTruncated).toBe(false);
     expect(repeated.matches.map(({ locator }) => locator.number)).toEqual([1, 3]);
-    const hiddenLayerText = execFileSync('py', ['-3', '-c', "import base64,io,sys; from pypdf import PdfReader; print(PdfReader(io.BytesIO(base64.b64decode(sys.stdin.read()))).pages[0].extract_text())"], { input: fixtures['masked-overlay.pdf'].toString('base64'), encoding: 'utf8', windowsHide: true, timeout: 15000 });
+    const hiddenLayerText = runFixturePython("import base64,io,sys; from pypdf import PdfReader; print(PdfReader(io.BytesIO(base64.b64decode(sys.stdin.read()))).pages[0].extract_text())", { input: fixtures['masked-overlay.pdf'].toString('base64') });
     expect(hiddenLayerText).toContain('MASKED_SECRET_DO_NOT_IMPORT');
     const masked = await library.preview({ name: 'masked-overlay.pdf', lastModified: 1, base64: fixtures['masked-overlay.pdf'].toString('base64') });
     expect(masked.text.replace(/_/g, ' ')).toContain('VISIBLE VECTOR TAG');
@@ -311,7 +324,7 @@ describe('local document library', () => {
     const forced = await forcedLibrary.preview({ name: 'scanned.pdf', lastModified: 1, base64: fixtures['scanned.pdf'].toString('base64'), pdfOcrMode: 'page-ocr' });
     expect(forced.text.replace(/\s/g, '')).toContain('SCANPAGEALPHA');
     expect(forced.extraction).toBe('pdf-page-ocr');
-    const empty = execFileSync('py', ['-3', '-c', "import base64,io; from pypdf import PdfWriter; b=io.BytesIO(); w=PdfWriter(); w.add_blank_page(width=10,height=10); w.write(b); print(base64.b64encode(b.getvalue()).decode())"], { encoding: 'utf8', windowsHide: true, timeout: 15000 }).trim();
+    const empty = runFixturePython("import base64,io; from pypdf import PdfWriter; b=io.BytesIO(); w=PdfWriter(); w.add_blank_page(width=10,height=10); w.write(b); print(base64.b64encode(b.getvalue()).decode())").trim();
     await expect(library.preview({ name: 'blank.pdf', lastModified: 1, base64: empty })).rejects.toThrow('import-pdf-no-searchable-text');
   });
 
@@ -402,7 +415,7 @@ _pdfium.PdfDocument = _reject_native_renderer
   });
 
   it('uses only the pinned local chi_sim OCR model for a synthetic scan', async () => {
-    const tessdataDir = 'F:\\AI\\codeXtemp\\2026-11-15\\ai-1-c-users-45055-codex\\work\\phase4-ocr-tessdata';
+    const tessdataDir = chineseOcrFixtureDir();
     const { library } = await makeLibrary({ tessdataDir });
     const preview = await library.preview({ name: 'scan.png', lastModified: 2, base64: fixtures['scan.png'].toString('base64') });
     expect(preview.language).toBe('chi_sim');
@@ -410,7 +423,7 @@ _pdfium.PdfDocument = _reject_native_renderer
   });
 
   it('persists explicit Owner OCR settings, overrides the legacy environment, and invalidates staged previews', async () => {
-    const tessdataDir = 'F:\\AI\\codeXtemp\\2026-11-15\\ai-1-c-users-45055-codex\\work\\phase4-ocr-tessdata';
+    const tessdataDir = chineseOcrFixtureDir();
     const { library, stateDir, setOwner } = await makeLibrary({ tessdataDir });
     expect(library.getLocation()).toMatchObject({ ocrLanguage: 'chi_sim', ocrLanguageSource: 'environment' });
     const staged = await library.preview({ name: 'sample.txt', lastModified: 3, base64: Buffer.from('Synthetic plain-text marker').toString('base64') });
@@ -478,7 +491,7 @@ _pdfium.PdfDocument = _reject_native_renderer
   });
 
   it('waits for an in-flight OCR configuration write during Host close', async () => {
-    const tessdataDir = 'F:\\AI\\codeXtemp\\2026-11-15\\ai-1-c-users-45055-codex\\work\\phase4-ocr-tessdata';
+    const tessdataDir = chineseOcrFixtureDir();
     const { library, stateDir } = await makeLibrary();
     const configuring = library.configureOcr({ language: 'chi_sim', tessdataDir });
     const closing = library.close();
@@ -602,7 +615,7 @@ _pdfium.PdfDocument = _reject_native_renderer
   it('rejects spoofed file extensions, zip bombs, and non-owner calls before writing', async () => {
     const { library, setOwner, stateDir } = await makeLibrary();
     await expect(library.preview({ name: 'fake.pdf', lastModified: 1, base64: Buffer.from('not a PDF').toString('base64') })).rejects.toThrow('import-file-signature-invalid');
-    const bomb = execFileSync('py', ['-3', '-c', "import base64,io,zipfile; b=io.BytesIO(); z=zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED); z.writestr('word/document.xml',b'A'*1000000); z.close(); print(base64.b64encode(b.getvalue()).decode())"], { encoding: 'utf8', windowsHide: true, timeout: 15000 }).trim();
+    const bomb = runFixturePython("import base64,io,zipfile; b=io.BytesIO(); z=zipfile.ZipFile(b,'w',zipfile.ZIP_DEFLATED); z.writestr('word/document.xml',b'A'*1000000); z.close(); print(base64.b64encode(b.getvalue()).decode())").trim();
     await expect(library.preview({ name: 'bomb.docx', lastModified: 1, base64: bomb })).rejects.toThrow('import-compression-limit-exceeded');
     setOwner(false);
     await expect(library.list()).rejects.toThrow('import-owner-required');

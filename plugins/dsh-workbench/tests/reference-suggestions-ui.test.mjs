@@ -91,8 +91,13 @@ it('keeps suggestion paging and feedback recovery usable with the keyboard', asy
       await page.addStyleTag({ content: await fs.readFile(new URL(name, client), 'utf8') });
     }
     await page.addScriptTag({ content: bundle });
-    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
-    const disclosure = page.locator('details').filter({ has: page.getByText('参考建议与采纳反馈', { exact: true }) }).last();
+    const nav = page.getByRole('navigation', { name: '工作台主导航' });
+    const taskTab = nav.getByRole('button', { name: /^任务/ });
+    await taskTab.press('Enter');
+    await expect.poll(() => taskTab.getAttribute('aria-current')).toBe('page');
+    await page.locator('.todo-page:visible details.todo-tools > summary').press('Enter');
+    const disclosure = page.locator('.todo-page:visible details.todo-handoff-fold')
+      .filter({ has: page.getByText('参考建议与采纳反馈', { exact: true }) }).first();
     const summary = disclosure.locator(':scope > summary');
     await summary.waitFor();
     await page.clock.runFor(100);

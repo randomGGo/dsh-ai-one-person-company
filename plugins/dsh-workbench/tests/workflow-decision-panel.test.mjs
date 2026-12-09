@@ -160,7 +160,7 @@ describe('goal workflow decision UI', () => {
     expect(markup).toContain('经营分析 · 推进季度报告');
     expect(markup).toContain('来源子任务 child-1');
     expect(markup).toContain('打开来源任务');
-    expect(markup).toContain('查看根任务');
+    expect(markup).toContain('查看主任务');
     expect(markup).toContain('本轮结果未知，请先核对原任务结果。');
     expect(markup).toContain('答复后继续现有授权范围内的工作流');
 
@@ -170,7 +170,7 @@ describe('goal workflow decision UI', () => {
       goalWorkflowDecisionCapability: true, reviewRequests: [], busy: false, onViewHandoff() {},
       executionStatus: (status) => status, formatDate: () => '',
     }));
-    expect(answeredRecovery).toContain('原收尾请求在受控额度边界后失败');
+    expect(answeredRecovery).toContain('收尾请求达到本次授权额度后失败');
     expect(answeredRecovery).toContain('打开来源任务并核对续作');
 
     const notReadyTodo = renderToStaticMarkup(React.createElement(TodoPage, {
@@ -179,7 +179,7 @@ describe('goal workflow decision UI', () => {
       goalWorkflowDecisionCapability: true, reviewRequests: [], busy: false, onViewHandoff() {},
       executionStatus: (status) => status, formatDate: () => '',
     }));
-    expect(notReadyTodo).toContain('<small role="note">等待宿主确认原任务结果，当前不能答复。</small>');
+    expect(notReadyTodo).toContain('等待宿主确认原任务结果，当前不能答复。');
     const notReadyDetail = renderToStaticMarkup(React.createElement(WorkflowDecisionCards, {
       decisions: [{ ...decision, answerReady: undefined, waitState: 'waiting-user' }],
       rootHandoffId: root.id, answers: {}, decisionCapability: true, busy: false,
@@ -187,7 +187,7 @@ describe('goal workflow decision UI', () => {
     expect(notReadyDetail).toContain('<p role="note">等待宿主确认原任务结果，当前不能答复。</p>');
   });
 
-  it('keeps decision state and blocker before a compact result with access to the exact original', () => {
+  it('keeps decision state and blocker ahead of the exact result in Todo and task detail', () => {
     const root = { id: 'root-1', goal: '推进季度报告', cardId: 'card-1', execution: { status: 'completed' } };
     const resultSummary = '已完成本地核对\n' + '复核了合成材料。'.repeat(40) + '\n原文末段';
     const longDecision = { ...decision, resultSummary, waitState: 'result-unknown', answerReady: false };
@@ -203,9 +203,10 @@ describe('goal workflow decision UI', () => {
       const preview = markup.indexOf('当前结果：');
       expect(preview).toBeGreaterThan(markup.indexOf('本轮结果未知，请先核对原任务结果。'));
       expect(preview).toBeGreaterThan(markup.indexOf('阻塞问题：等待确认外部来源是否纳入'));
-      expect(markup).toMatch(/<small[^>]*>当前结果：已完成本地核对[^<]+…<\/small>/u);
-      expect(markup).toContain('<summary>查看完整结果</summary>');
       expect(markup.split(resultSummary)).toHaveLength(2);
     }
+    expect(todoMarkup).toMatch(/<details class="todo-decision-evidence"><summary>查看判断依据<\/summary>[\s\S]+?<p>当前结果：已完成本地核对/u);
+    expect(detailMarkup).toMatch(/<small[^>]*>当前结果：已完成本地核对[^<]+…<\/small>/u);
+    expect(detailMarkup).toContain('<summary>查看完整结果</summary>');
   });
 });

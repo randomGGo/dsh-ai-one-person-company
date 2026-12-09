@@ -231,7 +231,7 @@ describe('unassigned target intake and attribution', () => {
       handoffs: [], cards: [], busy: false, onViewHandoff() {}, executionStatus: (status) => status, formatDate: () => '',
     }, React.createElement('details', { className: 'todo-handoff-fold', open: true }, React.createElement('summary', null, '新建交办'), React.createElement(HandoffComposer, { ...common, cards: [], selectedCardId: '' }))));
     expect(todoMarkup).toContain('保存为待归属');
-    expect(todoMarkup).toContain('待办');
+    expect(todoMarkup).toContain('<h2>任务</h2>');
     const overviewMarkup = renderToStaticMarkup(React.createElement(Workbench, { preview: true, adapter: { getWorkspace: async () => ({ cards: [], agents: [], handoffs: [], unassignedTargets: [] }) } }));
     expect(overviewMarkup).toContain('aria-label="工作台主导航"');
     expect(overviewMarkup).toContain('正在读取工作台…');

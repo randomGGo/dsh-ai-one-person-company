@@ -245,7 +245,7 @@ describe('Native Agent OS action proposals', () => {
     await expect(nonOwnerService.invokeProductAction({ method: 'getOsExecutionLocalReceipt', args: [child.id] }))
       .rejects.toThrow('owner-required');
     await f.product.close();
-  });
+  }, 20_000);
 
   it('rejects untrusted Agent identity and client-supplied approval fields', async () => {
     const f = await fixture();

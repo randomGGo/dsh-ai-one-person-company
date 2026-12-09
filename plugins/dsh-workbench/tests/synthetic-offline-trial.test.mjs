@@ -273,18 +273,19 @@ describe('synthetic-only offline transport', () => {
     const markup = renderToStaticMarkup(React.createElement(LongTermServiceContractPanel, {
       draft: changedContent, preview: true, busy: false, onSave: async () => changedContent,
     }));
-    expect(markup).toContain('合成预览仅在内存中保存本草稿');
+    expect(markup).toContain('预览仅在当前页面暂存这些条件');
+    expect(markup).toContain('仅限测试内容');
     expect(markup).toContain('已保存核对凭证');
     expect(markup).toContain(changedContent.contentDigest);
     expect(markup).toContain(changedContent.supplierName);
-    expect(markup).toContain('后续获批时仅允许合成输入');
-    expect(markup).toContain('凭据由用户在服务本地配置');
-    expect(markup).toContain('待核验 / 待批准');
-    expect(markup).toContain('请勿填写凭据、原始资料或提示词正文、接口密钥');
+    expect(markup).toContain('获批后也只允许使用测试内容');
+    expect(markup).toContain('凭据请留在服务商本地配置中');
+    expect(markup).toContain('待核实 / 待批准');
+    expect(markup).toContain('勿在此填写凭据、真实资料、提示词或接口密钥');
     expect(markup).not.toContain('API Key</label>');
     const legacyDraft = { ...changedContent }; delete legacyDraft.contentDigest; delete legacyDraft.contentDigestVersion;
     const legacyMarkup = renderToStaticMarkup(React.createElement(LongTermServiceContractPanel, { draft: legacyDraft, preview: true, busy: false }));
-    expect(legacyMarkup).toContain('当前 Host 未提供内容摘要');
+    expect(legacyMarkup).not.toContain('确认本次试用所用条件');
     expect(legacyMarkup).toContain('供应方名称');
     expect(legacyMarkup).not.toContain('已保存核对凭证（点击选择后可复制）');
   });

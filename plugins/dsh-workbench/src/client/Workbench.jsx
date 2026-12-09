@@ -1896,6 +1896,14 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     return true;
   };
 
+  const rememberOperatingProject = ({ card }) => setWorkspace(current => ({
+    ...current,
+    cards: [...current.cards.filter(item => item.id !== card.id), card],
+    ...(Array.isArray(current.registeredProjectCardIds) && {
+      registeredProjectCardIds: [...new Set([...current.registeredProjectCardIds, card.id])],
+    }),
+  }));
+
   const openOperatingHandoff = (card, proposedGoal, capability = null, sourceSnapshotId) => {
     if (capability && typeof adapter.saveProjectCeoTarget === 'function' && typeof adapter.beginCeoGoal === 'function') {
       if (ceoGoal.trim() || hasUnsavedDraft) { setError('请先保存或放弃当前草稿，再打开此项目交办。'); return false; }
@@ -4368,6 +4376,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       setError('');
     }
     requestAnimationFrame(() => {
+      if (detailRef.current?.querySelector('[data-card-editor-focus]')) return;
       const goalControl = composerRef.current?.querySelector('[data-handoff-save-recovery]:not([disabled]), textarea:not([readonly]):not([disabled])');
       goalControl?.focus({ preventScroll: true });
       goalControl?.scrollIntoView({ block: 'nearest' });
@@ -5234,9 +5243,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     <div className={`workbench-grid ${(showTaskDetail || editingCard) && showCardDetail ? 'has-detail' : ''}${todoSplit ? ' todo-task-deck' : ''}${todoDetailActive ? ' todo-task-route' : ''}${activeTab === 'desk' ? ' assignment-grid-inactive' : ''}`}>
       {WORK_DIRECTION_TABS.some(tab => tab.id === activeTab) && <div className="operating-direction-view">
         {activeTab === 'videoEditing' && <VideoEditingPage settingsOnly />}
-        <OperatingDirectionEntry adapter={adapter} cards={workspace.cards} capability={WORK_DIRECTION_TABS.find(tab => tab.id === activeTab).capability}
+        <OperatingDirectionEntry adapter={adapter} cards={workspace.cards} registeredProjectCardIds={workspace.registeredProjectCardIds} capability={WORK_DIRECTION_TABS.find(tab => tab.id === activeTab).capability}
           busy={busy} onHandoff={openOperatingHandoff}
-          onProjectCreated={({ card }) => setWorkspace(current => ({ ...current, cards: [...current.cards.filter(item => item.id !== card.id), card] }))}
+          onProjectCreated={rememberOperatingProject}
           tasks={activeTab === 'videoEditing' ? overviewHandoffs.filter(task => /(MP4|成片|剪辑|视频)/i.test(task.goal ?? task.snapshot?.goal ?? '')) : []}
           onOpenTask={(task, trigger) => viewOverviewHandoff(task, { trigger, overviewTaskSource: 'desk' })} />
       </div>}
@@ -5322,10 +5331,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         {projectOverviewVisited && <div ref={overviewProjectPane} className="overview-view wb-ui-surface" hidden={overviewView !== 'projects'}><ProjectOverview
           adapter={adapter} githubUpgradeRevision={githubUpgradeRevision} operatingFocus={operatingFocus}
           onOperatingFocusHandled={() => setOperatingFocus(null)}
-          onOperatingProjectSaved={({ card }) => setWorkspace(current => ({ ...current,
-            cards: [...current.cards.filter(item => item.id !== card.id), card],
-            registeredProjectCardIds: [...new Set([...(current.registeredProjectCardIds ?? []), card.id])],
-          }))}
+          onOperatingProjectSaved={rememberOperatingProject}
           onOperatingHandoff={openOperatingHandoff}
           renderOperatingProject={({ card, profile, builtinGitHub, refreshCapabilities }) => <>
             <ProjectSourceAttention adapter={adapter} items={operatingAttention.filter(issue => issue.cardId === card.id)}
@@ -5387,7 +5393,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           <div className="notice notice-error task-save-feedback" role="alert">{ceoGoalSaveFeedback?.error}</div>
           {ceoGoalSaveFeedback?.canCheck && <button ref={ceoGoalCheckButton} className="button" type="button"
             aria-disabled={busy || undefined} onClick={checkCeoGoalSave}>核对本次保存</button>}
-          {ceoSavedTargetId && <button ref={ceoGoalReceiptButton} className="button" type="button" onClick={() => changeTab('todo')}>在待办中查看</button>}
+          {ceoSavedTargetId && <button ref={ceoGoalReceiptButton} className="button" type="button" onClick={() => openDeskTarget(ceoSavedTargetId)}>打开原交办</button>}
           </div>
         </details>}
         <DailyReport handoffs={overviewHandoffs} cards={workspace.cards} displayGoals={attributionGoals} reviewRequests={workspace.reviewRequests ?? []}

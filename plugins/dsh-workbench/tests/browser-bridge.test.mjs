@@ -39,7 +39,11 @@ describe('DSH workbench Host remote admission', () => {
     const pageWrite = Promise.withResolvers();
     const bridgeWrite = Promise.withResolvers();
     const taskAdmission = Promise.withResolvers();
-    const store = { saveCard: vi.fn(() => bridgeWrite.promise), saveProjectProgress: vi.fn(() => pageWrite.promise) };
+    const store = {
+      db: { prepare: vi.fn(() => ({ all: () => [] })) },
+      saveCard: vi.fn(() => bridgeWrite.promise),
+      saveProjectProgress: vi.fn(() => pageWrite.promise),
+    };
     const product = { invokeOwnerAction: vi.fn(() => taskAdmission.promise), getPendingRecoveredReworkOperations: () => reworkOperations };
     const ctx = { invocation: { peer: { principal: { kind: 'owner' } } } };
     const owner = new Service(ctx, store, executor, product, updater, 'fixture-build', maintenance);

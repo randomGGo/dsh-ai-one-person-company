@@ -50,7 +50,9 @@ describe('archive maintenance preview API integration', () => {
     let api = await createApi();
     apis.push(api);
     await api.call('bindArchiveLocation', [archiveRoot]);
-    await api.call('syncArchiveCards', []);
+    const { bindingId } = await api.call('getArchiveLocation', []);
+    const { digest } = await api.call('previewArchiveConnection', [bindingId]);
+    await api.call('syncArchiveCards', [bindingId, digest]);
     const workspace = await api.call('getWorkspace', []);
     const card = workspace.cards.find((item) => item.projectName === '合成项目');
     expect(card).toBeTruthy();
