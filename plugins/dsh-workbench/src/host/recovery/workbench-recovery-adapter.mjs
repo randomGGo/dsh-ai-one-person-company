@@ -119,6 +119,7 @@ function sanitizeSourceEvidence(value) {
     if (!item || !safeRelativeReference(item.path) || !DIGEST.test(item.digest ?? '') || !['verified','missing','changed','unreadable'].includes(item.status)) return [];
     return [{ path: item.path, digest: item.digest, status: item.status }];
   });
+  if (evidence.operatingVideo === true) result.operatingVideo = true;
   return result;
 }
 
@@ -228,11 +229,16 @@ function sameArchiveRecoveryHandoff(handoff, item, evidenceDigest) {
   return handoff?.id === item.id && handoff.cardId === item.cardId && handoff.goal === item.goal.trim() && handoff.createdAt === item.createdAt
     && saved?.sourceBindingId === item.sourceBindingId
     && saved?.sourceManifestDigest === item.sourceManifestDigest && saved?.evidenceDigest === evidenceDigest
+    && (saved?.operatingVideo === true) === (item.sourceEvidence?.operatingVideo === true)
     && JSON.stringify(checkpoint) === JSON.stringify(expected);
 }
 
-function sourceEvidenceForHandoff(db, row) {
+function sourceEvidenceForHandoff(db, row, operatingVideo) {
   const evidence = { sourceState: {}, checkpoint: {}, execution: { status: row.execution_status }, review: {}, deliverables: [] };
+  let saved;
+  try { saved = JSON.parse(row.snapshot_json ?? 'null')?.archiveRecovery; }
+  catch { /* Keep the source state if an old snapshot is unreadable. */ }
+  if (operatingVideo || saved?.operatingVideo === true) evidence.operatingVideo = true;
   if (exists(db, 'workbench_context_governance')) {
     try {
       const checkpoint = JSON.parse(db.prepare('SELECT checkpoint_json FROM workbench_context_governance WHERE handoff_id=?').get(row.id)?.checkpoint_json ?? 'null');
@@ -242,22 +248,19 @@ function sourceEvidenceForHandoff(db, row) {
       }
     } catch { /* Keep other source details if a checkpoint is unreadable. */ }
   }
-  if (!evidence.checkpoint.nextStep && exists(db, 'workbench_archive_recovery_pending_tasks')) {
+  if (!evidence.checkpoint.nextStep && saved?.checkpoint && exists(db, 'workbench_archive_recovery_pending_tasks')) {
     try {
-      const saved = JSON.parse(row.snapshot_json ?? 'null')?.archiveRecovery;
-      if (saved?.checkpoint) {
-        const rows = db.prepare(`SELECT source_task_id AS id,source_status AS sourceStatus,goal,card_id AS cardId,source_created_at AS createdAt,reason,
-          source_evidence_json AS sourceEvidenceJson,source_binding_id AS sourceBindingId,source_manifest_digest AS sourceManifestDigest
-          FROM workbench_archive_recovery_pending_tasks WHERE source_task_id=? AND source_binding_id=? AND source_manifest_digest=?`)
-          .all(row.id, saved.sourceBindingId, saved.sourceManifestDigest);
-        for (const { sourceEvidenceJson, ...item } of rows) {
-          const { sourceEvidence } = readStoredRecoveryEvidence(sourceEvidenceJson);
-          if (recoveryEvidenceDigest({ ...item, sourceEvidence }) !== saved.evidenceDigest) continue;
-          evidence.checkpoint = { ...sourceEvidence.checkpoint, ...saved.checkpoint };
-          evidence.sourceState = { kind: 'checkpoint', status: 'in_progress' };
-          evidence.deliverables = [...sourceEvidence.deliverables];
-          break;
-        }
+      const rows = db.prepare(`SELECT source_task_id AS id,source_status AS sourceStatus,goal,card_id AS cardId,source_created_at AS createdAt,reason,
+        source_evidence_json AS sourceEvidenceJson,source_binding_id AS sourceBindingId,source_manifest_digest AS sourceManifestDigest
+        FROM workbench_archive_recovery_pending_tasks WHERE source_task_id=? AND source_binding_id=? AND source_manifest_digest=?`)
+        .all(row.id, saved.sourceBindingId, saved.sourceManifestDigest);
+      for (const { sourceEvidenceJson, ...item } of rows) {
+        const { sourceEvidence } = readStoredRecoveryEvidence(sourceEvidenceJson);
+        if (recoveryEvidenceDigest({ ...item, sourceEvidence }) !== saved.evidenceDigest) continue;
+        evidence.checkpoint = { ...sourceEvidence.checkpoint, ...saved.checkpoint };
+        evidence.sourceState = { kind: 'checkpoint', status: 'in_progress' };
+        evidence.deliverables = [...sourceEvidence.deliverables];
+        break;
       }
     } catch { /* Keep current state readable even if previously imported evidence is missing. */ }
   }
@@ -576,11 +579,13 @@ export class WorkbenchRecoveryAdapter {
           cardId: handoff.card_id, createdAt: handoff.created_at, sourceStatus: handoff.execution_status, state: '待核对',
           reason: 'GitHub 升级验收任务状态不完整，需人工核对' }));
       }
+      const operatingVideoCards = new Map(exists(db, 'workbench_unassigned_target_handoffs')
+        ? this.store.listOperatingVideoTaskLinks().map(({ handoffId, cardId }) => [handoffId, cardId]) : []);
       for (const row of readRows(db, 'workbench_handoffs')) {
         if (githubHandoffs.has(row.id)) continue;
         records.push(record('task:pending-checkpoint', row.id, '', {
           originalTaskId: row.id, goal: row.goal, cardId: row.card_id, createdAt: row.created_at, sourceStatus: row.execution_status,
-          sourceEvidence: sourceEvidenceForHandoff(db, row),
+          sourceEvidence: sourceEvidenceForHandoff(db, row, operatingVideoCards.get(row.id) === row.card_id),
           state: '待核对', reason: row.execution_status === 'completed'
             ? '原工作台签收不能由清单摘要证明，需在本机原任务重新确认'
             : '原任务执行结果需在原环境核实',
@@ -1047,7 +1052,8 @@ export class WorkbenchRecoveryAdapter {
 
     const handoff = this.store.restoreArchiveHandoff({ originalTaskId: taskId, cardId: current.cardId, agentId,
       goal: current.goal, sourceBindingId, sourceManifestDigest, evidenceDigest: expectedEvidenceDigest,
-      createdAt: current.createdAt, checkpoint: recoveryContinuationCheckpoint(current) });
+      createdAt: current.createdAt, checkpoint: recoveryContinuationCheckpoint(current),
+      operatingVideo: current.sourceEvidence?.operatingVideo === true });
     if (!sameArchiveRecoveryHandoff(handoff, current, expectedEvidenceDigest)) throw new Error('recovery-task-local-conflict');
     return handoff;
   }

@@ -197,7 +197,9 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
         </ul></>}
         <section aria-label="恢复原任务手动续作">
           <h5>按原任务编号恢复手动续作</h5>
-          <p>这只会在本机建立待启动任务，不会排队、授权或执行。之后仍需在原任务详情中重新选择当前模型与权限范围，并由 Owner 明确授权后手动启动。</p>
+          <p>这只会在本机建立待启动任务，不会排队、授权或执行。{taskEvidenceDetail.sourceEvidence?.operatingVideo === true
+            ? '之后请在原任务中重新选择本机素材和输出目录，并由 Owner 确认后手动生成成片。'
+            : '之后仍需在原任务详情中重新选择当前模型与权限范围，并由 Owner 明确授权后手动启动。'}</p>
           {taskEvidenceDetail.continuationReady
             ? <p>原任务编号、创建时间、项目卡、停止状态、检查点及当前档案成果引用均可核对。</p>
             : <><p>当前证据不足，不能创建续作任务：</p><ul>{(taskEvidenceDetail.continuationBlockers ?? ['尚未获得可靠恢复断点']).map((reason, index) => <li key={index}>{reason}</li>)}</ul></>}

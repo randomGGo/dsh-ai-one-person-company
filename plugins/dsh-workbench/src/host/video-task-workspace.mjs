@@ -17,7 +17,8 @@ export function createVideoTaskWorkspace({ store, stateDir, isOwnerAction, canRe
   function originalTask(handoffId) {
     const task = typeof handoffId === 'string' ? store.getHandoff(handoffId) : null;
     if (!task?.cardId || !store.getCard(task.cardId)?.projectName || task.snapshot?.purpose === 'query'
-      || (!hasVideoTaskGoal(task.goal) && !store.hasOperatingVideoTask(task.id, task.cardId))) throw new Error('video-original-task-unavailable');
+      || (!hasVideoTaskGoal(task.goal) && task.snapshot?.archiveRecovery?.operatingVideo !== true
+        && !store.hasOperatingVideoTask(task.id, task.cardId))) throw new Error('video-original-task-unavailable');
     return task;
   }
   function requireOwner(handoffId) {

@@ -9,8 +9,10 @@ import { createArchiveRecoveryWorkspace } from '../src/host/archive-recovery-wor
 import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
 import { DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../src/shared/default-organization.mjs';
 import { buildExecutionPrompt } from '../src/host/execution.mjs';
+import { createUnassignedTargetHandoffService } from '../src/host/unassigned-target-handoff.mjs';
+import { createVideoTaskWorkspace } from '../src/host/video-task-workspace.mjs';
 
-it('opens the original task from a migrated archive only after the local Owner verifies the source checkpoint', async () => {
+it.each([false, true])('restores the original task only after local checkpoint verification (video: %s)', async operatingVideo => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-transfer-checkpoint-'));
   const sourceDir = path.join(root, 'source');
   const targetDir = path.join(root, 'target');
@@ -40,7 +42,25 @@ it('opens the original task from a migrated archive only after the local Owner v
     src = createArchiveRecoveryWorkspace({ store: source, archiveWorkspace: sourceArchive, requireOwner() {}, autoUpdate: false });
     dst = createArchiveRecoveryWorkspace({ store: target, archiveWorkspace: targetArchive, requireOwner() {}, autoUpdate: false });
     const card = source.saveCard({ title: '合成迁移项目', projectName: '合成迁移项目', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
-    const old = source.createHandoff({ requestId: randomUUID(), cardId: card.id, agentId: DEFAULT_PROJECT_MANAGER_AGENT_ID, goal: '从合成资料第二段继续整理' });
+    const goal = operatingVideo ? '按已确认的 A 版交付' : '从合成资料第二段继续整理';
+    const old = source.createHandoff({ requestId: randomUUID(), cardId: card.id, agentId: DEFAULT_PROJECT_MANAGER_AGENT_ID, goal });
+    const videoWorkspace = (store, stateDir) => createVideoTaskWorkspace({ store, stateDir, isOwnerAction: () => true });
+    if (operatingVideo) {
+      createUnassignedTargetHandoffService(source);
+      const target = source.saveUnassignedTarget({ requestId: randomUUID(), goal });
+      const planner = source.createHandoff({ requestId: randomUUID(), cardId: card.id, agentId: DEFAULT_PROJECT_MANAGER_AGENT_ID, goal: '核对交付方案' });
+      source.db.prepare('UPDATE workbench_unassigned_targets SET card_id=? WHERE id=?').run(card.id, target.id);
+      source.db.prepare('INSERT INTO workbench_unassigned_target_handoffs VALUES(?,?,?)').run(target.id, old.id, old.createdAt);
+      source.db.prepare(`INSERT INTO workbench_ceo_goal_plans(target_id,target_revision,handoff_id,clarification,scope_json,receipt_json)
+        VALUES(?,0,?,'',?,?)`).run(target.id, planner.id, JSON.stringify({ operating: { capability: 'video', cardId: card.id } }),
+          JSON.stringify({ cardId: card.id, handoffId: old.id }));
+      const sourcePath = path.join(sourceDir, 'old-input.mp4');
+      fs.writeFileSync(sourcePath, 'synthetic source', 'utf8');
+      const video = videoWorkspace(source, sourceDir).actions;
+      await video.prepareVideoTaskPaths({ handoffId: old.id, sourcePath, outputDirectory: sourceDir, confirmed: true });
+      expect(await video.getVideoTaskState({ handoffId: old.id }))
+        .toMatchObject({ authorization: { handoffId: old.id, readPaths: [sourcePath] } });
+    }
     source.db.prepare('INSERT INTO workbench_agent_model_selections(agent_id,provider_id,model_id,updated_at) VALUES(?,?,?,?)')
       .run(DEFAULT_PROJECT_MANAGER_AGENT_ID, 'synthetic-provider-A', 'synthetic-model-A', new Date().toISOString());
     const sourceRoute = { handoffId: old.id, provider: 'synthetic-provider-A', model: 'synthetic-model-A' };
@@ -77,6 +97,8 @@ it('opens the original task from a migrated archive only after the local Owner v
     expect(target.getHandoff(unknown.id)).toBeNull();
     expect(target.getNativeTextAuthorization(unknown.id)).toBeNull();
     const pending = await dst.actions.readArchiveRecoveryEvidenceTask({ bindingId: b.bindingId, taskId: old.id });
+    expect(pending.sourceEvidence.operatingVideo).toBe(operatingVideo ? true : undefined);
+    expect(JSON.stringify(pending)).not.toContain('old-input.mp4');
     const input = { bindingId: b.bindingId, taskId: old.id, sourceBindingId: pending.sourceBindingId,
       sourceManifestDigest: pending.sourceManifestDigest, expectedEvidenceDigest: pending.evidenceDigest };
     await expect(dst.actions.prepareArchiveRecoveryTaskContinuation(input)).rejects.toThrow();
@@ -93,6 +115,19 @@ it('opens the original task from a migrated archive only after the local Owner v
     const checkpoint = { stage: '已完成第一段', progress: '已保存第一段文字', nextStep: '从第二段继续',
       blockers: [blocker], verifiedReferences: [{ path: resultFile, digest: resultDigest }] };
     expect(fresh.snapshot.archiveRecovery.checkpoint).toEqual(checkpoint);
+    expect(fresh.snapshot.archiveRecovery.operatingVideo).toBe(operatingVideo ? true : undefined);
+    if (operatingVideo) {
+      const video = videoWorkspace(target, targetDir).actions;
+      expect(await video.getVideoTaskState({ handoffId: old.id }))
+        .toMatchObject({ handoffId: old.id, authorization: null, artifacts: [] });
+      const sourcePath = path.join(targetDir, 'current-input.mp4');
+      fs.writeFileSync(sourcePath, 'synthetic target input', 'utf8');
+      const scope = { handoffId: old.id, sourcePath, outputDirectory: targetDir };
+      await expect(video.prepareVideoTaskPaths(scope)).rejects.toThrow('video-task-scope-confirmation-required');
+      expect(await video.prepareVideoTaskPaths({ ...scope, confirmed: true }))
+        .toMatchObject({ handoffId: old.id, cardId: card.id, status: 'approved' });
+      expect(target.getHandoff(old.id).execution.queue).toBeNull();
+    }
     const prompt = buildExecutionPrompt(fresh.snapshot);
     expect(prompt).toContain(JSON.stringify(checkpoint));
     expect(prompt).not.toContain(resultText);
@@ -113,6 +148,12 @@ it('opens the original task from a migrated archive only after the local Owner v
     expect(await nextRecovery.actions.prepareArchiveRecoveryTaskContinuation(reimportInput))
       .toMatchObject({ id: old.id, snapshot: { archiveRecovery: { checkpoint } } });
     expect(next.getNativeTextAuthorization(old.id)).toBeNull();
+    expect(next.getHandoff(old.id).snapshot.archiveRecovery.operatingVideo).toBe(operatingVideo ? true : undefined);
+    if (operatingVideo) {
+      expect(await videoWorkspace(next, nextDir).actions.getVideoTaskState({ handoffId: old.id }))
+        .toMatchObject({ handoffId: old.id, authorization: null, artifacts: [] });
+      return;
+    }
 
     // A restored model preference conveys no runtime authorization. Start the recovered task with a fresh local selection and grant.
     const recoveredAgentId = next.getCard(card.id).responsibleAgentId;
