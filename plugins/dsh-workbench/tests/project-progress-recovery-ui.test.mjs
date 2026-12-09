@@ -60,11 +60,14 @@ const fixtures = `
       const base = data.handoffs[0];
       const handoffs = ids.map((cardId, index) => {
         const card = data.cards.find(item => item.id === cardId);
-        const goal = '剪辑合成项目 ' + (index === 0 ? '甲' : '乙') + ' 的口播';
+        const goal = index === 0 ? '剪辑合成项目 甲 的口播' : '按已确认的 A 版交付';
         return { ...base, id: 'synthetic-video-' + cardId, cardId, goal, execution: { status: 'pending' },
           snapshot: { ...base.snapshot, goal, card: { ...base.snapshot.card, id: card.id, title: card.title, projectName: card.projectName } } };
       });
-      return { ...data, registeredProjectCardIds: ids, handoffs };
+      const video = handoffs[1];
+      return { ...data, registeredProjectCardIds: ids, handoffs, unassignedTargets: [
+        { id: 'synthetic-video-target', goal: video.goal, handoffId: video.id, cardId: video.cardId, ceoPlanApplied: true, operatingVideo: true },
+      ] };
     }
     if (!window.projectStatusFixtures || window.projectStatusFixtures === 'source') return data;
     if (window.projectStatusFixtures === 'brief') return { ...data, reviewRequests: [{
@@ -200,12 +203,12 @@ it('opens video work for the selected same-name project and returns to its origi
   const project = direction.getByRole('combobox', { name: '项目', exact: true });
   await project.selectOption('stable-progress-b');
   const tasks = direction.getByRole('region', { name: '视频原任务', exact: true });
-  const original = tasks.getByRole('button', { name: '剪辑合成项目 乙 的口播', exact: true });
+  const original = tasks.getByRole('button', { name: '按已确认的 A 版交付', exact: true });
   await original.waitFor();
   expect(await tasks.getByRole('button', { name: '剪辑合成项目 甲 的口播', exact: true }).count()).toBe(0);
   await original.press('Enter');
   const detail = page.getByRole('complementary', { name: '业务卡片详情' });
-  await detail.getByRole('heading', { name: '剪辑合成项目 乙 的口播', exact: true }).waitFor();
+  await detail.getByRole('heading', { name: '按已确认的 A 版交付', exact: true }).waitFor();
   await detail.getByText('视频剪辑与 MP4 成片', { exact: true }).waitFor();
   await detail.getByRole('button', { name: '返回视频剪辑', exact: true }).press('Enter');
   await original.and(page.locator(':focus')).waitFor();

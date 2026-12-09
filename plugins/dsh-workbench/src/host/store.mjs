@@ -506,6 +506,14 @@ export function getSchedulerCapacityRevision(store) {
   return executionCapacityChannels.get(executionCapacitySources.get(store) ?? store)?.revision;
 }
 const recoveredReworkRuntimeRegistry = new WeakMap();
+const OPERATING_VIDEO_TASK = `EXISTS (
+  SELECT 1 FROM workbench_ceo_goal_plans plan
+  WHERE plan.target_id=target.id AND json_extract(plan.scope_json,'$.operating.capability')='video'
+    AND json_extract(plan.scope_json,'$.operating.cardId')=target.card_id
+    AND json_extract(plan.receipt_json,'$.cardId')=target.card_id
+    AND json_extract(plan.receipt_json,'$.handoffId')=link.handoff_id
+)`;
+
 const REWORK_ACTIVATIONS = 'workbench_recovered_rework_activations';
 const REWORK_TASKS = 'workbench_recovered_rework_role_tasks';
 const reworkDigest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -2868,6 +2876,12 @@ export class WorkbenchStore {
     });
   }
 
+  hasOperatingVideoTask(handoffId, cardId) {
+    return Boolean(this.db.prepare(`SELECT 1 FROM workbench_unassigned_target_handoffs link
+      JOIN workbench_unassigned_targets target ON target.id=link.target_id
+      WHERE link.handoff_id=? AND target.card_id=? AND ${OPERATING_VIDEO_TASK}`).get(handoffId, cardId));
+  }
+
   listUnassignedTargets({ includeHandoffIds = false } = {}) {
     const hasContinuations = includeHandoffIds && this.db.prepare(
       "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workbench_goal_workflow_continuations'").get();
@@ -2876,7 +2890,7 @@ export class WorkbenchStore {
       FROM workbench_unassigned_target_attribution_handoffs attribution WHERE attribution.target_id=target.id
     ) AS attribution_handoff_ids, EXISTS(
       SELECT 1 FROM workbench_ceo_goal_plans plan WHERE plan.target_id=target.id AND plan.receipt_json IS NOT NULL
-    ) AS ceo_plan_applied, (
+    ) AS ceo_plan_applied, ${OPERATING_VIDEO_TASK} AS operating_video, (
       SELECT CASE
         WHEN staffing.execution_status IN ('queued','starting','running') THEN 'staffing'
         WHEN planner.execution_status IN ('queued','starting','running') THEN 'planning'
@@ -2906,6 +2920,7 @@ export class WorkbenchStore {
         const attributionHandoffIds = JSON.parse(row.attribution_handoff_ids);
         return { ...target, handoffId: row.handoff_id, attributionHandoffId: attributionHandoffIds[0] ?? null, attributionHandoffIds,
           ...(row.ceo_plan_applied && { ceoPlanApplied: true }),
+          ...(row.operating_video && { operatingVideo: true }),
           ...(row.ceo_active_stage && { ceoActiveStage: row.ceo_active_stage }),
           ...(row.ceo_pause_reason === 'needs-file-workspace' && { ceoWorkspaceRequired: true }),
           ...(row.ceo_pause_reason === 'execution-budget' && { ceoBudgetRequired: true }),
