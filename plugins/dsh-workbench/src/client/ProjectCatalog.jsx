@@ -77,10 +77,10 @@ export function OperatingDirectionEntry({ adapter, cards = [], registeredProject
   const operating = useOperatingProjects(adapter);
   const profiles = new Map(operating.profiles.map(profile => [profile.cardId, profile]));
   const anchors = new Set(registeredProjectCardIds ?? operating.profiles.filter(profile => profile.registered).map(profile => profile.cardId));
-  const candidates = groupCardsByProject(cards.filter(card => !card.archivedAt && !card.deletedAt), [], [], undefined, anchors)
+  const candidates = groupCardsByProject(cards.filter(card => !card.archivedAt && !card.deletedAt), [], tasks, undefined, anchors)
     .filter(project => project.name).map(project => {
       const card = operatingProjectCard(project);
-      return { card, profile: profiles.get(card.id) };
+      return { card, profile: profiles.get(card.id), originalTasks: project.handoffs };
     });
   const [selectedCardId, setSelectedCardId] = useState('');
   const selected = candidates.find(item => item.card.id === selectedCardId) ?? candidates[0];
@@ -102,8 +102,8 @@ export function OperatingDirectionEntry({ adapter, cards = [], registeredProject
         capabilityFilter={capability}
         onHandoff={(card) => onHandoff?.(card, directionGoals[capability], capability)} />}
     </> : <p role="status">还没有项目。请选择「新建项目」。</p>}
-    {capability === 'video' && tasks.length > 0 && <section aria-label="视频原任务">
-      <h3>打开视频原任务</h3><ul>{tasks.map(task => <li key={task.id}>
+    {capability === 'video' && selected?.originalTasks.length > 0 && <section aria-label="视频原任务">
+      <h3>打开视频原任务</h3><ul>{selected.originalTasks.map(task => <li key={task.id}>
         <button className="button" type="button" disabled={busy} onClick={event => onOpenTask?.(task, event.currentTarget)}>
           {task.goal || task.title || task.id}
         </button>
