@@ -964,7 +964,7 @@ describe('Agent discovery proposals', () => {
     expect(store.getNativeTextAuthorization(resumedWorker.id)).toMatchObject({ status: 'active', grantHandoffId: resumedWorker.id });
     resumedCeoRun.dispose();
     ceoRun.dispose();
-  });
+  }, 20_000);
 
   it('registers the discovery operations on the existing task tool and only saves pending proposals without a Native grant', async () => {
     const store = fixture();

@@ -32,10 +32,16 @@ const fixtures = `
     await save({ projectName: '隔离同名项目', projectCardId, checkDate: '2026-12-0' + (index + 2),
       lastProgressDate: null, lastProgressNote: '', businessStatus: 'normal', statusReason: '' });
   }));
-  if (stableProgress) adapter.listOperatingProjects = async () => {
-    await seedProgress;
-    return ['a', 'b'].map(suffix => ({ cardId: 'stable-progress-' + suffix, registered: true, capabilities: [] }));
-  };
+  if (stableProgress) {
+    if (typeof crypto.randomUUID !== 'function') crypto.randomUUID = () => 'e7d0fc7a-9939-4ed4-af26-c738bd32bc84';
+    adapter.listOperatingProjects = async () => {
+      await seedProgress;
+      return ['a', 'b'].map(suffix => ({ cardId: 'stable-progress-' + suffix, registered: true, capabilities: [] }));
+    };
+    adapter.createOperatingProject = async ({ name }) => ({ card: await adapter.saveCard({
+      id: 'stable-progress-new', title: name, projectName: name,
+    }) });
+  }
   const read = adapter.getWorkspace;
   window.progressWrites = [];
   window.changeProgressElsewhere = async (patch) => {
@@ -153,6 +159,25 @@ it('edits and reconciles only the selected same-name project', () => withProject
   expect(await page.evaluate(() => window.progressWrites.map(input => input.projectCardId))).toEqual(['stable-progress-a']);
   await projectA.getByText('检查日 · 2026-12-04', { exact: true }).waitFor();
   await projectB.getByText('检查日 · 2026-12-03', { exact: true }).waitFor();
+}, 'stable-progress'));
+
+it('keeps a same-name project created from a direction page separate without refreshing', () => withProjectView(async page => {
+  const nav = page.getByRole('navigation', { name: '工作台主导航' });
+  await nav.getByRole('button', { name: '日常办公', exact: true }).press('Enter');
+  const direction = page.getByRole('region', { name: '日常办公项目与任务' });
+  await direction.getByText('新建项目', { exact: true }).press('Enter');
+  await direction.getByLabel('项目名称', { exact: true }).fill('隔离同名项目');
+  await direction.getByRole('button', { name: '创建项目', exact: true }).press('Enter');
+  const newOption = direction.locator('option[value="stable-progress-new"]');
+  await newOption.waitFor({ state: 'attached' });
+  const projects = newOption.locator('..');
+  expect(await projects.inputValue()).toBe('stable-progress-new');
+  expect(await newOption.textContent()).toContain('隔离同名项目 · 编号 stable-progress-new');
+  await nav.getByRole('button', { name: '项目总览', exact: true }).press('Enter');
+  const added = page.locator('[data-operating-card="stable-progress-new"]');
+  await added.getByText('编号 stable-progress-new', { exact: false }).waitFor();
+  await added.getByRole('button', { name: '编辑项目记录：隔离同名项目', exact: true }).press('Enter');
+  await page.getByRole('region', { name: '编辑项目进展' }).waitFor();
 }, 'stable-progress'));
 
 it('ends the wait, retains the project draft through a read fault, and reconciles one committed save', () => withProjectEditor(async ({ page, trigger, form, checkDate, submit }) => {

@@ -37,6 +37,8 @@ it('loads the development checks only from the requested standalone preview', as
             value: { cards: [], agents: [], handoffs: [] },
           } });
           if (url.pathname === '/__preview-api/getArchiveLocation') return route.fulfill({ json: { value: { root: null, bindingId: null } } });
+          if (url.pathname === '/__preview-api/getOperatingPreferences') return route.fulfill({ json: { value: {} } });
+          if (url.pathname === '/__preview-api/listOperatingSourceAttention') return route.fulfill({ json: { value: [] } });
           return route.abort();
         });
         const url = 'https://development-preview-fixture.test/' + (requested ? '?dev=acceptance' : '');
@@ -47,7 +49,7 @@ it('loads the development checks only from the requested standalone preview', as
         const acceptance = nav.getByRole('button', { name: /开发验收/ });
         const offline = page.getByRole('region', { name: '合成离线模型发送演练' });
         if (requested && !shared) {
-          expect(await acceptance.getAttribute('aria-current')).toBe('page');
+          await expect.poll(() => acceptance.getAttribute('aria-current')).toBe('page');
           await offline.waitFor();
           await page.getByRole('region', { name: '合成资料只读授权演练' }).waitFor();
           await page.getByRole('region', { name: '合成档案写回演练' }).waitFor();
@@ -66,16 +68,17 @@ it('loads the development checks only from the requested standalone preview', as
           await archive.getByRole('button', { name: '生成固定合成样例' }).click();
           await archive.getByRole('button', { name: '运行合成规则审查' }).waitFor();
         } else {
-          expect(await nav.getByRole('button', { name: /总览/ }).getAttribute('aria-current')).toBe('page');
+          expect(await nav.getByRole('button', { name: '关系画布', exact: true }).getAttribute('aria-current')).toBe('page');
           expect(await acceptance.count()).toBe(0);
           expect(await offline.count()).toBe(0);
         }
-        await nav.getByRole('button', { name: /待办/ }).click();
+        await nav.getByRole('button', { name: '任务', exact: true }).click();
         await page.locator('details.todo-tools > summary').press('Enter');
         await page.locator('.todo-model-trial-fold').waitFor();
         expect(await offline.count()).toBe(0);
         expect(calls).toContain('/__preview-api/getWorkspace');
-        expect(calls.filter((call) => !['/__preview-api/mode', '/__preview-api/getWorkspace', '/__preview-api/getArchiveLocation'].includes(call))).toEqual([]);
+        expect(calls.filter((call) => !['/__preview-api/mode', '/__preview-api/getWorkspace', '/__preview-api/getArchiveLocation',
+          '/__preview-api/getOperatingPreferences', '/__preview-api/listOperatingSourceAttention'].includes(call))).toEqual([]);
         expect(errors).toEqual([]);
       } finally { await page.close(); }
     }

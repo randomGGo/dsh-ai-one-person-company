@@ -40,7 +40,7 @@ it('keeps tabbed task and archived task controls visible below the desktop heade
     await page.setContent('<!doctype html><html lang="zh"><style>html,body,#root{width:100%;height:100%;margin:0}</style><div id="root"></div>');
     await page.addStyleTag({ content: styles });
     await page.addScriptTag({ content: bundle });
-    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^待办/ }).press('Enter');
+    await page.getByRole('navigation', { name: '工作台主导航' }).getByRole('button', { name: /^任务/ }).press('Enter');
     await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /^失败/ }).press('Enter');
     const results = page.getByRole('region', { name: '任务筛选结果' });
     const origin = results.getByRole('button', { name: /^查看任务：检查播放量变化/ });

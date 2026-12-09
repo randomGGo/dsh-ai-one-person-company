@@ -114,7 +114,8 @@ describe('Native observed output rate store', () => {
       { attemptId: 'rate-missing', usage: { inputTokens: 3, outputTokens: 6 }, finish: 'completed' },
       { attemptId: 'rate-error', usage: { inputTokens: 4, outputTokens: 9 }, finish: 'error', observedMilliseconds: 2000 },
       { attemptId: 'rate-tracking-error', usage: { inputTokens: 1, outputTokens: 3 }, finish: 'completed', trackingError: true, observedMilliseconds: 3000 },
-      { attemptId: 'rate-zero-tokens', usage: { inputTokens: 0, outputTokens: 0 }, finish: 'completed', observedMilliseconds: 500 },
+      { attemptId: 'rate-zero-placeholder', usage: { inputTokens: 0, outputTokens: 0 }, finish: 'completed', observedMilliseconds: 500 },
+      { attemptId: 'rate-zero-output', usage: { inputTokens: 1, outputTokens: 0 }, finish: 'completed', observedMilliseconds: 500 },
       ...[0, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, '100'].map((observedMilliseconds, index) => ({
         attemptId: `rate-invalid-${index + 1}`, usage: { inputTokens: 1, outputTokens: 1 }, finish: 'completed', observedMilliseconds,
       })),
@@ -130,11 +131,12 @@ describe('Native observed output rate store', () => {
     expect(rawRows[0].observed_stream_ms).toBe(1000);
     expect(rawRows.slice(1, 4).every((row) => row.observed_stream_ms === null)).toBe(true);
     expect(rawRows[4].observed_stream_ms).toBe(500);
-    expect(rawRows.slice(5).every((row) => row.observed_stream_ms === null)).toBe(true);
+    expect(rawRows[5].observed_stream_ms).toBe(500);
+    expect(rawRows.slice(6).every((row) => row.observed_stream_ms === null)).toBe(true);
     expect(rawRows.find((row) => row.attempt_id === 'rate-tracking-error').usage_status).toBe('recording-error');
 
     const summary = store.getHandoff(handoff.id).execution.telemetry.nativeModelUsage;
-    expect(summary).toMatchObject({ status: 'partial', attemptCount: cases.length, knownAttemptCount: cases.length - 1,
+    expect(summary).toMatchObject({ status: 'partial', attemptCount: cases.length, knownAttemptCount: cases.length - 2,
       outputRate: { basis: 'dispatch-to-finish-observed', status: 'partial', attemptCount: cases.length,
         timedAttemptCount: 2, outputTokens: 4, observedMilliseconds: 1500 },
     });
@@ -143,8 +145,10 @@ describe('Native observed output rate store', () => {
     expect(summary.attempts[1]).not.toHaveProperty('observedMilliseconds');
     expect(summary.attempts[2]).not.toHaveProperty('observedMilliseconds');
     expect(summary.attempts[3]).not.toHaveProperty('observedMilliseconds');
-    expect(summary.attempts[4]).toHaveProperty('observedMilliseconds', 500);
-    expect(summary.attempts.slice(5).every((attempt) => !Object.hasOwn(attempt, 'observedMilliseconds'))).toBe(true);
+    expect(summary.attempts[4]).toMatchObject({ usage: null });
+    expect(summary.attempts[4]).not.toHaveProperty('observedMilliseconds');
+    expect(summary.attempts[5]).toHaveProperty('observedMilliseconds', 500);
+    expect(summary.attempts.slice(6).every((attempt) => !Object.hasOwn(attempt, 'observedMilliseconds'))).toBe(true);
   });
 
   it('omits rates when aggregate token or elapsed-time totals overflow', async () => {
@@ -163,11 +167,11 @@ describe('Native observed output rate store', () => {
     const timeTask = await createBoundTask(timeStore);
     const timeBinding = authorizeUsageReceiptFixture(timeStore, timeTask.handoff, timeTask.requestId, { modelRequests: 2 });
     recordAttempt(timeStore, timeBinding, { attemptId: 'rate-time-overflow-1', modelRequest: 1,
-      usage: { inputTokens: 0, outputTokens: 0 }, observedMilliseconds: Number.MAX_SAFE_INTEGER });
+      usage: { inputTokens: 1, outputTokens: 0 }, observedMilliseconds: Number.MAX_SAFE_INTEGER });
     recordAttempt(timeStore, timeBinding, { attemptId: 'rate-time-overflow-2', modelRequest: 2,
-      usage: { inputTokens: 0, outputTokens: 0 }, observedMilliseconds: Number.MAX_SAFE_INTEGER });
+      usage: { inputTokens: 1, outputTokens: 0 }, observedMilliseconds: Number.MAX_SAFE_INTEGER });
     const timeOverflow = timeStore.getHandoff(timeTask.handoff.id).execution.telemetry.nativeModelUsage;
-    expect(timeOverflow).toMatchObject({ status: 'complete', usage: { inputTokens: 0, outputTokens: 0 } });
+    expect(timeOverflow).toMatchObject({ status: 'complete', usage: { inputTokens: 2, outputTokens: 0 } });
     expect(timeOverflow).not.toHaveProperty('outputRate');
   });
 

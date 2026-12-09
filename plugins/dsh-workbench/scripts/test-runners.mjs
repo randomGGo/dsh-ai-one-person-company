@@ -5,6 +5,7 @@ export const nodeTestFiles = [
   `${testDir}/agent-preset-acceptance-v2.test.mjs`,
   `${testDir}/mxc-fixed-contract-provider.test.mjs`,
   `${testDir}/os-isolation-runner.test.mjs`,
+  `${testDir}/runtime-sdk.test.mjs`,
 ];
 export const updaterTestFile = `${testDir}/plugin-updater.test.mjs`;
 

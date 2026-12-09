@@ -724,6 +724,7 @@ it.each([false, true])('adds the missing owner from the assignment desk with los
   const goal = '为合成新品整理上架说明';
   await page.getByRole('textbox', { name: '交办目标', exact: true }).fill(goal);
   await page.getByRole('button', { name: '保存并安排', exact: true }).press('Enter');
+  await page.getByRole('button', { name: '打开原交办', exact: true }).press('Enter');
   const guided = page.getByRole('region', { name: '安排当前任务' });
   await guided.getByRole('button', { name: '新建业务卡片', exact: true }).press('Enter');
   const editor = page.getByRole('region', { name: '卡片编辑' });
@@ -756,11 +757,10 @@ it.each([false, true])('adds the missing owner from the assignment desk with los
   expect(await title.inputValue()).toBe('合成新品工作卡');
   expect(await page.evaluate(() => [writes.agents.map(agent => agent.projectName), writes.cards.length, writes.handoffs.length, writes.starts]))
     .toEqual([[null], 0, 0, 0]);
-  await editor.getByRole('button', { name: '保存卡片', exact: true }).press('Enter');
-  const confirm = guided.getByRole('button', { name: '确认业务卡片', exact: true });
-  await checkFocus(confirm);
-  await confirm.press('Enter');
-  await guided.getByRole('button', { name: '创建交办', exact: true }).press('Enter');
+  await editor.getByRole('button', { name: '保存并用于当前交办', exact: true }).press('Enter');
+  const createHandoff = guided.getByRole('button', { name: '创建交办', exact: true });
+  await checkFocus(createHandoff);
+  await createHandoff.press('Enter');
   await guided.getByRole('button', { name: '打开任务', exact: true }).waitFor();
   expect(await page.evaluate(() => [writes.cards[0].responsibleAgentId, writes.handoffs[0].agentId, writes.handoffs[0].goal, writes.starts]))
     .toEqual(['created', 'created', goal, 0]);

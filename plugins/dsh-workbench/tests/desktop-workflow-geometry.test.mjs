@@ -148,8 +148,8 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         await page.addStyleTag({ content: css });
         await page.addScriptTag({ content: bundle });
         const nav = page.getByRole('navigation', { name: '工作台主导航' });
-        const todo = nav.getByRole('button', { name: /^待办/ });
-        const overview = nav.getByRole('button', { name: /^总览/ });
+        const todo = nav.getByRole('button', { name: /^任务/ });
+        const overview = nav.getByRole('button', { name: '关系画布', exact: true });
         const row = page.locator('#todo-task-results .workspace-task-row').first();
         const primary = page.getByRole('button', { name: '新建交办', exact: true });
         await expect.poll(() => todo.isEnabled()).toBe(true);
@@ -158,7 +158,7 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         expect(await page.getByRole('button', { name: '新建业务卡片', exact: true }).count()).toBe(1);
         await todo.press('Enter');
         expect(await page.getByRole('button', { name: '新建业务卡片', exact: true }).count()).toBe(0);
-        expect(await nav.getByRole('button').count()).toBe(4);
+        expect(await todo.getAttribute('aria-current')).toBe('page');
         await page.getByRole('navigation', { name: '常用任务筛选' }).getByRole('button', { name: /^失败/ }).click();
         await row.waitFor();
         expect(await page.locator('.todo-task-deck > .detail-panel, .todo-task-deck > .todo-task-empty-pane').count()).toBe(0);
@@ -243,8 +243,12 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
         const detail = page.locator('.todo-task-deck > .detail-panel');
         expect(await back.count()).toBe(1);
         await expect.poll(() => detail.evaluate(el => el.scrollTop === 0 && document.activeElement === el.querySelector('.todo-task-heading'))).toBe(true);
-        const deepScroll = await detail.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
-        expect(deepScroll).toBeGreaterThan(200);
+        const deepScroll = await detail.evaluate(el => {
+          el.scrollTop = el.scrollHeight;
+          return { position: el.scrollTop, max: el.scrollHeight - el.clientHeight };
+        });
+        expect(deepScroll.position).toBeGreaterThan(0);
+        expect(Math.abs(deepScroll.position - deepScroll.max)).toBeLessThanOrEqual(1);
         expect((await rect(back)).visible).toBe(true);
         const panes = await page.locator('.todo-task-deck').evaluate(el => {
           const queue = el.querySelector('.todo-page');
@@ -272,7 +276,8 @@ it('bounds one, two and many Todo cards; a short window exposes decisions and re
           const background = getComputedStyle(element).backgroundColor;
           return [...element.querySelectorAll('.workspace-task-status, .workspace-task-copy > small, .workspace-task-meta > small')].map(item => {
             const style = getComputedStyle(item);
-            return [style.color, item.classList.contains('workspace-task-status') ? style.backgroundColor : background];
+            const fill = style.backgroundColor;
+            return [style.color, fill === 'rgba(0, 0, 0, 0)' ? background : fill];
           });
         });
         expect(rowText.length).toBeGreaterThan(3);
