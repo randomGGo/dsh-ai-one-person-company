@@ -6,6 +6,7 @@ import { DOUYIN_AUDIENCE_METRICS, DOUYIN_WORK_METRICS, douyinDraftSources, douyi
 
 const STATUS_TEXT = {
   not_synced: '尚未同步',
+  disconnected: '连接中断，请核对登录账号',
   account_ready: '账号已核对，可手动同步',
   account_probe_in_progress: '账号核对中',
   reading: '读取中',
@@ -233,7 +234,13 @@ export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, 
     } finally { if (isCurrentOperation()) setBusy(false); }
   };
 
-  const probe = () => perform(async () => {
+  const updateConnection = (action, successText) => perform(async ({ isCurrent }) => {
+    const result = await action();
+    if (isCurrent()) await onObservationChanged?.().catch(() => {});
+    return result;
+  }, successText);
+
+  const probe = () => updateConnection(async () => {
     const result = await adapter.probeDouyinAccount({ cardId: selectedCardId });
     return { ...result, message: result.accountIdentity ? `${STATUS_TEXT[result.status] ?? result.status}：${result.accountIdentity}` : `${STATUS_TEXT[result.status] ?? result.status}${result.accountDisplayName ? `（当前可见名称：${result.accountDisplayName}；还缺稳定抖音号）` : ''}` };
   });
@@ -311,16 +318,16 @@ export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, 
     <p className="note">选择业务卡片后，可查看对应观察快照、拟订选题和脚本，再提交给项目负责人。</p>
       <label>业务卡片<select disabled={busy} value={selectedCardId} onChange={(event) => { const cardId = event.target.value; if (cardId === selectedCardId) return; invalidateViewScope(cardId); setSelectedCardId(cardId); setLegacyClaimIdentity(''); setState(null); setSnapshots([]); setDrafts([]); setTrials([]); setSelectedDraftId(''); setSelectedWorkDraft({ workId: '', title: '', releaseDate: '' }); setBusy(false); setNotice(''); setError(''); setAccountConfirmed(false); setTrackingConfirmed(false); setClearConfirmed(false); setTrialConfirmed(false); setBaselineDraft({ snapshotId: '', workKey: '', publishedAt: '' }); setTrialDraft({ snapshotId: '', workKey: '', publishedAt: '' }); }}><option value="">选择已负责的业务卡片</option>{availableCards.map((card) => <option key={card.id} value={card.id}>{[card.title, cardContexts.get(card.id)].filter(Boolean).join(' · ')}</option>)}</select></label>
     {state && selectedCardId && typeof adapter.importDouyinObservation === 'function' && <DouyinObservationImport key={selectedCardId} binding={selectedBinding} busy={busy} onImport={importObservation} />}
-    {!localBinding && <div className="button-row"><button className="button" type="button" disabled={busy || !selectedCardId} onClick={() => perform(() => adapter.openDouyinLogin(selectedCardId), '已打开该卡片专用登录窗口；登录后关闭窗口再核对账号')}>打开抖音登录窗口</button>
+    {!localBinding && <div className="button-row"><button className="button" type="button" disabled={busy || !selectedCardId} onClick={() => updateConnection(() => adapter.openDouyinLogin(selectedCardId), '已打开该卡片专用登录窗口；登录后关闭窗口再核对账号')}>打开抖音登录窗口</button>
       <button className="button" type="button" disabled={busy || !selectedCardId} onClick={probe}>核对当前账号</button>
       {!projectScope && state?.binding && <button className="button button-primary" type="button" disabled={busy} onClick={() => perform(() => adapter.syncDouyinObservation(accountIdentity))}>手动同步</button>}
     </div>}
     {!localBinding && state?.probe && <p role="status">最近账号核对：{STATUS_TEXT[state.probe.status] ?? state.probe.status}{state.probe.accountIdentity ? ` · ${state.probe.accountIdentity}` : state.probe.accountDisplayName ? ` · 可见名称“${state.probe.accountDisplayName}”，缺少稳定抖音号/账号 ID` : ''} · {formatDate(state.probe.observedAt)}。核对不会保存统计数据。</p>}
     {!state?.binding ? <div className="douyin-observation-binding">
-      {state?.accounts?.some((item) => !item.cardId && item.readerScope === 'legacy') && <div><p>检测到旧单账号记录。可以明确绑定到所选业务卡片；此操作保留旧账号标识与历史观察，不会打开浏览器或重新读取账号。</p><label>待认领的旧账号<select disabled={busy} value={legacyClaimIdentity} onChange={(event) => { setLegacyClaimIdentity(event.target.value); setAccountConfirmed(false); }}><option value="">选择待认领的旧账号</option>{state.accounts.filter((item) => !item.cardId && item.readerScope === 'legacy').map((item) => <option key={item.accountIdentity} value={item.accountIdentity}>{item.accountIdentity}</option>)}</select></label><label><input type="checkbox" disabled={busy || !legacyClaimIdentity || !selectedCardId} checked={accountConfirmed} onChange={(event) => setAccountConfirmed(event.target.checked)} />我确认将旧账号 {legacyClaimIdentity || '（未选择）'} 绑定到此业务卡片</label><button className="button button-primary" type="button" disabled={busy || !selectedCardId || !legacyClaimIdentity || !accountConfirmed} onClick={() => perform(() => adapter.bindDouyinAccount({ accountIdentity: legacyClaimIdentity, cardId: selectedCardId, claimExisting: true, confirmed: true }), '旧账号历史已绑定到业务卡片；未读取账号数据')}>确认绑定旧账号</button></div>}
+      {state?.accounts?.some((item) => !item.cardId && item.readerScope === 'legacy') && <div><p>检测到旧单账号记录。可以明确绑定到所选业务卡片；此操作保留旧账号标识与历史观察，不会打开浏览器或重新读取账号。</p><label>待认领的旧账号<select disabled={busy} value={legacyClaimIdentity} onChange={(event) => { setLegacyClaimIdentity(event.target.value); setAccountConfirmed(false); }}><option value="">选择待认领的旧账号</option>{state.accounts.filter((item) => !item.cardId && item.readerScope === 'legacy').map((item) => <option key={item.accountIdentity} value={item.accountIdentity}>{item.accountIdentity}</option>)}</select></label><label><input type="checkbox" disabled={busy || !legacyClaimIdentity || !selectedCardId} checked={accountConfirmed} onChange={(event) => setAccountConfirmed(event.target.checked)} />我确认将旧账号 {legacyClaimIdentity || '（未选择）'} 绑定到此业务卡片</label><button className="button button-primary" type="button" disabled={busy || !selectedCardId || !legacyClaimIdentity || !accountConfirmed} onClick={() => updateConnection(() => adapter.bindDouyinAccount({ accountIdentity: legacyClaimIdentity, cardId: selectedCardId, claimExisting: true, confirmed: true }), '旧账号历史已绑定到业务卡片；未读取账号数据')}>确认绑定旧账号</button></div>}
       <p>请先打开专用登录窗口并登录，然后关闭窗口、核对当前账号。绑定只接受最近核对到的账号标识。</p>
       <label><input type="checkbox" disabled={busy || state?.probe?.status !== 'ok'} checked={accountConfirmed} onChange={(event) => setAccountConfirmed(event.target.checked)} />我确认绑定账号 {state?.probe?.accountIdentity || '（尚未核对）'}，之后只读取该账号</label>
-      <button className="button button-primary" type="button" disabled={busy || !selectedCardId || !accountConfirmed || state?.probe?.status !== 'ok' || !state?.probe?.accountIdentity} onClick={() => perform(() => adapter.bindDouyinAccount({ accountIdentity: state.probe.accountIdentity, cardId: selectedCardId, confirmed: true }), '账号已绑定到业务卡片；每日跟踪仍关闭')}>确认绑定观察账号</button>
+      <button className="button button-primary" type="button" disabled={busy || !selectedCardId || !accountConfirmed || state?.probe?.status !== 'ok' || !state?.probe?.accountIdentity} onClick={() => updateConnection(() => adapter.bindDouyinAccount({ accountIdentity: state.probe.accountIdentity, cardId: selectedCardId, confirmed: true }), '账号已绑定到业务卡片；每日跟踪仍关闭')}>确认绑定观察账号</button>
     </div> : <div className="douyin-observation-binding">
       {localBinding ? <p className="note">此卡片使用本机观察记录。</p> : <>
       <p><b>当前绑定账号：</b>{state.binding.accountIdentity}</p>
@@ -329,7 +336,7 @@ export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, 
       {state.binding.nextAllowedAt && <p><b>自动同步暂缓至：</b>{formatDate(state.binding.nextAllowedAt)}</p>}
       {!projectScope && (!state.binding.trackingEnabled ? <><label><input type="checkbox" disabled={busy} checked={trackingConfirmed} onChange={(event) => setTrackingConfirmed(event.target.checked)} />启用该账号每天至多一次的只读自动观察</label><button className="button" type="button" disabled={busy || !trackingConfirmed} onClick={() => perform(() => adapter.enableDouyinTracking({ accountIdentity, confirmed: true }), '每日观察已启用')}>启用每日观察</button></> : <button className="button" type="button" disabled={busy} onClick={() => perform(() => adapter.disableDouyinTracking(accountIdentity), '每日观察已关闭')}>关闭每日观察</button>)}
       </>}
-      <label><input type="checkbox" disabled={busy} checked={clearConfirmed} onChange={(event) => setClearConfirmed(event.target.checked)} />确认解除此卡片的账号绑定（历史快照和交接单保留）</label><button className="button" type="button" disabled={busy || !clearConfirmed} onClick={() => perform(() => adapter.clearDouyinAccountBinding({ accountIdentity, confirmed: true }), '卡片账号绑定已解除')}>解除绑定</button>
+      <label><input type="checkbox" disabled={busy} checked={clearConfirmed} onChange={(event) => setClearConfirmed(event.target.checked)} />确认解除此卡片的账号绑定（历史快照和交接单保留）</label><button className="button" type="button" disabled={busy || !clearConfirmed} onClick={() => updateConnection(() => adapter.clearDouyinAccountBinding({ accountIdentity, confirmed: true }), '卡片账号绑定已解除')}>解除绑定</button>
     </div>}
     {!projectScope && state?.binding && !localBinding && <div className="douyin-observation-selection">
       <h4>指定旧作品（可选）</h4>

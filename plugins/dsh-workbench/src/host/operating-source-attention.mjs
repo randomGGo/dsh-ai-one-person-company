@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { douyinObservationNeedsAccountCheck } from '../shared/douyin-observation.mjs';
 
-const DOUYIN_OWNER = new Set(['login_required', 'verification_required', 'account_changed', 'account_identity_unknown', 'login_window_open']);
 const GITHUB_OWNER = new Set(['github-project-source-not-found', 'github-project-source-access-denied',
   'github-project-source-moved', 'github-project-traffic-credential-required',
   'github-project-traffic-permission-required', 'github-project-traffic-access-denied']);
@@ -43,7 +43,7 @@ export function createOperatingSourceAttention(store, githubVersion) {
         JOIN workbench_operating_capabilities c ON c.card_id=a.card_id AND c.capability='douyin'
         LEFT JOIN workbench_project_douyin_settings s ON s.card_id=a.card_id WHERE COALESCE(s.enabled,1)=1`).all()) {
         const { card_id: cardId, last_status: reason, updated_at: at, last_success_at: success } = item;
-        const phase = DOUYIN_OWNER.has(reason) ? 'red' : DOUYIN_RETRY.has(reason) ? 'yellow' : null;
+        const phase = douyinObservationNeedsAccountCheck(reason) ? 'red' : DOUYIN_RETRY.has(reason) ? 'yellow' : null;
         items.push({ cardId, at, success, phase, reason, source: 'douyin', key: JSON.stringify(['douyin', cardId, item.account_identity]) });
       }
     }
@@ -65,8 +65,10 @@ export function createOperatingSourceAttention(store, githubVersion) {
     }
     if (source === 'douyin' && tableExists('workbench_preview_douyin_snapshots')) {
       const snapshot = db.prepare(`SELECT snapshot_id AS id,observed_at AS capturedAt FROM workbench_preview_douyin_snapshots
-        WHERE account_identity=? AND observed_at>? AND observed_at=? ORDER BY created_at DESC,rowid DESC LIMIT 1`)
-        .get(owner, since, at);
+        WHERE account_identity=? AND works_coverage='latest_three_published_visible'
+        AND observed_at>? AND (? IS NULL OR observed_at=?)
+        ORDER BY observed_at DESC,created_at DESC,rowid DESC LIMIT 1`)
+        .get(owner, since, at, at);
       if (snapshot) return { ...snapshot, kind: 'douyin-works' };
     }
     return null;
@@ -87,8 +89,7 @@ export function createOperatingSourceAttention(store, githubVersion) {
           db.prepare('UPDATE workbench_operating_source_attention SET phase=?,reason=?,changed_at=? WHERE issue_id=?')
             .run(item.phase, item.reason, item.at, prior.issue_id);
         } else if (!item.phase && prior && item.success && (!isTrafficIssue(prior.reason) || item.trafficEnabled)) {
-          const evidence = evidenceFor({ ...item, sourceKey: item.key, reason: prior.reason }, prior.changed_at,
-            item.source === 'douyin' ? item.success : null);
+          const evidence = evidenceFor({ ...item, sourceKey: item.key, reason: prior.reason }, prior.changed_at);
           if (evidence) db.prepare("UPDATE workbench_operating_source_attention SET phase='green',changed_at=?,resolved_at=? WHERE issue_id=?")
             .run(evidence.capturedAt, evidence.capturedAt, prior.issue_id);
         }

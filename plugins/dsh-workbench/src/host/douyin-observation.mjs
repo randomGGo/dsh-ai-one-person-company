@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { DOUYIN_AUDIENCE_METRICS, DOUYIN_PROJECT_METRICS, DOUYIN_WORK_METRICS, isDouyinReleaseTime, latestThreeDouyinWorks, sameObservedWork, verifiedLatestThreeDouyinWorks } from '../shared/douyin-observation.mjs';
+import { DOUYIN_AUDIENCE_METRICS, DOUYIN_PROJECT_METRICS, DOUYIN_WORK_METRICS, douyinObservationNeedsAccountCheck, isDouyinReleaseTime, latestThreeDouyinWorks, sameObservedWork, verifiedLatestThreeDouyinWorks } from '../shared/douyin-observation.mjs';
 import { ensureIndexDefinition } from './sqlite-schema-batch.mjs';
 
 const AUTO_DAY_INDEX = "CREATE UNIQUE INDEX idx_workbench_preview_douyin_auto_day ON workbench_preview_douyin_sync_attempts(attempt_day,account_identity) WHERE attempt_kind='auto'";
@@ -418,7 +418,7 @@ export function createDouyinObservationService({ store, reader, now = () => new 
       if (store.db.prepare("SELECT 1 FROM workbench_preview_douyin_probes WHERE card_id=? AND status='reading'").get(card)) return { blocked: 'account_probe_in_progress' };
       if (store.db.prepare('SELECT enabled FROM workbench_project_douyin_settings WHERE card_id=?').get(card)?.enabled === 0) return { blocked: 'tracking_disabled' };
       if (kind === 'auto' && !binding.trackingEnabled) return { blocked: 'tracking_disabled' };
-      if (kind === 'auto' && ['login_required', 'login_window_open', 'verification_required', 'account_changed', 'account_identity_unknown'].includes(binding.lastStatus)) return { blocked: 'automatic_paused' };
+      if (kind === 'auto' && douyinObservationNeedsAccountCheck(binding.lastStatus)) return { blocked: 'automatic_paused' };
       if (kind === 'auto' && binding.nextAllowedAt && Date.parse(binding.nextAllowedAt) > at.getTime()) return { blocked: 'backoff', nextAllowedAt: binding.nextAllowedAt };
       if (kind === 'auto' && store.db.prepare("SELECT 1 FROM workbench_preview_douyin_sync_attempts WHERE attempt_day=? AND account_identity=? AND attempt_kind='auto'").get(day, binding.accountIdentity)) return { blocked: 'already_attempted_today' };
       const attemptId = randomUUID();

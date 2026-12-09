@@ -20,6 +20,14 @@ export const DOUYIN_PROJECT_METRICS = {
   playCount: '播放量', followersGained: '作品带来关注', favoriteCount: '收藏', shareCount: '转发', commentCount: '评论',
 };
 
+const DOUYIN_ACCOUNT_ACTION_STATUSES = new Set([
+  'disconnected', 'login_required', 'verification_required', 'account_changed', 'account_identity_unknown', 'login_window_open',
+]);
+
+export function douyinObservationNeedsAccountCheck(status) {
+  return DOUYIN_ACCOUNT_ACTION_STATUSES.has(status);
+}
+
 export function isDouyinReleaseTime(value) {
   return typeof value === 'string' && value.length === 5 && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
 }

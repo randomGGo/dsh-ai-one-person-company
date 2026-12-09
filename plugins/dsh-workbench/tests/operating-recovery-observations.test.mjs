@@ -8,6 +8,7 @@ import { createDouyinObservationService } from '../src/host/douyin-observation.m
 import { createGitHubProjectObservations } from '../src/host/github-project-observations.mjs';
 import { applyOperatingObservationRecord, operatingObservationRecordIdentity, readOperatingObservationRecords } from '../src/host/recovery/operating-recovery-observations.mjs';
 import { WorkbenchStore } from '../src/host/store.mjs';
+import { createOperationsWorkspaceActions } from '../src/host/operations-workspace.mjs';
 
 const projectId = 'project-recovery-observations';
 const cardId = 'card-recovery-observations';
@@ -117,6 +118,17 @@ test('operating observations restore idempotently as non-authorizing history rea
   assert.equal(disconnected.binding.lastStatus, 'disconnected');
   assert.equal(disconnected.history[0].source, undefined);
   assert.equal(disconnected.history[0].works[0].workId, 'live-work');
+  const operations = createOperationsWorkspaceActions({ store: target, requireOwner() {} });
+  const restoredCardId = 'card-recovery-bound-account';
+  await operations.addOperatingProjectCapability({ cardId: restoredCardId, capability: 'douyin' });
+  assert.equal(operations.listOperatingSourceAttention().some(item => item.cardId === restoredCardId), false);
+  targetServices.douyin.setProjectDouyinEnabled({ cardId: restoredCardId, enabled: true });
+  const issues = operations.listOperatingSourceAttention().filter(item => item.cardId === restoredCardId);
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].severity, 'red');
+  assert.equal(issues[0].reason, 'disconnected');
+  assert.equal(issues[0].resolvedAt, null);
+  assert.equal(targetServices.douyin.getProjectDouyin(restoredCardId).observedSnapshot.id, 'synthetic-live-snapshot');
   assert.equal(target.db.prepare('SELECT count(*) AS count FROM workbench_preview_douyin_snapshots').get().count, 2);
 });
 
