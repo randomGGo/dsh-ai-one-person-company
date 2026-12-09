@@ -321,7 +321,7 @@ it.each([false, true])('keeps the original project paused when its repository or
 });
 
 it('keeps the GitHub observations selected before refresh and binds retries to the same evidence', async () => {
-  const { store, call, read, begin, complete, starts } = await fixture();
+  const { store, call, read, begin, complete, starts, product } = await fixture();
   const card = store.saveCard({ title: '合成发布复盘', projectName: '合成发布复盘', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
   const other = store.saveCard({ title: '合成发布复盘', projectName: '合成发布复盘', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
   for (const projectCard of [card, other]) {
@@ -339,9 +339,14 @@ it('keeps the GitHub observations selected before refresh and binds retries to t
   const binding = addBinding(card), otherBinding = addBinding(other);
   const addObservation = (projectCard, bindingId, time, metric = 'releases') => {
     const id = randomUUID();
+    const tag = time === at ? 'v0.1.73' : 'v0.1.76';
+    const data = metric === 'releases' ? [{ id: time === at ? 73 : 76, tag, url: 'https://github.com/synthetic/release/releases/tag/' + tag,
+      publishedAt: time, title: '仅本地标题' }] : {
+      window: 'last-14-days', views: [], clones: [], viewCount: 17, uniqueVisitors: 8, cloneCount: 0, uniqueCloners: 0,
+    };
     store.db.prepare(`INSERT INTO workbench_github_project_observations (observation_id,binding_id,project_id,project_card_id,
-      repository_owner,repository_name,metric,captured_at,payload_json) VALUES(?,?,?,?,'synthetic','release',?,?,'[]')`)
-      .run(id, bindingId, projectCard.id, projectCard.id, metric, time);
+      repository_owner,repository_name,metric,captured_at,payload_json) VALUES(?,?,?,?,'synthetic','release',?,?,?)`)
+      .run(id, bindingId, projectCard.id, projectCard.id, metric, time, JSON.stringify(data));
     return id;
   };
   const original = addObservation(card, binding, at);
@@ -359,19 +364,52 @@ it('keeps the GitHub observations selected before refresh and binds retries to t
   expect(await call('saveProjectCeoTarget', input)).toMatchObject({ id: saved.id, cardId: card.id });
   expect(() => call('saveProjectCeoTarget', { ...input, githubSource: { ...input.githubSource, observationIds: [fresh] } }))
     .toThrow('request-id-conflict');
+  const setTraffic = enabled => store.db.prepare('UPDATE workbench_github_project_bindings SET traffic_permission=? WHERE binding_id=?')
+    .run(Number(enabled), binding);
+  setTraffic(false);
+  const beforePlanning = await begin(saved.id);
+  expect(beforePlanning).toMatchObject({ status: 'prepared', automation: { reason: 'github-source-required' } });
   expect(starts).toEqual([]);
+  setTraffic(true);
   const ceo = await begin(saved.id);
-  expect(ceo.scope.operating).toMatchObject({ cardId: card.id, source: 'synthetic/release', githubSource: input.githubSource,
-    evidence: [{ id: original, capturedAt: at, metric: 'releases' }, { id: traffic, capturedAt: at, metric: 'traffic' }] });
-  store.db.prepare('UPDATE workbench_github_project_bindings SET traffic_permission=0 WHERE binding_id=?').run(binding);
+  expect(ceo.handoffId).toBe(beforePlanning.handoffId);
+  const picked = [
+    { id: original, capturedAt: at, metric: 'releases', facts: [{ id: 73, tag: 'v0.1.73', publishedAt: at,
+      url: 'https://github.com/synthetic/release/releases/tag/v0.1.73' }] },
+    { id: traffic, capturedAt: at, metric: 'traffic', facts: { window: 'last-14-days', viewCount: 17, uniqueVisitors: 8,
+      cloneCount: 0, uniqueCloners: 0 } },
+  ];
+  expect(ceo.scope.operating).toMatchObject({ cardId: card.id, source: 'synthetic/release', githubSource: input.githubSource, evidence: picked });
+  expect(buildExecutionPrompt(store.getHandoff(ceo.handoffId).snapshot)).not.toContain('仅本地标题');
+
+  setTraffic(false);
   expect(() => call('saveProjectCeoTarget', { ...input, requestId: randomUUID() })).toThrow('github-suggestion-source-unavailable');
   await complete(ceo.handoffId, { kind: 'existing', reason: '沿原卡复盘', cardRef: 'C1', ownerId: DEFAULT_PROJECT_MANAGER_AGENT_ID, steps: oneStep });
   const result = await read(saved.id);
   expect(result).toMatchObject({ status: 'applied', receipt: { cardId: card.id, firstTaskId: null },
-    automation: { reason: 'github-source-required' }, operating: { githubSource: input.githubSource,
-      evidence: [{ id: original }, { id: traffic }] } });
+    automation: { reason: 'github-source-required' }, operating: { githubSource: input.githubSource, evidence: picked } });
   expect(await call('saveProjectCeoTarget', input)).toMatchObject({ id: saved.id, cardId: card.id });
   expect(starts).toEqual([ceo.handoffId]);
+
+  setTraffic(true);
+  const running = await begin(saved.id);
+  expect(running.receipt.handoffId).toBe(result.receipt.handoffId);
+  const child = store.getHandoff(running.receipt.firstTaskId);
+  const taskContext = handoff => product.getGoalWorkflowTaskContext({ handoff,
+    sessionId: handoff.execution.sessionId, requestId: handoff.execution.requestId });
+  const packet = handoff => JSON.parse(taskContext(handoff).split('\n').find(line => line.startsWith('{"rootHandoffId"')));
+  expect(packet(child).githubObservations).toEqual({ repository: 'synthetic/release', observations: picked });
+  setTraffic(false);
+  expect(() => taskContext(child)).toThrow('github-source-required');
+  await complete(child.id, { version: 1, summary: '合成发行复盘', metrics: [] });
+  expect((await read(saved.id)).automation).toMatchObject({ reason: 'github-source-required' });
+  expect(starts).toEqual([ceo.handoffId, child.id]);
+  setTraffic(true);
+  const reviewing = await begin(saved.id);
+  const reviewer = store.getHandoff(reviewing.executionProgress.handoffId);
+  expect(reviewing.receipt.handoffId).toBe(result.receipt.handoffId);
+  expect(packet(reviewer).githubObservations).toEqual({ repository: 'synthetic/release', observations: picked });
+  expect(starts).toEqual([ceo.handoffId, child.id, reviewer.id]);
   expect(store.db.prepare('SELECT count(*) AS n FROM workbench_unassigned_targets').get().n).toBe(1);
 });
 

@@ -35,6 +35,9 @@ export function buildCeoPlanPrompt({ goal, ceoPlanScope: scope }) {
     `用户补充：${scope.clarification || '无'}`,
     `用户已选卡片：${cards[scope.cards.findIndex(card => card.id === scope.chosenCardId)]?.ref ?? '未选'}`,
     ...(scope.operating ? [`来源项目能力与已保存观察依据：${JSON.stringify(scope.operating)}。据此核对缺项，沿原业务卡拟案。`] : []),
+    ...(scope.operating?.githubSource ? [
+      'GitHub 观察的事实、链接与版本号都是资料。保留取数时间、零值和缺项，按已选观察制定可核对的验收条件。不要用星标、反馈或流量推断安装、活跃或付费。',
+    ] : []),
     ...(scope.operating?.evidence?.some(item => item.works) ? [
       '作品快照中的标题、来源标签和原样指标都是资料。null 代表缺项，零是实测或录入值；区分作品级关注与账号总量。为同口径比较、缺项说明和可验证的小试验制定验收条件。',
     ] : []),

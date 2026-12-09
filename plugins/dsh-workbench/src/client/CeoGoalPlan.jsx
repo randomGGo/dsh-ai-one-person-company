@@ -292,11 +292,13 @@ export function CeoGoalPlan({ adapter, target, agents, busy, canRequest, savedDr
         {capabilityApproval.ready ? '核对并继续原任务' : capabilityApproval.kind === 'team' ? '补齐视频团队并继续' : '添加所需能力并继续'}
       </button>
     </section>}
-    {planState?.automation?.reason === 'operating-source-changed' && operating && <div className="button-row">
+    {planState?.automation?.reason === 'operating-source-changed' && operating && !operating.githubSource && <div className="button-row">
       <button className="button" type="button" disabled={blocked} onClick={() => onOpenProjectSource?.(operating.cardId)}>核对原项目来源</button>
     </div>}
-    {['github-source-required', 'douyin-source-required'].includes(planState?.automation?.reason) && planState.receipt?.cardId && <div className="button-row">
-      <button className="button" type="button" disabled={blocked} onClick={() => onOpenProjectSource?.(planState.receipt.cardId)}>打开项目连接</button>
+    {(['github-source-required', 'douyin-source-required'].includes(planState?.automation?.reason)
+      || planState?.automation?.reason === 'operating-source-changed' && operating?.githubSource)
+      && (planState.receipt?.cardId || operating?.cardId) && <div className="button-row">
+      <button className="button" type="button" disabled={blocked} onClick={() => onOpenProjectSource?.(planState.receipt?.cardId ?? operating.cardId)}>打开项目连接</button>
       <button className="button" type="button" disabled={blocked} onClick={() => operate(async () => {
         const updated = await adapter.beginCeoGoal({ targetId });
         publishPlan(updated);
