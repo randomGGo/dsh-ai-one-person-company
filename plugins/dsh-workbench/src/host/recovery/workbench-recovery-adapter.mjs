@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { ACTIVE_PROJECT_NAME } from '../../shared/default-organization.mjs';
 import { GITHUB_UPGRADE_BASELINE, GITHUB_UPGRADE_TAG } from '../../shared/github-upgrade.mjs';
 import { RELEASE_REPOSITORY } from '../../shared/release-source.mjs';
@@ -701,6 +702,10 @@ export class WorkbenchRecoveryAdapter {
           conflicts.push({ ...item, reason: '本机记录在预览后发生变化，请重新预览' });
           continue;
         }
+        if (item.type === 'task:github-upgrade' && actual?.updatedAt === item.updatedAt && isDeepStrictEqual(actual.value, item.value)) {
+          keptLocal++;
+          continue;
+        }
         try {
           const changed = this.store.transaction(() => { switch (item.type) {
             case 'project:card': insertOrUpdate(db, 'workbench_cards', item.value, 'id', ['id','title','project_name','group_name','responsible_agent_id','description','created_at','updated_at','deleted_at','archived_at']); break;
@@ -858,13 +863,6 @@ export class WorkbenchRecoveryAdapter {
       || prior.card_id !== handoff.cardId || prior.agent_id !== handoff.agentId || priorUpgrade.change_id !== release.release_id
       || priorUpgrade.project_name !== release.project_name || priorUpgrade.repository !== release.repository)) {
       throw new Error('recovery-github-upgrade-task-identity-conflict');
-    }
-    if (priorUpgrade) {
-      let existingResults = {};
-      try { existingResults = JSON.parse(priorUpgrade.results_json); } catch { existingResults = { invalid: true }; }
-      if (priorUpgrade.decision || Object.keys(existingResults).length || priorUpgrade.checks_version > 0) {
-        throw new Error('本机已有 GitHub 验收决定或检查结果，已保留本机状态');
-      }
     }
     const priorReceipts = priorUpgrade ? JSON.parse(priorUpgrade.source_receipts_json) : [];
     const receipts = [...priorReceipts, ...githubSourceReceipts(value.sourceReceipts)];
