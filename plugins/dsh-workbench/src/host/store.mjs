@@ -3020,12 +3020,12 @@ export class WorkbenchStore {
   }
 
   restoreArchiveHandoff({ originalTaskId, cardId, agentId, goal, sourceBindingId, sourceManifestDigest,
-    evidenceDigest, createdAt, checkpoint, operatingVideo = false } = {}) {
+    evidenceDigest, createdAt, checkpoint, operatingVideo = false, unstarted = false } = {}) {
     if (typeof originalTaskId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(originalTaskId)
       || typeof sourceBindingId !== 'string' || !sourceBindingId.trim() || sourceBindingId.length > 120
       || ![sourceManifestDigest, evidenceDigest].every(value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value))
       || typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))
-      || typeof operatingVideo !== 'boolean'
+      || typeof operatingVideo !== 'boolean' || typeof unstarted !== 'boolean'
       || !checkpoint || Object.keys(checkpoint).some(key => !['stage', 'nextStep', 'progress', 'blockers', 'verifiedReferences'].includes(key))
       || checkpoint.blockers !== undefined && (!Array.isArray(checkpoint.blockers) || checkpoint.blockers.length > 30
         || checkpoint.blockers.some(text => typeof text !== 'string' || text.length > 1000))
@@ -3039,6 +3039,7 @@ export class WorkbenchStore {
     const taskGoal = requiredText(goal, 'goal', 500);
     const recovery = { sourceBindingId, sourceManifestDigest, evidenceDigest,
       ...(operatingVideo ? { operatingVideo: true } : {}),
+      ...(unstarted ? { unstarted: true } : {}),
       checkpoint: { stage: requiredText(checkpoint.stage, 'recovery-stage', 4000),
         progress: typeof checkpoint.progress === 'string' ? checkpoint.progress.slice(0, 4000) : '',
         nextStep: requiredText(checkpoint.nextStep, 'recovery-next-step', 1000),
