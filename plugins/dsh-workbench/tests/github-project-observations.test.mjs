@@ -24,6 +24,7 @@ function repoFixture(owner, repository) {
 }
 
 function setup(t, options = {}) {
+  const scopedProjectId = options.sameProject ? cardId : projectId;
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'github-observations-'));
   const store = new WorkbenchStore(directory);
   const requests = [];
@@ -34,6 +35,8 @@ function setup(t, options = {}) {
   const fetchImpl = async (url, init) => {
     requests.push({ url, headers: init.headers });
     if (url.includes('/traffic/')) return options.trafficResponse?.(url) || response({ count: 8, uniques: 5, views: [], clones: [] });
+    const overridden = options.publicResponse?.(url, init);
+    if (overridden !== undefined) return overridden;
     if (url.endsWith('/releases?per_page=10')) return response([{ id: 9, tag_name: 'v1.0', name: 'First', html_url: 'https://github.com/openai/sample/releases/tag/v1.0',
       published_at: '2026-12-01T00:00:00Z', prerelease: false, draft: false, assets: [{ id: 6, name: 'bundle.zip', size: 40, download_count: 3,
         browser_download_url: 'https://github.com/OPENAI/SAMPLE/releases/download/v1.0/bundle.zip' },
@@ -45,9 +48,9 @@ function setup(t, options = {}) {
     return response(repoFixture(fixtureOwner, fixtureRepo));
   };
   const actions = createGitHubProjectObservations({ db: store.db, isOwnerAction: () => ownerAction,
-    validateScope: target => scopeValid && target.projectId === projectId && target.cardId === cardId, fetchImpl,
+    validateScope: target => scopeValid && target.projectId === scopedProjectId && target.cardId === cardId, fetchImpl,
     credentialProvider: options.credentialProvider, now: options.now ?? now });
-  const bind = (owner = 'openai', repository = 'sample') => actions.bindGitHubProject({ projectId, cardId, owner, repository });
+  const bind = (owner = 'openai', repository = 'sample') => actions.bindGitHubProject({ projectId: scopedProjectId, cardId, owner, repository });
   t.onTestFinished(() => { store.close(); fs.rmSync(directory, { recursive: true, force: true }); });
   return { actions, bind, requests, store, setOwner: value => { ownerAction = value; },
     setScope: value => { scopeValid = value; }, setFixture: (owner, repo) => { fixtureOwner = owner; fixtureRepo = repo; } };
@@ -91,6 +94,77 @@ test('disable takes no data, same source reconnect keeps history, and source swa
   await actions.refreshGitHubProject({ bindingId: original.binding_id });
   assert.equal(actions.getGitHubProjectObservations({ bindingId: original.binding_id }).repository, 'example/other');
   assert.ok(actions.listGitHubProjectHistory({ projectId, cardId, owner: 'openai', repository: 'sample' }).length);
+});
+
+test('keeps the last verified GitHub data until a reconnect actually reads a new public snapshot', async t => {
+  let instant = '2026-12-08T10:00:00.000Z';
+  let fail;
+  const { actions, bind, requests, store } = setup(t, {
+    sameProject: true,
+    now: () => new Date(instant),
+    publicResponse: (url, init) => url.includes('/releases?') ? fail?.(init) : undefined,
+  });
+  store.saveCard({ id: cardId, title: '合成 GitHub 重连', projectName: '合成 GitHub 重连', createOnly: true });
+  const attention = createOperationsWorkspaceActions({ store, requireOwner() {} }).listOperatingSourceAttention;
+  const { binding_id: bindingId } = bind();
+  const prior = await actions.refreshGitHubProject({ bindingId });
+  instant = '2026-12-08T11:00:00.000Z';
+  fail = () => Promise.reject(new TypeError('synthetic transport unavailable'));
+  await assert.rejects(actions.refreshGitHubProject({ bindingId }), /github-project-network-unavailable/);
+  let after = actions.getGitHubProjectObservations({ bindingId });
+  assert.equal(after.status, 'disconnected');
+  assert.equal(after.lastSuccessAt, prior.lastSuccessAt);
+  assert.deepEqual(after.metrics, prior.metrics);
+  const [issue] = attention();
+  assert.equal(issue.severity, 'yellow');
+  assert.equal(bind().status, 'disconnected');
+  instant = '2026-12-08T12:00:00.000Z';
+  fail = init => {
+    assert.equal(init.redirect, 'manual');
+    return new Response(null, { status: 301, headers: { location: 'https://api.github.com/repos/openai/renamed' } });
+  };
+  await assert.rejects(actions.refreshGitHubProject({ bindingId }), /github-project-source-moved/);
+  assert.ok(requests.every(entry => !entry.url.includes('/renamed')));
+  assert.deepEqual(attention().map(({ id, severity }) => [id, severity]), [[issue.id, 'red']]);
+  instant = '2026-12-08T13:00:00.000Z';
+  fail = () => response({}, 403);
+  await assert.rejects(actions.refreshGitHubProject({ bindingId }), /github-project-source-access-denied/);
+  assert.deepEqual(attention().map(({ id, severity }) => [id, severity]), [[issue.id, 'red']]);
+  instant = '2026-12-08T14:00:00.000Z';
+  fail = () => response({ unexpected: true });
+  await assert.rejects(actions.refreshGitHubProject({ bindingId }), /github-project-invalid-response/);
+  after = actions.getGitHubProjectObservations({ bindingId });
+  assert.equal(after.lastSuccessAt, prior.lastSuccessAt);
+  assert.deepEqual(after.metrics, prior.metrics);
+  fail = undefined;
+  instant = '2026-12-08T15:00:00.000Z';
+  const next = await actions.refreshGitHubProject({ bindingId });
+  assert.equal(next.status, 'active');
+  assert.equal(next.lastSuccessAt, instant);
+  assert.equal(next.lastError, null);
+  assert.deepEqual(attention().map(({ id, severity }) => [id, severity]), [[issue.id, 'green']]);
+  assert.deepEqual(actions.listGitHubProjectHistory({ projectId: cardId, cardId, owner: 'openai', repository: 'sample', metric: 'stars' })
+    .map(({ capturedAt, data }) => [capturedAt, data.count]), [[instant, 37], [prior.lastSuccessAt, 37]]);
+});
+
+test('rejects stale results after a disable and reconnect of the same repository', async t => {
+  let pending;
+  let completeStale;
+  const { actions, bind } = setup(t, {
+    publicResponse: url => url.includes('/releases?') ? pending : undefined,
+  });
+  const { binding_id: bindingId } = bind();
+  pending = new Promise(resolve => { completeStale = resolve; });
+  const first = actions.refreshGitHubProject({ bindingId });
+  actions.setGitHubProjectStatus({ bindingId, status: 'disabled' });
+  assert.equal(bind().binding_id, bindingId);
+  pending = undefined;
+  completeStale(response([]));
+  await assert.rejects(first, /github-project-binding-changed/);
+  assert.deepEqual(actions.getGitHubProjectObservations({ bindingId }).metrics, {});
+  const next = await actions.refreshGitHubProject({ bindingId });
+  assert.equal(next.status, 'active');
+  assert.equal(next.metrics.releases.data[0].tag, 'v1.0');
 });
 
 test('traffic requires an explicit permission and transient credential; credentials are never stored', async t => {

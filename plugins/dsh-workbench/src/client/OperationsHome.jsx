@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { GITHUB_TRAFFIC_MESSAGES, sortOwnerAttention } from '../shared/operations-workspace.mjs';
+import { GITHUB_PUBLIC_MESSAGES, GITHUB_TRAFFIC_MESSAGES, sortOwnerAttention } from '../shared/operations-workspace.mjs';
 import { pendingWorkflowDecisions } from './workspace-navigation.mjs';
 
 export function collectOperationsAttention(workspace, handoffs) {
@@ -49,8 +49,7 @@ export function mergeTaskAttentionRecords(items, records, handoffs) {
 const sources = { github: 'GitHub', douyin: '抖音' };
 const reasons = {
   ...GITHUB_TRAFFIC_MESSAGES,
-  'github-project-source-not-found': '请核对仓库地址与访问权限。',
-  'github-project-rate-limited': '平台暂时限制读取，保留最近一次成功数据。',
+  ...GITHUB_PUBLIC_MESSAGES,
   login_required: '请在创作者中心登录原绑定账号。',
   verification_required: '请按抖音页面提示完成验证。',
   account_changed: '当前登录和项目绑定账号不一致。',
@@ -80,7 +79,9 @@ function sourceAttentionNextStep(issue) {
     if (reason === 'github-project-traffic-credential-required') return '在本机登录 GitHub CLI，然后回到本卡 GitHub 项目观察，重试刷新流量。';
     if (reason === 'github-project-traffic-permission-required') return '在本卡 GitHub 项目观察中明确启用流量读取权限，再刷新数据。';
     if (reason === 'github-project-traffic-access-denied') return '核对 GitHub CLI 登录账号对该仓库的流量读取权限，再刷新数据。';
-    if (reason === 'github-project-source-not-found') return '核对仓库所有者和仓库名；确认后在本卡 GitHub 项目观察中重连。';
+    if (['github-project-source-not-found', 'github-project-source-access-denied', 'github-project-source-moved'].includes(reason)) {
+      return '核对仓库所有者、仓库名和可见性。确认后回到本卡 GitHub 项目观察进行重连或绑定新仓库。';
+    }
     return '在本卡 GitHub 项目观察中核对仓库绑定并刷新数据；平台暂时限制读取时可稍后重试。';
   }
   if (reason === 'login_required') return '在创作者中心登录原绑定账号，再从本卡抖音项目观察中的「重新连接」核对账号。';
