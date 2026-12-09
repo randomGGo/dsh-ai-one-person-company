@@ -288,11 +288,11 @@ export function createGitHubProjectObservations({ db, isOwnerAction, validateSco
     requireOwner();
     const binding = getBinding(bindingId);
     const target = bindingScope(binding);
-    const rows = db.prepare(`SELECT metric,captured_at,payload_json FROM workbench_github_project_observations
+    const rows = db.prepare(`SELECT observation_id,metric,captured_at,payload_json FROM workbench_github_project_observations
       WHERE binding_id=? AND repository_owner=? AND repository_name=? ORDER BY captured_at DESC,rowid DESC`)
       .all(bindingId, binding.repository_owner, binding.repository_name);
     const latest = {};
-    for (const row of rows) if (!latest[row.metric]) latest[row.metric] = { capturedAt: row.captured_at, data: JSON.parse(row.payload_json) };
+    for (const row of rows) if (!latest[row.metric]) latest[row.metric] = { id: row.observation_id, capturedAt: row.captured_at, data: JSON.parse(row.payload_json) };
     return { bindingId, projectId: binding.project_id, cardId: binding.project_card_id,
       repository: `${binding.repository_owner}/${binding.repository_name}`, status: binding.status, moduleVersion: resolveVersion(target),
       trafficPermission: Boolean(binding.traffic_permission), lastSuccessAt: binding.last_success_at,
