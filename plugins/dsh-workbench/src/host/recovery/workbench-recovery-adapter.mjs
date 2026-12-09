@@ -545,8 +545,9 @@ export class WorkbenchRecoveryAdapter {
         const release = db.prepare('SELECT * FROM workbench_github_release_changes WHERE project_name=? AND repository=? AND release_id=?').get(row.project_name,row.repository,row.change_id);
         if (!handoff || !release) continue;
         githubHandoffs.add(handoff.id);
-        let checklist; let results;
+        let checklist; let results; let sourceReceipts;
         try {
+          sourceReceipts = githubSourceReceipts(JSON.parse(row.source_receipts_json));
           checklist = JSON.parse(row.checklist_json).map((item) => rowValue(item, ['id','title','action','expected','basis']));
           const rawResults = JSON.parse(row.results_json);
           results = Object.fromEntries(Object.entries(rawResults).map(([id, value]) => [id, rowValue(value, ['result','recordedAt'])]));
@@ -554,7 +555,8 @@ export class WorkbenchRecoveryAdapter {
         const savedChecks = Object.values(results ?? {});
         const checkTimeKnown = timestampIsValid(row.checks_updated_at)
           || (row.checks_updated_at === null && row.checks_version === savedChecks.length);
-        const changedAt = [handoff.created_at, row.decided_at, row.checks_updated_at, ...savedChecks.map((check) => check.recordedAt)]
+        const changedAt = [handoff.created_at, row.decided_at, row.checks_updated_at, sourceReceipts?.[0]?.updatedAt,
+          ...savedChecks.map((check) => check.recordedAt)]
           .filter(timestampIsValid).sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1) ?? '';
         const value = {
           handoff: { id: handoff.id, requestId: handoff.request_id, requestSignature: handoff.request_signature, goal: handoff.goal,
@@ -564,6 +566,7 @@ export class WorkbenchRecoveryAdapter {
           upgrade: { handoff_id: row.handoff_id, project_name: row.project_name, repository: row.repository, change_id: row.change_id,
             is_primary: row.is_primary, checklist, results, checks_version: row.checks_version, decision: row.decision,
             decided_at: row.decided_at, decision_reason: row.decision_reason },
+          ...(sourceReceipts?.length && { sourceReceipts }),
         };
         if (handoff.execution_status === 'completed' && checkTimeKnown && timestampIsValid(changedAt)
           && validGithubUpgrade(value) && !hasCredentialSignal(value.upgrade.decision_reason ?? '')) records.push(record('task:github-upgrade', handoff.id, changedAt, value));
@@ -699,7 +702,7 @@ export class WorkbenchRecoveryAdapter {
           continue;
         }
         try {
-          this.store.transaction(() => { switch (item.type) {
+          const changed = this.store.transaction(() => { switch (item.type) {
             case 'project:card': insertOrUpdate(db, 'workbench_cards', item.value, 'id', ['id','title','project_name','group_name','responsible_agent_id','description','created_at','updated_at','deleted_at','archived_at']); break;
             case 'project:progress': insertOrUpdate(db, 'workbench_project_progress', item.value, 'project_name', ['project_name','check_date','last_progress_date','last_progress_note','business_status','status_reason','updated_at']); break;
             case 'project:link':
@@ -785,7 +788,7 @@ export class WorkbenchRecoveryAdapter {
               break;
             }
             case 'agent:model-selection': insertOrUpdate(db, 'workbench_agent_model_selections', item.value, 'agent_id', ['agent_id','provider_id','model_id','updated_at']); break;
-            case 'task:github-upgrade': this.importGithubUpgradeTask(db, item.value); break;
+            case 'task:github-upgrade': return this.importGithubUpgradeTask(db, item);
             case 'task:draft-target': {
               const value = item.value;
               const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -799,6 +802,7 @@ export class WorkbenchRecoveryAdapter {
             }
             default: throw new Error('recovery-record-type-unsupported');
           } });
+          if (changed === false) { keptLocal++; continue; }
           imported.push(item);
           if (item.type === 'task:github-upgrade'
             && (item.value.upgrade.decision || Object.keys(item.value.upgrade.results).length > 0)) {
@@ -843,14 +847,18 @@ export class WorkbenchRecoveryAdapter {
     return { imported: imported.length, keptLocal, conflicts, skipped };
   }
 
-  importGithubUpgradeTask(db, value) {
+  importGithubUpgradeTask(db, { value, updatedAt }) {
     if (!validGithubUpgrade(value)) throw new Error('recovery-github-upgrade-invalid');
     const { handoff, release, upgrade } = value;
     if (!db.prepare('SELECT 1 FROM agents WHERE id=?').get(handoff.agentId)) throw new Error('recovery-github-upgrade-agent-missing');
     if (handoff.cardId && !db.prepare('SELECT 1 FROM workbench_cards WHERE id=?').get(handoff.cardId)) throw new Error('recovery-github-upgrade-card-missing');
     const prior = db.prepare('SELECT id,request_id,execution_status,agent_id,card_id FROM workbench_handoffs WHERE id=?').get(handoff.id);
     const priorUpgrade = db.prepare('SELECT * FROM workbench_github_upgrade_tasks WHERE handoff_id=?').get(handoff.id);
-    if (prior && (!priorUpgrade || prior.execution_status !== 'completed' || prior.request_id !== handoff.requestId)) throw new Error('recovery-github-upgrade-task-identity-conflict');
+    if (prior && (!priorUpgrade || prior.execution_status !== 'completed' || prior.request_id !== handoff.requestId
+      || prior.card_id !== handoff.cardId || prior.agent_id !== handoff.agentId || priorUpgrade.change_id !== release.release_id
+      || priorUpgrade.project_name !== release.project_name || priorUpgrade.repository !== release.repository)) {
+      throw new Error('recovery-github-upgrade-task-identity-conflict');
+    }
     if (priorUpgrade) {
       let existingResults = {};
       try { existingResults = JSON.parse(priorUpgrade.results_json); } catch { existingResults = { invalid: true }; }
@@ -858,32 +866,39 @@ export class WorkbenchRecoveryAdapter {
         throw new Error('本机已有 GitHub 验收决定或检查结果，已保留本机状态');
       }
     }
+    const priorReceipts = priorUpgrade ? JSON.parse(priorUpgrade.source_receipts_json) : [];
+    const receipts = [...priorReceipts, ...githubSourceReceipts(value.sourceReceipts)];
+    const checks = upgrade.checklist.flatMap(({ id, title }) => Object.hasOwn(upgrade.results, id)
+      ? [{ id, title, ...rowValue(upgrade.results[id], ['result','recordedAt']) }] : []);
+    if (upgrade.decision || checks.length) receipts.push({ updatedAt, status: upgrade.decision ?? 'pending',
+      decidedAt: upgrade.decided_at, reason: upgrade.decision_reason, checks });
+    const sources = json(githubSourceReceipts(receipts));
+    if (priorUpgrade) {
+      if (sources === priorUpgrade.source_receipts_json) return false;
+      db.prepare('UPDATE workbench_github_upgrade_tasks SET source_receipts_json=? WHERE handoff_id=?').run(sources, handoff.id);
+      return true;
+    }
     db.prepare(`INSERT INTO workbench_github_release_changes(project_name,repository,release_id,tag,baseline_tag,url,published_at,observed_at)
       VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(project_name,repository,release_id) DO UPDATE SET tag=excluded.tag,
       baseline_tag=excluded.baseline_tag,url=excluded.url,published_at=excluded.published_at,observed_at=excluded.observed_at`)
       .run(release.project_name,release.repository,release.release_id,release.tag,release.baseline_tag,release.url,release.published_at,release.observed_at);
-    if (!prior) {
-      const agent = db.prepare('SELECT id,name,description,project_name FROM agents WHERE id=?').get(handoff.agentId);
-      const card = handoff.cardId ? db.prepare('SELECT id,title,project_name,responsible_agent_id,description FROM workbench_cards WHERE id=?').get(handoff.cardId) : null;
-      if (!agent || (handoff.cardId && !card)) throw new Error('recovery-github-upgrade-snapshot-context-missing');
-      const snapshot = {
-        purpose: 'github-upgrade', recoveredFromArchive: true,
-        agent: { id: agent.id, name: agent.name, description: agent.description, projectName: agent.project_name },
-        ...(card ? { card: { id: card.id, title: card.title, projectName: card.project_name, responsibleAgentId: card.responsible_agent_id, description: card.description, metrics: [] } } : {}),
-      };
-      db.prepare(`INSERT INTO workbench_handoffs(id,request_id,request_signature,goal,card_id,agent_id,snapshot_json,status,
-        execution_status,execution_completed_at,created_at)
-        VALUES(?,?,?,?,?,?,?,'pending_execution_adapter','completed',?,?)`)
-        .run(handoff.id,handoff.requestId,handoff.requestSignature,handoff.goal,handoff.cardId,handoff.agentId,
-          json(snapshot),handoff.completedAt,handoff.createdAt);
-    }
-    db.prepare(`INSERT INTO workbench_github_upgrade_tasks(handoff_id,project_name,repository,change_id,is_primary,checklist_json,results_json,
-      checks_version,decision,decided_at,decision_reason) VALUES(?,?,?,?,?,?,?,?,NULL,NULL,NULL)
-      ON CONFLICT(handoff_id) DO UPDATE SET project_name=excluded.project_name,repository=excluded.repository,change_id=excluded.change_id,
-      is_primary=excluded.is_primary,checklist_json=excluded.checklist_json,results_json=excluded.results_json,
-      checks_version=excluded.checks_version,checks_updated_at=NULL,decision=NULL,decided_at=NULL,decision_reason=NULL`)
-      .run(upgrade.handoff_id,upgrade.project_name,upgrade.repository,upgrade.change_id,upgrade.is_primary,json(GITHUB_UPGRADE_CHECKLIST),
-        '{}',0);
+    const agent = db.prepare('SELECT id,name,description,project_name FROM agents WHERE id=?').get(handoff.agentId);
+    const card = handoff.cardId ? db.prepare('SELECT id,title,project_name,responsible_agent_id,description FROM workbench_cards WHERE id=?').get(handoff.cardId) : null;
+    if (!agent || (handoff.cardId && !card)) throw new Error('recovery-github-upgrade-snapshot-context-missing');
+    const snapshot = {
+      purpose: 'github-upgrade', recoveredFromArchive: true,
+      agent: { id: agent.id, name: agent.name, description: agent.description, projectName: agent.project_name },
+      ...(card ? { card: { id: card.id, title: card.title, projectName: card.project_name, responsibleAgentId: card.responsible_agent_id, description: card.description, metrics: [] } } : {}),
+    };
+    db.prepare(`INSERT INTO workbench_handoffs(id,request_id,request_signature,goal,card_id,agent_id,snapshot_json,status,
+      execution_status,execution_completed_at,created_at)
+      VALUES(?,?,?,?,?,?,?,'pending_execution_adapter','completed',?,?)`)
+      .run(handoff.id,handoff.requestId,handoff.requestSignature,handoff.goal,handoff.cardId,handoff.agentId,
+        json(snapshot),handoff.completedAt,handoff.createdAt);
+    db.prepare(`INSERT INTO workbench_github_upgrade_tasks(handoff_id,project_name,repository,change_id,is_primary,checklist_json,source_receipts_json)
+      VALUES(?,?,?,?,?,?,?)`).run(upgrade.handoff_id,upgrade.project_name,upgrade.repository,upgrade.change_id,upgrade.is_primary,
+        json(GITHUB_UPGRADE_CHECKLIST),sources);
+    return true;
   }
 
   saveRecoveryTaskEvidence(db, item, recoveredIntoBindingId) {
@@ -1106,6 +1121,32 @@ function validGitHubRelease(release) {
     && release.tag === GITHUB_UPGRADE_TAG && release.baseline_tag === GITHUB_UPGRADE_BASELINE
     && release.url === `https://github.com/${RELEASE_REPOSITORY}/releases/tag/${GITHUB_UPGRADE_TAG}`
     && timestampIsValid(release.published_at) && timestampIsValid(release.observed_at);
+}
+
+function githubSourceReceipts(receipts = []) {
+  if (!Array.isArray(receipts)) throw new Error('recovery-github-source-receipts-invalid');
+  const entries = new Map();
+  for (const entry of receipts) {
+    if (!timestampIsValid(entry?.updatedAt) || !['pending','accepted','returned'].includes(entry.status)
+      || (entry.status === 'pending' ? entry.decidedAt !== null : !timestampIsValid(entry.decidedAt))
+      || (entry.reason !== null && (typeof entry.reason !== 'string' || entry.reason.length > 500))
+      || !Array.isArray(entry.checks) || entry.checks.length > 100 || (!entry.checks.length && entry.status === 'pending')) {
+      throw new Error('recovery-github-source-receipts-invalid');
+    }
+    const checks = entry.checks.map((check) => {
+      const fixed = GITHUB_UPGRADE_CHECKLIST.find(({ id }) => id === check?.id);
+      if (!fixed || check.title !== fixed.title || !['passed','failed'].includes(check.result) || !timestampIsValid(check.recordedAt)) {
+        throw new Error('recovery-github-source-receipts-invalid');
+      }
+      return rowValue(check, ['id','title','result','recordedAt']);
+    });
+    const receipt = { ...rowValue(entry, ['updatedAt','status','decidedAt','reason']), checks };
+    if (hasCredentialSignal(receipt) || new Set(checks.map(check => check.id)).size !== checks.length) {
+      throw new Error('recovery-github-source-receipts-invalid');
+    }
+    entries.set(json(receipt), receipt);
+  }
+  return [...entries.values()].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 }
 
 function validGithubUpgrade(value) {

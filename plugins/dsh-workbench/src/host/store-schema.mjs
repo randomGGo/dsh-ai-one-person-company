@@ -287,6 +287,7 @@ export const WORKBENCH_BASE_SCHEMA_DDL = `
     decided_at TEXT,
     decision_reason TEXT,
     checks_updated_at TEXT,
+    source_receipts_json TEXT NOT NULL DEFAULT '[]',
     FOREIGN KEY (project_name, repository, change_id)
       REFERENCES workbench_github_release_changes(project_name, repository, release_id)
   ) STRICT;

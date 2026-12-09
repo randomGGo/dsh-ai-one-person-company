@@ -309,10 +309,11 @@ export class RecoveryService {
     const incoming = manifest.records;
     const local = await this.adapter.listRecords(allowed);
     const scopedIncoming = incoming.filter((r) => scopeForType(r.type) && allowed.includes(scopeForType(r.type)!));
-    const mergeable = scopedIncoming.filter((item) => item.type !== 'task:pending-checkpoint');
+    const isTaskEvidence = (item: RecoveryRecord) => item.type === 'task:pending-checkpoint' || item.type === 'task:github-upgrade';
+    const mergeable = scopedIncoming.filter((item) => !isTaskEvidence(item));
     const plan = mode === 'overwrite' ? planOverwrite(local, mergeable) : planIncremental(local, mergeable);
-    const pendingCheckpoints = scopedIncoming.filter((item) => item.type === 'task:pending-checkpoint');
-    const applied = await this.adapter.applyRecords({ mode, scopes: allowed, records: [...plan.importRecords, ...pendingCheckpoints], expectedLocal: local,
+    const evidenceRecords = scopedIncoming.filter(isTaskEvidence);
+    const applied = await this.adapter.applyRecords({ mode, scopes: allowed, records: [...plan.importRecords, ...evidenceRecords], expectedLocal: local,
       confirmed, archiveBindingConfirmed: confirmed, archiveBindingId: options.archiveBindingId, sourceManifestDigest: snapshot.digest,
       sourceArchiveId: manifest.archiveId.trim() && manifest.archiveId.length <= 150 ? manifest.archiveId : undefined });
     return { ...applied, keptLocal: applied.keptLocal + plan.keptLocal.length, conflicts: [...plan.conflicts, ...applied.conflicts], skipped: applied.skipped + plan.skipped };
