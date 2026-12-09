@@ -514,6 +514,10 @@ const OPERATING_VIDEO_TASK = `EXISTS (
     AND json_extract(plan.receipt_json,'$.handoffId')=link.handoff_id
 )`;
 
+const OPERATING_VIDEO_LINKS = `FROM workbench_unassigned_target_handoffs link
+  JOIN workbench_unassigned_targets target ON target.id=link.target_id
+  WHERE ${OPERATING_VIDEO_TASK}`;
+
 const REWORK_ACTIVATIONS = 'workbench_recovered_rework_activations';
 const REWORK_TASKS = 'workbench_recovered_rework_role_tasks';
 const reworkDigest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -2877,9 +2881,11 @@ export class WorkbenchStore {
   }
 
   hasOperatingVideoTask(handoffId, cardId) {
-    return Boolean(this.db.prepare(`SELECT 1 FROM workbench_unassigned_target_handoffs link
-      JOIN workbench_unassigned_targets target ON target.id=link.target_id
-      WHERE link.handoff_id=? AND target.card_id=? AND ${OPERATING_VIDEO_TASK}`).get(handoffId, cardId));
+    return Boolean(this.db.prepare(`SELECT 1 ${OPERATING_VIDEO_LINKS} AND link.handoff_id=? AND target.card_id=?`).get(handoffId, cardId));
+  }
+
+  listOperatingVideoTaskLinks() {
+    return this.db.prepare(`SELECT link.handoff_id AS handoffId, target.card_id AS cardId ${OPERATING_VIDEO_LINKS}`).all();
   }
 
   listUnassignedTargets({ includeHandoffIds = false } = {}) {
@@ -3013,11 +3019,13 @@ export class WorkbenchStore {
     });
   }
 
-  restoreArchiveHandoff({ originalTaskId, cardId, agentId, goal, sourceBindingId, sourceManifestDigest, evidenceDigest, createdAt, checkpoint } = {}) {
+  restoreArchiveHandoff({ originalTaskId, cardId, agentId, goal, sourceBindingId, sourceManifestDigest,
+    evidenceDigest, createdAt, checkpoint, operatingVideo = false } = {}) {
     if (typeof originalTaskId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(originalTaskId)
       || typeof sourceBindingId !== 'string' || !sourceBindingId.trim() || sourceBindingId.length > 120
       || ![sourceManifestDigest, evidenceDigest].every(value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value))
       || typeof createdAt !== 'string' || !Number.isFinite(Date.parse(createdAt))
+      || typeof operatingVideo !== 'boolean'
       || !checkpoint || Object.keys(checkpoint).some(key => !['stage', 'nextStep', 'progress', 'blockers', 'verifiedReferences'].includes(key))
       || checkpoint.blockers !== undefined && (!Array.isArray(checkpoint.blockers) || checkpoint.blockers.length > 30
         || checkpoint.blockers.some(text => typeof text !== 'string' || text.length > 1000))
@@ -3030,6 +3038,7 @@ export class WorkbenchStore {
     }
     const taskGoal = requiredText(goal, 'goal', 500);
     const recovery = { sourceBindingId, sourceManifestDigest, evidenceDigest,
+      ...(operatingVideo ? { operatingVideo: true } : {}),
       checkpoint: { stage: requiredText(checkpoint.stage, 'recovery-stage', 4000),
         progress: typeof checkpoint.progress === 'string' ? checkpoint.progress.slice(0, 4000) : '',
         nextStep: requiredText(checkpoint.nextStep, 'recovery-next-step', 1000),

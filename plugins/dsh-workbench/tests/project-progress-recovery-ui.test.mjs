@@ -25,7 +25,8 @@ const fixtures = `
     adapter.listGitHubProjectSources = async () => [];
   }
   const save = adapter.saveProjectProgress;
-  const videoReturn = window.projectStatusFixtures === 'video-return';
+  const recoveredVideo = window.projectStatusFixtures === 'video-archive-return';
+  const videoReturn = window.projectStatusFixtures === 'video-return' || recoveredVideo;
   const stableProgress = window.projectStatusFixtures === 'stable-progress' || videoReturn;
   if (videoReturn) adapter.videoEditing = { getTaskState: async () => ({}) };
   const seedProgress = stableProgress && Promise.all(['a', 'b'].map(async (suffix, index) => {
@@ -62,10 +63,12 @@ const fixtures = `
         const card = data.cards.find(item => item.id === cardId);
         const goal = index === 0 ? '剪辑合成项目 甲 的口播' : '按已确认的 A 版交付';
         return { ...base, id: 'synthetic-video-' + cardId, cardId, goal, execution: { status: 'pending' },
-          snapshot: { ...base.snapshot, goal, card: { ...base.snapshot.card, id: card.id, title: card.title, projectName: card.projectName } } };
+          snapshot: { ...base.snapshot, goal, card: { ...base.snapshot.card, id: card.id, title: card.title, projectName: card.projectName },
+            ...(recoveredVideo && index === 1 ? { archiveRecovery: { operatingVideo: true,
+              checkpoint: { stage: '上次已核对画面', nextStep: '从断点继续' } } } : {}) } };
       });
       const video = handoffs[1];
-      return { ...data, registeredProjectCardIds: ids, handoffs, unassignedTargets: [
+      return { ...data, registeredProjectCardIds: ids, handoffs, unassignedTargets: recoveredVideo ? [] : [
         { id: 'synthetic-video-target', goal: video.goal, handoffId: video.id, cardId: video.cardId, ceoPlanApplied: true, operatingVideo: true },
       ] };
     }
@@ -196,7 +199,7 @@ it('keeps a same-name project created from a direction page separate without ref
   await page.getByRole('region', { name: '编辑项目进展' }).waitFor();
 }, 'stable-progress'));
 
-it('opens video work for the selected same-name project and returns to its original button', () => withProjectView(async page => {
+it.each(['video-return', 'video-archive-return'])('opens the original video task for the selected same-name project (%s)', fixture => withProjectView(async page => {
   const nav = page.getByRole('navigation', { name: '工作台主导航' });
   await nav.getByRole('button', { name: '视频剪辑', exact: true }).press('Enter');
   const direction = page.getByRole('region', { name: '视频剪辑项目与任务' });
@@ -210,10 +213,14 @@ it('opens video work for the selected same-name project and returns to its origi
   const detail = page.getByRole('complementary', { name: '业务卡片详情' });
   await detail.getByRole('heading', { name: '按已确认的 A 版交付', exact: true }).waitFor();
   await detail.getByText('视频剪辑与 MP4 成片', { exact: true }).waitFor();
+  if (fixture === 'video-archive-return') {
+    await detail.getByText('请在视频剪辑中重新选择本机素材和输出目录', { exact: false }).waitFor();
+    expect(await detail.getByRole('button', { name: '设置当前续作模型' }).count()).toBe(0);
+  }
   await detail.getByRole('button', { name: '返回视频剪辑', exact: true }).press('Enter');
   await original.and(page.locator(':focus')).waitFor();
   expect(await project.inputValue()).toBe('stable-progress-b');
-}, 'video-return'));
+}, fixture));
 
 it('ends the wait, retains the project draft through a read fault, and reconciles one committed save', () => withProjectEditor(async ({ page, trigger, form, checkDate, submit }) => {
   await checkDate.fill('2026-12-02');

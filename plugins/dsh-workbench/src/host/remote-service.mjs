@@ -55,6 +55,7 @@ function overviewHandoff(handoff) {
   return {
     id, cardId, agentId, goal, createdAt,
     ...(handoff.githubUpgradeStatus ? { githubUpgradeStatus: handoff.githubUpgradeStatus } : {}),
+    ...(snapshot?.archiveRecovery?.operatingVideo === true ? { operatingVideo: true } : {}),
     ...(snapshot?.ceoPlanScope || snapshot?.ceoStaffingScope ? { ceoGoalPlanning: true } : {}),
     snapshot: {
       ...(snapshot?.purpose === 'query' ? {

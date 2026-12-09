@@ -439,6 +439,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     .filter(target => target.operatingVideo && target.handoffId && target.cardId)
     .map(target => [target.handoffId, target.cardId])), [workspace.unassignedTargets]);
   const isVideoTask = task => hasVideoTaskGoal(task.goal ?? task.snapshot?.goal)
+    || task.operatingVideo === true || task.snapshot?.archiveRecovery?.operatingVideo === true
     || Boolean(task.cardId && operatingVideoCards.get(task.id) === task.cardId);
   const completedWorkflowIds = useMemo(() => new Set(workspace.completedWorkflowHandoffIds), [workspace.completedWorkflowHandoffIds]);
   const completedDeliveryByTask = useMemo(() => new Map(workspace.completedWorkflowDeliverySummaries?.map(item => [item.handoffId, item])),
@@ -5795,8 +5796,9 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           {selectedTask.snapshot.archiveRecovery.checkpoint.verifiedReferences?.length > 0 && <details><summary>恢复时核对的成果引用</summary>
             <ul>{selectedTask.snapshot.archiveRecovery.checkpoint.verifiedReferences.map(({ path }) => <li key={path}>{path}</li>)}</ul>
           </details>}
-          <small>从已核对的断点做文字续作。选择模型并重新授权后，可手动开始新的会话。</small>
-          {selectedTask.execution?.status === 'pending' && <button type="button" className="button" disabled={todoBusy || hasUnsavedDraft} onClick={() => {
+          <small>{isVideoTask(selectedTask) ? '请在视频剪辑中重新选择本机素材和输出目录，再手动生成成片。'
+            : '从已核对的断点做文字续作。选择模型并重新授权后，可手动开始新的会话。'}</small>
+          {!isVideoTask(selectedTask) && selectedTask.execution?.status === 'pending' && <button type="button" className="button" disabled={todoBusy || hasUnsavedDraft} onClick={() => {
             const agent = workspace.agents.find(item => item.id === selectedTask.agentId && item.status === 'enabled');
             if (!agent) { setError('当前负责人不可用，请先核对项目配置。'); return; }
             if (changeTab('agentSettings')) {
