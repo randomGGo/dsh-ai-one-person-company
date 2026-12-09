@@ -405,8 +405,36 @@ it('keeps the GitHub observations selected before refresh and binds retries to t
   expect((await read(saved.id)).automation).toMatchObject({ reason: 'github-source-required' });
   expect(starts).toEqual([ceo.handoffId, child.id]);
   setTraffic(true);
-  const reviewing = await begin(saved.id);
+  const issueNative = store.issueNativeTextAuthorization.bind(store);
+  store.issueNativeTextAuthorization = input => {
+    const granted = issueNative(input);
+    if (input.goalWorkflowStage?.role === 'reviewer') setTraffic(false);
+    return granted;
+  };
+  let pausedBeforeDispatch;
+  try {
+    pausedBeforeDispatch = await begin(saved.id);
+  } finally {
+    store.issueNativeTextAuthorization = issueNative;
+  }
+  expect(pausedBeforeDispatch.automation).toMatchObject({ reason: 'github-source-required' });
+  expect(starts).toEqual([ceo.handoffId, child.id]);
+  const reserved = store.db.prepare(`SELECT t.handoff_id AS handoffId,t.authorization_id AS authorizationId,
+    h.execution_status AS executionStatus,h.execution_request_id AS executionRequestId
+    FROM workbench_goal_workflow_continuation_tasks t JOIN workbench_handoffs h ON h.id=t.handoff_id
+    WHERE t.root_handoff_id=? AND t.role='reviewer'`).all(result.receipt.handoffId);
+  expect(reserved).toEqual([{
+    handoffId: expect.any(String), authorizationId: expect.any(String), executionStatus: 'pending', executionRequestId: null,
+  }]);
+  expect(store.getNativeTextAuthorization(reserved[0].handoffId).modelRequests).toBe(0);
+  expect((await begin(saved.id)).automation).toMatchObject({ reason: 'github-source-required' });
+
+  setTraffic(true);
+  const [reviewing, retried] = await Promise.all([begin(saved.id), begin(saved.id)]);
   const reviewer = store.getHandoff(reviewing.executionProgress.handoffId);
+  expect(retried.executionProgress.handoffId).toBe(reviewer.id);
+  expect(reviewer.id).toBe(reserved[0].handoffId);
+  expect(store.getNativeTextAuthorization(reviewer.id).authorizationId).toBe(reserved[0].authorizationId);
   expect(reviewing.receipt.handoffId).toBe(result.receipt.handoffId);
   expect(packet(reviewer).githubObservations).toEqual({ repository: 'synthetic/release', observations: picked });
   expect(starts).toEqual([ceo.handoffId, child.id, reviewer.id]);
