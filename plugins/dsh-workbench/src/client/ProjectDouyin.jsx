@@ -1,9 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { DOUYIN_AUDIENCE_METRICS, DOUYIN_PROJECT_METRICS, DOUYIN_WORK_METRICS, isDouyinReleaseTime } from '../shared/douyin-observation.mjs';
+import { DOUYIN_AUDIENCE_METRICS, DOUYIN_PROJECT_METRICS, DOUYIN_WORK_METRICS, douyinObservationNeedsAccountCheck, isDouyinReleaseTime } from '../shared/douyin-observation.mjs';
 import { formatLocalDateTime } from '../shared/local-dates.mjs';
 import { DouyinObservationPanel } from './DouyinObservationPanel.jsx';
-
-const ownerRequired = new Set(['login_required', 'verification_required', 'account_changed', 'account_identity_unknown', 'login_window_open']);
 
 function snapshotSource(snapshot) {
   if (snapshot.source?.kind === 'manual') return '后台数据导入';
@@ -60,7 +58,7 @@ export function ProjectDouyin({ adapter, card, onCreateHandoffDraft, onViewLinke
       setWorking(false);
     }
   };
-  const requiresOwner = !state.disabled && ownerRequired.has(state.binding?.lastStatus);
+  const requiresOwner = !state.disabled && douyinObservationNeedsAccountCheck(state.binding?.lastStatus);
   const orderUnconfirmed = state.binding?.lastStatus === 'publication_order_unconfirmed';
   const currentAccount = state.binding?.accountIdentity;
   const latest = state.observedSnapshot ?? state.history.find(item => item.accountIdentity === currentAccount && item.works.length);

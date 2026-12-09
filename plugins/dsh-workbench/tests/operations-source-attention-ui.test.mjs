@@ -11,9 +11,29 @@ async function withPage(run) {
         import React from 'react';
         import { createRoot } from 'react-dom/client';
         import { ProjectSourceAttention, sourceAttentionSummary } from './OperationsHome.jsx';
+        import { ProjectDouyin } from './ProjectDouyin.jsx';
         const root = createRoot(document.getElementById('root'));
         const adapter = { setOperationsAttentionVisibility: async input => input };
         window.opened = [];
+        window.renderDouyin = () => {
+          const card = { id: 'card-1', title: '抖音原项目', responsibleAgentId: 'owner-1' };
+          const snapshot = { id: 'saved-project-works', accountIdentity: 'synthetic-account', observedAt: '2026-12-09T00:00:00.000Z',
+            works: [{ workId: 'public-work', title: '已保存的公开作品', releaseDate: '2026-12-08', metrics: { playCount: '0' } }] };
+          let binding = { accountIdentity: snapshot.accountIdentity, cardId: card.id, lastStatus: 'disconnected' };
+          const douyin = {
+            async getProjectDouyin() { return { binding, disabled: false, observedSnapshot: snapshot, history: [snapshot] }; },
+            async getDouyinObservationState() { return { binding, accounts: [binding] }; },
+            async listDouyinObservationSnapshots() { return []; },
+            async listDouyinObservationDrafts() { return []; },
+            async listDouyinTrialRecords() { return []; },
+            async probeDouyinAccount(input) {
+              if (input.cardId !== card.id) throw new Error('project mismatch');
+              binding = { ...binding, lastStatus: 'account_ready' };
+              return { status: 'ok', accountIdentity: binding.accountIdentity };
+            },
+          };
+          root.render(<ProjectDouyin adapter={douyin} card={card} />);
+        };
         window.renderIssue = item => root.render(<ProjectSourceAttention adapter={adapter} items={[sourceAttentionSummary(item)]}
           onChanged={() => {}} onOpen={issue => window.opened.push({ id: issue.id, cardId: issue.cardId, source: issue.source, severity: issue.severity })} />);
       `,
@@ -78,5 +98,21 @@ it('keeps red and yellow actions on the same issue and preserves green repair hi
     await page.evaluate(item => window.renderIssue(item), { ...green, evidence: null });
     await page.getByRole('listitem').getByText('历史修复待核对', { exact: false }).waitFor();
     expect(await page.getByText('已重新读取流量数据。', { exact: true }).count()).toBe(0);
+  });
+}, 30_000);
+
+it('reconnects a restored Douyin account on its original project without closing its settings', async () => {
+  await withPage(async page => {
+    page.setDefaultTimeout(1500);
+    await page.evaluate(() => window.renderDouyin());
+    const project = page.getByRole('region', { name: '抖音项目观察' });
+    await project.getByText('连接中断 · 请核对登录账号', { exact: true }).waitFor();
+    await project.getByText('已保存的公开作品', { exact: true }).waitFor();
+    expect(await project.getByRole('button', { name: '读取最近作品' }).count()).toBe(0);
+    await project.getByText('重新连接', { exact: true }).press('Enter');
+    await project.getByRole('button', { name: '核对当前账号' }).click();
+    await project.getByRole('button', { name: '读取最近作品' }).waitFor();
+    expect(await project.getByRole('button', { name: '核对当前账号' }).isVisible()).toBe(true);
+    await project.getByText('已保存的公开作品', { exact: true }).waitFor();
   });
 }, 30_000);

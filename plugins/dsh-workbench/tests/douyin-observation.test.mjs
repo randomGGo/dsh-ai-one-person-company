@@ -296,6 +296,7 @@ describe('Douyin observation service', () => {
         return {
           status: 'ok', accountIdentity, observedAt: clock.toISOString(),
           worksCoverage: input.latestThree ? 'latest_three_published_visible' : 'currently_rendered_cards_only',
+          audience: validRead(accountIdentity).audience,
           works: suppliedWorks ?? [1, 2, 3, 4, 5].map(day => ({
             workId: `work-${day}`, title: `合成作品 ${day}`, releaseDate: `2026-12-0${day}`, visibility: 'published',
             metrics: { playCount: String(day * 10), followersGained: String(day), favoriteCount: String(day + 1), shareCount: String(day + 2), commentCount: String(day + 3), likeCount: '99' },
@@ -347,10 +348,21 @@ describe('Douyin observation service', () => {
     const reconnected = service.bindAccount({ accountIdentity: reconnectedProbe.accountIdentity, cardId: card.id, confirmed: true });
     expect(reconnected.accountIdentity).toBe(firstBinding.accountIdentity);
     expect(service.listSnapshots(30, firstBinding.accountIdentity).map(item => item.id)).toEqual([firstSnapshotId]);
+    expect(attention()).toMatchObject([{ id: needsOwner.id, severity: 'yellow', resolvedAt: null }]);
+
+    const ordinaryRead = await service.sync(firstBinding.accountIdentity);
+    expect(ordinaryRead).toMatchObject({ status: 'ok', snapshot: { worksCoverage: 'currently_rendered_cards_only' } });
+    expect(service.getProjectDouyin(card.id).observedSnapshot.id).toBe(firstSnapshotId);
+    expect(attention()).toMatchObject([{ id: needsOwner.id, severity: 'yellow', resolvedAt: null }]);
+
+    clock = new Date('2026-12-10T04:30:00.000Z');
     const recoveredRead = await service.refreshProjectDouyin(card.id);
     expect(recoveredRead.status).toBe('ok');
     expect(service.getProjectDouyin(card.id).history.filter(item => item.accountIdentity === firstBinding.accountIdentity)).toHaveLength(2);
-    expect(attention()).toMatchObject([{ id: needsOwner.id, severity: 'green', resolvedAt: clock.toISOString() }]);
+    clock = new Date('2026-12-10T04:45:00.000Z');
+    expect((await service.sync(firstBinding.accountIdentity)).status).toBe('ok');
+    expect(attention()).toMatchObject([{ id: needsOwner.id, severity: 'green', resolvedAt: recoveredRead.snapshot.observedAt,
+      evidence: { id: recoveredRead.snapshot.id, kind: 'douyin-works', capturedAt: recoveredRead.snapshot.observedAt } }]);
     operations.setOperationsAttentionVisibility({ issueId: needsOwner.id, action: 'collapse' });
     expect(attention()).toMatchObject([{ id: needsOwner.id, severity: 'green', visibility: 'collapse' }]);
 

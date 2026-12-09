@@ -50,6 +50,7 @@ const sources = { github: 'GitHub', douyin: '抖音' };
 const reasons = {
   ...GITHUB_TRAFFIC_MESSAGES,
   ...GITHUB_PUBLIC_MESSAGES,
+  disconnected: '此工作台尚未重新连接原绑定的抖音账号。',
   login_required: '请在创作者中心登录原绑定账号。',
   verification_required: '请按抖音页面提示完成验证。',
   account_changed: '当前登录和项目绑定账号不一致。',
@@ -84,7 +85,7 @@ function sourceAttentionNextStep(issue) {
     }
     return '在本卡 GitHub 项目观察中核对仓库绑定并刷新数据；平台暂时限制读取时可稍后重试。';
   }
-  if (reason === 'login_required') return '在创作者中心登录原绑定账号，再从本卡抖音项目观察中的「重新连接」核对账号。';
+  if (reason === 'disconnected' || reason === 'login_required') return '在创作者中心登录原绑定账号，再从本卡抖音项目观察中的「重新连接」核对账号。';
   if (reason === 'verification_required') return '先按抖音页面提示完成验证，再从本卡抖音项目观察中的「重新连接」核对账号。';
   if (reason === 'account_changed' || reason === 'account_identity_unknown') return '核对创作者中心当前账号；确认后从本卡抖音项目观察中的「重新连接」处理。';
   if (reason === 'login_window_open') return '完成登录并关闭登录窗口，然后回到本卡抖音项目观察重试。';
