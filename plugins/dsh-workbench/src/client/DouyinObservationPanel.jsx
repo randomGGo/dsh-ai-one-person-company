@@ -53,9 +53,15 @@ const STATUS_TEXT = {
 export function buildVideoTeamHandoffMarkdown(draft) {
   const text = (value) => typeof value === 'string' ? value : '';
   const lines = (value) => Array.isArray(value) ? value.filter((line) => typeof line === 'string' && line.trim()) : [];
-  const missingSharedMetric = draft?.evidence?.comparisonReason === 'missing_shared_metric';
-  const quality = missingSharedMetric ? '两份快照没有共同的作品指标，当前不可比较。' : ({ insufficient_baseline: '证据不足：缺少基线，单次快照不能判断趋势或原因。', comparable: '发布后观察时长已对齐；只能描述观察到的差异，不能据此推断因果。', not_aligned: '发布后观察时长未对齐，当前不可比较。', baseline_missing: '缺少基线，当前不可比较。' })[draft?.evidenceQuality] ?? '证据质量待核验。';
-  const comparability = missingSharedMetric ? '补齐同一作品指标后再比较。' : ({ comparable: '发布后观察时长已对齐，可对照同类观察范围；不代表因果。', not_aligned: '发布后观察时长未对齐，不作效果比较。', baseline_missing: '缺少基线，不作效果比较。', insufficient_baseline: '当前只有单次快照，尚不能判断变化。' })[draft?.evidence?.comparability ?? draft?.evidenceQuality] ?? '可比性待核验，不据此判断因果。';
+  const quality = draft?.evidence?.comparability ?? draft?.evidenceQuality;
+  const limit = draft?.evidence?.comparisonReason === 'missing_shared_metric'
+    ? '两份快照缺少共同的作品指标，补齐后再比较。'
+    : ({
+      comparable: '发布后观察时长已对齐。可描述同口径指标差异，因果关系仍需另行验证。',
+      not_aligned: '发布后观察时长未对齐，当前不可比较。',
+      baseline_missing: '缺少基线，当前不可比较。',
+      insufficient_baseline: '当前只有一次快照，需补齐基线才能判断变化。',
+    })[quality] ?? '可比性待核验。';
   const facts = Array.isArray(draft?.facts) ? draft.facts : [];
   const scopes = [...new Set(facts.map((fact) => fact?.scope).filter((scope) => ['video', 'account_7_day'].includes(scope)))];
   const scopeLabels = scopes.map((scope) => scope === 'video' ? '作品维度' : '账号近 7 天维度');
@@ -71,43 +77,27 @@ export function buildVideoTeamHandoffMarkdown(draft) {
     ['基线粉丝统计周期', draft?.evidence?.baselineAudiencePeriod],
   ].filter(([, value]) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2} 至 \d{4}-\d{2}-\d{2}$/.test(value));
   const evidenceLines = [
-    ...(imported.length ? imported.map(([label, source]) => `- ${label}：${douyinSourceKind(source)}。原始记录在工作台复盘草稿中核对。`)
-      : ['- 来源：工作台内用户已核对的抖音创作者页面快照；系统不会从快照附带账号、作品或快照标识。']),
+    ...(imported.length ? imported.map(([label, source]) => `- ${label}：${douyinSourceKind(source)}`)
+      : ['- 来源：工作台内用户已核对的抖音创作者页面快照']),
     `- 快照观察时间：${observationTimes.length ? observationTimes.join('；') : '未记录'}`,
     ...(imported.length ? periodLines.map(([label, value]) => `- ${label}：${value}`) : []),
     `- 事实范围：${scopeLabels.length ? scopeLabels.join('、') : '未记录'}`,
-    '- 数据数值仍在工作台快照中核对；系统不会附带快照指标数值。',
   ];
-  const acceptance = lines(draft?.acceptance);
+  const sections = [
+    ['试做目标与结构方向', [text(draft?.goal)]],
+    ['待验证假设', lines(draft?.hypotheses).map((line) => `- ${line}`)],
+    ['交付物', [text(draft?.deliverable)]],
+    ['试做脚本', [text(draft?.script)]],
+    ['验收标准', lines(draft?.acceptance).map((line) => `- ${line}`)],
+  ];
   return [
     '# 视频团队交接单',
     '',
-    '> 包含当前编辑框中的草稿文本。未点击“保存编辑”的修改不会写回工作台；下载不会创建交办、修改数据库或对外发送。编辑框文字会原样导出，分享前请核对填写内容。',
-    '',
-    '## 试做目标与结构方向',
-    text(draft?.goal) || '待填写',
-    '',
-    '## 待验证假设',
-    ...(lines(draft?.hypotheses).length ? lines(draft.hypotheses).map((line) => `- ${line}`) : ['- 待填写']),
-    '',
-    '## 交付物',
-    text(draft?.deliverable) || '待填写',
-    '',
-    ...(typeof draft?.script === 'string' ? ['## 试做脚本', draft.script || '待填写', ''] : []),
-    '## 验收标准',
-    ...(acceptance.length ? acceptance.map((line) => `- ${line}`) : ['- 待填写']),
-    '',
-    '## 证据质量与事实范围',
-    quality,
+    ...sections.flatMap(([heading, content]) => content.some((line) => line.trim()) ? [`## ${heading}`, ...content, ''] : []),
+    '## 数据依据',
     ...evidenceLines,
     '',
-    '## 试验可比性与结论边界',
-    comparability,
-    '- 若观察时长、作品范围或统计周期不一致，标记为不可比较；差异不能单独作为内容调整有效的因果证据。',
-    '',
-    '## 导出范围与隐私',
-    '- 导出可编辑的交接文字，以及来源类型、统计周期、观察时间、证据质量和事实范围。',
-    '- 系统不会从快照附带账号标识、作品/快照 ID、内部路径、令牌或指标数值；编辑框文字原样保留，可能包含用户自行粘贴的信息。',
+    limit,
     '',
   ].join('\n');
 }
@@ -393,7 +383,7 @@ export function DouyinObservationPanel({ adapter, cards = [], refreshToken = 0, 
           </>}
           <button className="button" type="button" disabled={busy} onClick={() => downloadVideoTeamHandoffMarkdown(localEdit ? { ...selectedDraft, ...localEdit.changes } : selectedDraft)}>下载交接单 Markdown</button>
         </div>
-        <p className="note">下载包含当前编辑框中的内容；尚未保存的修改只会进入本地文件，不会写回工作台。编辑框文字原样导出，分享前请核对填写内容；系统不会从快照附带指标数值或账号/作品/快照标识。</p>
+        <p className="note">本地文件会包含当前编辑框文字，包括未保存的修改。分享前请核对填写内容。快照只导出来源类型、观察时间、适用的统计周期和事实范围。</p>
         {selectedDraft.linkedHandoffId && <>
           <p>已关联工作台交办：{selectedDraft.linkedHandoffId}</p>
           {onViewLinkedHandoff && typeof adapter.getHandoff === 'function' && <button className="button" type="button"
