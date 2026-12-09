@@ -2136,16 +2136,22 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
     },
     readProjectMetadata: async ({ handoff, sessionId, requestId }) => {
       if (!(await ceoControlledPatrol.authorizeTaskAccess({ handoffId: handoff.id, sessionId, requestId }))) throw new Error('ceo-controlled-grant-no-longer-authorizes-this-read');
-      const projectName = handoff.snapshot.card.projectName;
-      const cards = store.db.prepare(`SELECT id,title,responsible_agent_id AS responsibleAgentId,updated_at AS updatedAt
-        FROM workbench_cards WHERE project_name=? AND deleted_at IS NULL AND archived_at IS NULL ORDER BY title,id LIMIT 100`).all(projectName);
+      const card = store.getCard(handoff.cardId);
+      if (!card?.projectName || card.deletedAt || card.archivedAt) throw new Error('project-not-found');
+      const registered = new Set(store.listRegisteredOperatingProjectCardIds());
+      const projectCardId = registered.has(card.id) ? card.id : null;
+      const projectName = projectCardId ? card.projectName : handoff.snapshot.card.projectName;
+      if (projectName !== card.projectName) throw new Error('project-not-found');
+      const scope = projectCardId ? 'c.id=?'
+        : 'c.project_name=? AND NOT EXISTS (SELECT 1 FROM workbench_operating_projects p WHERE p.card_id=c.id)';
+      const scopeKey = projectCardId ?? projectName;
+      const cards = store.db.prepare(`SELECT c.id,c.title,c.responsible_agent_id AS responsibleAgentId,c.updated_at AS updatedAt
+        FROM workbench_cards c WHERE ${scope} AND c.deleted_at IS NULL AND c.archived_at IS NULL ORDER BY c.title,c.id LIMIT 100`).all(scopeKey);
       const tasks = store.db.prepare(`SELECT h.id,h.execution_status AS executionStatus,h.created_at AS createdAt,
         h.execution_completed_at AS completedAt FROM workbench_handoffs h JOIN workbench_cards c ON c.id=h.card_id
-        WHERE c.project_name=? ORDER BY h.created_at DESC,h.id LIMIT 100`).all(projectName);
-      const progress = store.db.prepare(`SELECT project_name AS projectName,check_date AS checkDate,
-        last_progress_date AS lastProgressDate,last_progress_note AS lastProgressNote,
-        business_status AS businessStatus,status_reason AS statusReason
-        FROM workbench_project_progress WHERE project_name=?`).get(projectName);
+        WHERE ${scope} ORDER BY h.created_at DESC,h.id LIMIT 100`).all(scopeKey);
+      const progress = store.listProjectProgress().find(item => projectCardId ? item.projectCardId === projectCardId
+        : !item.projectCardId && item.projectName === projectName);
       return { projectName, cards, tasks, projectProgress: projectProgressFact(progress),
         scanCoverage: '最多读取100张卡片与最近100项任务状态，以及当前项目的进展/检查日元信息；不读取目标正文或其他项目。' };
     },

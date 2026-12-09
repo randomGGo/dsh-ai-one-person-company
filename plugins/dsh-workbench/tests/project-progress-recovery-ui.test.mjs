@@ -24,8 +24,19 @@ const fixtures = `
     adapter.getGitHubProjectBinding = async () => null;
     adapter.listGitHubProjectSources = async () => [];
   }
-  const read = adapter.getWorkspace;
   const save = adapter.saveProjectProgress;
+  const stableProgress = window.projectStatusFixtures === 'stable-progress';
+  const seedProgress = stableProgress && Promise.all(['a', 'b'].map(async (suffix, index) => {
+    const projectCardId = 'stable-progress-' + suffix;
+    await adapter.saveCard({ id: projectCardId, title: '隔离项目卡 ' + suffix, projectName: '隔离同名项目' });
+    await save({ projectName: '隔离同名项目', projectCardId, checkDate: '2026-12-0' + (index + 2),
+      lastProgressDate: null, lastProgressNote: '', businessStatus: 'normal', statusReason: '' });
+  }));
+  if (stableProgress) adapter.listOperatingProjects = async () => {
+    await seedProgress;
+    return ['a', 'b'].map(suffix => ({ cardId: 'stable-progress-' + suffix, registered: true, capabilities: [] }));
+  };
+  const read = adapter.getWorkspace;
   window.progressWrites = [];
   window.changeProgressElsewhere = async (patch) => {
     const current = (await read()).projectProgress.find(item => item.projectName === '内容运营试验');
@@ -33,7 +44,9 @@ const fixtures = `
   };
   adapter.getWorkspace = async () => {
     if (window.progressReadOffline) throw Error('fixture read failed');
+    await seedProgress;
     const data = await read();
+    if (stableProgress) return { ...data, registeredProjectCardIds: ['stable-progress-a', 'stable-progress-b'] };
     if (!window.projectStatusFixtures || window.projectStatusFixtures === 'source') return data;
     if (window.projectStatusFixtures === 'brief') return { ...data, reviewRequests: [{
       id: 'brief-user-review', handoffId: 'fixture-handoff-completed-user-review', status: 'pending_user', risk: 'important',
@@ -120,6 +133,27 @@ function withProjectEditor(test) {
     await test({ page, trigger, form, checkDate, submit });
   });
 }
+
+it('edits and reconciles only the selected same-name project', () => withProjectView(async page => {
+  const projectA = page.locator('[data-operating-card="stable-progress-a"]');
+  const projectB = page.locator('[data-operating-card="stable-progress-b"]');
+  const action = project => project.getByRole('button', { name: '编辑项目记录：隔离同名项目' });
+  await projectA.getByText('检查日 · 2026-12-02', { exact: true }).waitFor();
+  await projectB.getByText('检查日 · 2026-12-03', { exact: true }).waitFor();
+  await action(projectA).press('Enter');
+  const form = page.getByRole('region', { name: '编辑项目进展' });
+  await form.getByLabel('检查日', { exact: true }).fill('2026-12-04');
+  expect(await action(projectB).isDisabled()).toBe(true);
+  await page.evaluate(() => { window.progressHold = 'committed'; });
+  await form.getByRole('button', { name: '保存记录', exact: true }).press('Enter');
+  await page.waitForFunction(() => typeof window.releaseProgressReply === 'function');
+  await page.clock.fastForward(15_100);
+  await form.getByRole('button', { name: '核对保存结果', exact: true }).press('Enter');
+  await form.waitFor({ state: 'hidden' });
+  expect(await page.evaluate(() => window.progressWrites.map(input => input.projectCardId))).toEqual(['stable-progress-a']);
+  await projectA.getByText('检查日 · 2026-12-04', { exact: true }).waitFor();
+  await projectB.getByText('检查日 · 2026-12-03', { exact: true }).waitFor();
+}, 'stable-progress'));
 
 it('ends the wait, retains the project draft through a read fault, and reconciles one committed save', () => withProjectEditor(async ({ page, trigger, form, checkDate, submit }) => {
   await checkDate.fill('2026-12-02');

@@ -79,6 +79,33 @@ describe('generic collaboration archive', () => {
     await expect(service.previewFile({ path: '../outside.md' })).rejects.toThrow('generic-archive-file-invalid');
   });
 
+  it('keeps same-name operating project files, progress and task links separate after rename', async () => {
+    const { service, store, cards, handoffs } = await fixture();
+    cards.push({ id: 'card-2', projectName: cards[0].projectName });
+    handoffs.push({ ...handoffs[0], id: 'task-2', cardId: 'card-2', goal: '乙项目任务' });
+    store.listRegisteredOperatingProjectCardIds = () => ['card-1', 'card-2'];
+    store.listProjectProgress = () => [
+      { projectCardId: 'card-1', projectName: cards[0].projectName, businessStatus: 'blocked' },
+      { projectCardId: 'card-2', projectName: cards[1].projectName, businessStatus: 'paused' },
+    ];
+
+    const before = (await service.getState()).files.filter(file => file.path.startsWith('02-项目档案/'));
+    expect(before).toHaveLength(2);
+    const [first, second] = [...before].sort((a, b) => a.path.localeCompare(b.path));
+    const read = async file => (await service.previewFile({ path: file.path })).content;
+    expect(await read(first)).toContain('业务状态：阻塞');
+    expect(await read(first)).not.toContain('乙项目任务');
+    expect(await read(second)).toContain('业务状态：暂停');
+    expect(await read(second)).toContain('乙项目任务');
+    expect(await read(second)).not.toContain('合成目标');
+
+    cards[0].projectName = '甲项目改名';
+    const after = (await service.getState()).files.filter(file => file.path.startsWith('02-项目档案/'));
+    expect(after.map(file => file.path).sort()).toEqual(before.map(file => file.path).sort());
+    expect(await read(first)).toContain('# 项目 甲项目改名');
+    expect(await read(first)).toContain('业务状态：阻塞');
+  });
+
   it('writes readable and literal task and project links in portable Markdown', async () => {
     const { service, store, handoffs } = await fixture();
     handoffs[0].goal = '整理 [方案] **Q4** <草稿> &amp;\n复核内容';

@@ -43,7 +43,7 @@ test('one project request creates one stable card and reuses its video team, wit
 
 test('live update preflight requires the archive recovery pending drafts tables', () => {
   const names = new Set([
-    'workbench_github_release_changes', 'workbench_github_upgrade_tasks', 'workbench_operating_projects',
+    'workbench_github_release_changes', 'workbench_github_upgrade_tasks', 'workbench_operating_projects', 'workbench_operating_project_progress',
     'workbench_operating_capabilities', 'workbench_operating_capability_history', 'workbench_operating_preferences',
     'workbench_operating_team', 'workbench_attention_visibility', 'workbench_archive_recovery_policy',
     'workbench_github_project_bindings', 'workbench_github_project_observations',

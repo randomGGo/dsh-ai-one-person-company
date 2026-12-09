@@ -13,6 +13,15 @@ export const OPERATIONS_SCHEMA = `
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS workbench_operating_project_progress (
+    card_id TEXT PRIMARY KEY REFERENCES workbench_operating_projects(card_id),
+    check_date TEXT,
+    last_progress_date TEXT,
+    last_progress_note TEXT NOT NULL DEFAULT '',
+    business_status TEXT NOT NULL DEFAULT 'normal' CHECK (business_status IN ('normal', 'paused', 'blocked', 'waiting_input')),
+    status_reason TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS workbench_operating_capabilities (
     card_id TEXT NOT NULL REFERENCES workbench_cards(id),
     capability TEXT NOT NULL,
@@ -72,6 +81,19 @@ export function rollBackUnverifiedGitHubVersion(store, { cardId, bindingId, owne
   });
 }
 
+function adoptLegacyProjectProgress(db, cardId = null) {
+  const adopted = db.prepare(`INSERT INTO workbench_operating_project_progress
+    (card_id,check_date,last_progress_date,last_progress_note,business_status,status_reason,updated_at)
+    SELECT card.id,p.check_date,p.last_progress_date,p.last_progress_note,p.business_status,p.status_reason,p.updated_at
+    FROM workbench_project_progress p JOIN workbench_cards card ON card.project_name=p.project_name
+    JOIN workbench_operating_projects project ON project.card_id=card.id
+    WHERE (? IS NULL OR card.id=?) AND card.deleted_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM workbench_cards other WHERE other.project_name=card.project_name AND other.id<>card.id)
+    ON CONFLICT(card_id) DO NOTHING RETURNING card_id`).all(cardId, cardId);
+  const remove = db.prepare('DELETE FROM workbench_project_progress WHERE project_name=(SELECT project_name FROM workbench_cards WHERE id=?)');
+  for (const row of adopted) remove.run(row.card_id);
+}
+
 export function registerOperatingProjectForCard(store, cardId, preset = 'general') {
   if (typeof cardId !== 'string' || !Object.hasOwn(PROJECT_PRESETS, preset)) throw new Error('operations-project-invalid');
   const card = store.getCard(cardId);
@@ -81,6 +103,7 @@ export function registerOperatingProjectForCard(store, cardId, preset = 'general
     if (existing) return { cardId, registered: false };
     const at = new Date().toISOString();
     store.db.prepare('INSERT INTO workbench_operating_projects VALUES(?,?,1,?,?)').run(cardId, preset, at, at);
+    adoptLegacyProjectProgress(store.db, cardId);
     return { cardId, registered: true };
   });
 }
@@ -194,7 +217,11 @@ export function operatingSourceBlocker(store, { cardId, goal, operating } = {}) 
 }
 
 export function createOperationsWorkspaceActions({ store, requireOwner }) {
-  store.db.exec(OPERATIONS_SCHEMA);
+  store.transaction(() => {
+    const hadStableProgress = store.db.prepare("SELECT 1 FROM sqlite_master WHERE name='workbench_operating_project_progress' AND type='table'").get();
+    store.db.exec(OPERATIONS_SCHEMA);
+    if (!hadStableProgress) adoptLegacyProjectProgress(store.db);
+  });
   if (!store.db.prepare('PRAGMA table_info(workbench_operating_capabilities)').all().some(column => column.name === 'updated_at')) {
     store.transaction(() => {
       store.db.exec('ALTER TABLE workbench_operating_capabilities ADD COLUMN updated_at TEXT');

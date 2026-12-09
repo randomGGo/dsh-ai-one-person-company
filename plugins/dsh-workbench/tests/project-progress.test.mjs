@@ -7,6 +7,8 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { WorkbenchStore } from '../src/host/store.mjs';
+import { createOperationsWorkspaceActions, OPERATIONS_SCHEMA, registerOperatingProjectForCard } from '../src/host/operations-workspace.mjs';
+import { WorkbenchRecoveryAdapter } from '../src/host/recovery/workbench-recovery-adapter.mjs';
 import { createWorkbenchRemoteService } from '../src/host/remote-service.mjs';
 import { projectProgressInput } from '../src/client/schemas.mjs';
 import { ProjectOverview } from '../src/client/WorkspacePages.jsx';
@@ -39,6 +41,67 @@ const record = (projectName, changes = {}) => ({
 });
 
 describe('project progress records', () => {
+  it('keeps distinct progress for same-name projects through rename, conflict and archive retries', async () => {
+    const { store } = openStore();
+    createOperationsWorkspaceActions({ store, requireOwner() {} });
+    const a = store.saveCard({ title: '项目甲卡', projectName: '同名' });
+    const b = store.saveCard({ title: '项目乙卡', projectName: '同名' });
+    const legacy = store.saveCard({ title: '旧项目卡', projectName: '同名' });
+    for (const card of [a, b]) registerOperatingProjectForCard(store, card.id);
+    store.saveProjectProgress(record('同名', { businessStatus: 'waiting_input', statusReason: '旧项目资料' }));
+    const input = record('同名', { projectCardId: a.id, businessStatus: 'blocked', statusReason: '甲的阻塞',
+      baseline: record('同名') });
+    const saved = store.saveProjectProgress(input);
+    store.saveProjectProgress(record('同名', { projectCardId: b.id, businessStatus: 'paused', statusReason: '乙的暂停' }));
+    expect(store.saveProjectProgress(input)).toEqual(saved);
+    expect(() => store.saveProjectProgress({ ...input, statusReason: '冲突' })).toThrow('project-progress-conflict');
+    expect(() => store.saveProjectProgress({ ...input, projectCardId: legacy.id })).toThrow('project-not-found');
+    store.saveCard({ ...a, projectName: '甲改名' });
+
+    const expected = [
+      expect.objectContaining({ projectCardId: a.id, projectName: '甲改名', statusReason: '甲的阻塞', updatedAt: saved.updatedAt }),
+      expect.objectContaining({ projectCardId: b.id, projectName: '同名', statusReason: '乙的暂停' }),
+      expect.objectContaining({ projectName: '同名', statusReason: '旧项目资料' }),
+    ];
+    expect(store.listProjectProgress()).toEqual(expect.arrayContaining(expected));
+    expect(store.listProjectProgress()).toHaveLength(3);
+    expect(store.saveProjectProgress(input)).toEqual({ ...saved, projectName: '甲改名' });
+
+    const { store: target } = openStore();
+    createOperationsWorkspaceActions({ store: target, requireOwner() {} });
+    const records = await new WorkbenchRecoveryAdapter(store).listRecords(['projects']);
+    expect(records.filter(item => item.type === 'project:operating-progress').map(item => item.id).sort()).toEqual([a.id, b.id].sort());
+    const importer = new WorkbenchRecoveryAdapter(target);
+    const options = { mode: 'incremental', scopes: ['projects'], records, confirmed: true };
+    expect((await importer.applyRecords(options)).conflicts).toEqual([]);
+    expect(target.listProjectProgress()).toEqual(expect.arrayContaining(expected));
+    expect((await importer.applyRecords(options)).imported).toBe(0);
+    expect(target.listProjectProgress()).toHaveLength(3);
+  });
+
+  it('takes over unambiguous legacy progress once and preserves ambiguous legacy records for recovery', () => {
+    const { store } = openStore();
+    const a = store.saveCard({ title: '旧甲卡', projectName: '原项目' });
+    const b = store.saveCard({ title: '旧乙卡', projectName: '重名' });
+    store.saveCard({ title: '另一张重名卡', projectName: '重名' });
+    const legacy = store.saveProjectProgress(record('原项目', { statusReason: '旧阻塞', businessStatus: 'blocked' }));
+    store.saveProjectProgress(record('重名', { statusReason: '归属未知', businessStatus: 'paused' }));
+    // Seed registration rows created by the preceding candidate before stable progress existed.
+    store.db.exec(OPERATIONS_SCHEMA);
+    store.db.exec('DROP TABLE IF EXISTS workbench_operating_project_progress');
+    const register = store.db.prepare('INSERT INTO workbench_operating_projects VALUES(?,?,1,?,?)');
+    for (const card of [a, b]) register.run(card.id, 'general', card.createdAt, card.updatedAt);
+    createOperationsWorkspaceActions({ store, requireOwner() {} });
+    store.saveCard({ ...a, projectName: '原项目改名' });
+    expect(store.listProjectProgress()).toEqual(expect.arrayContaining([
+      { ...legacy, projectCardId: a.id, projectName: '原项目改名' },
+      expect.objectContaining({ projectName: '重名', statusReason: '归属未知' }),
+    ]));
+    expect(store.listProjectProgress().some(item => item.projectCardId === b.id)).toBe(false);
+    expect(store.db.prepare('SELECT 1 FROM workbench_project_progress WHERE project_name=?').get('原项目')).toBeUndefined();
+    createOperationsWorkspaceActions({ store, requireOwner() {} });
+    expect(store.listProjectProgress()).toHaveLength(2);
+  });
   it('migrates an existing database without changing cards or handoffs, and persists/clears explicit progress', async () => {
     const { store, stateDir } = openStore();
     const card = store.saveCard({ title: '内容卡', projectName: '内容项目' });

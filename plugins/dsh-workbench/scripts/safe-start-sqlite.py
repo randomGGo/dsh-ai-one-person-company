@@ -37,6 +37,7 @@ OPERATIONS_STORAGE_TABLES = {
     "workbench_operating_capability_history",
     "workbench_operating_preferences",
     "workbench_operating_projects",
+    "workbench_operating_project_progress",
     "workbench_operating_source_attention",
     "workbench_operating_team",
     "workbench_project_douyin_accounts",

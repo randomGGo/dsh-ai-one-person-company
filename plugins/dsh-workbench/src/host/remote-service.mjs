@@ -342,9 +342,11 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       }
       const osActionProposals = this.store.listOsActionProposals().filter(item => visibleTaskIds.has(item.sourceHandoffId)
         && (!item.childHandoffId || visibleTaskIds.has(item.childHandoffId)));
+      const cards = this.store.listCards();
+      const registeredProjects = new Set(this.store.listRegisteredOperatingProjectCardIds?.());
       const workspace = {
         taskArchiveCapability: !bridge && taskArchiveAvailable(this.store.db),
-        cards: this.store.listCards(), ...this.store.getWorkspaceOrganization(includeCatalog),
+        cards, ...this.store.getWorkspaceOrganization(includeCatalog),
         handoffs,
         ...(overviewHandoffsRevision ? { overviewHandoffsRevision } : {}),
         ...(detailCardId !== undefined ? { detailCardId } : {}),
@@ -358,6 +360,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         unassignedTargets,
         executionSettings: this.store.getExecutionSettings(),
         projectProgress: this.store.listProjectProgress(),
+        registeredProjectCardIds: cards.filter(card => registeredProjects.has(card.id)).map(card => card.id),
         // Recheck at the ordinary read point if either SQLite connection wrote during assembly.
         reviewRequests: visibleReviews(earlyReviews && this.workspaceDatabaseVersion() === databaseVersion
           ? earlyReviews : this.store.listReviewRequests(reviewOptions)),

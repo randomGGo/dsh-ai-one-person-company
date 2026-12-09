@@ -10,7 +10,7 @@ import { validAgentTemplateSource } from '../../shared/agent-profile.mjs';
 import { applyOperatingObservationRecord, operatingObservationRecordIdentity, readOperatingObservationRecords } from './operating-recovery-observations.mjs';
 
 const SCOPE_TYPES = Object.freeze({
-  projects: ['project:card', 'project:progress', 'project:link', 'project:metric', 'project:operating-project', 'project:capability', 'project:github-binding', 'project:douyin-setting', 'project:douyin-account', 'project:team-member', 'project:github-release', 'project:github-observation', 'project:douyin-binding', 'project:douyin-snapshot'],
+  projects: ['project:card', 'project:progress', 'project:link', 'project:metric', 'project:operating-project', 'project:operating-progress', 'project:capability', 'project:github-binding', 'project:douyin-setting', 'project:douyin-account', 'project:team-member', 'project:github-release', 'project:github-observation', 'project:douyin-binding', 'project:douyin-snapshot'],
   tasks: ['task:pending-checkpoint', 'task:recovery-evidence', 'task:github-upgrade', 'task:draft-target'],
   preferences: ['preference:attention-visibility', 'preference:setting'],
   agents: ['agent:position', 'agent:skill', 'agent:profile', 'agent:model-selection'],
@@ -295,7 +295,7 @@ function sourceEvidenceForHandoff(db, row) {
 function orderRecords(records) {
   const rank = new Map([
     ['project:card', 0], ['project:progress', 1], ['project:github-release', 2], ['project:link', 3], ['project:metric', 4],
-    ['project:operating-project', 5], ['project:capability', 6], ['project:github-binding', 7],
+    ['project:operating-project', 5], ['project:operating-progress', 6], ['project:capability', 6], ['project:github-binding', 7],
     ['project:douyin-setting', 7], ['project:douyin-account', 7], ['preference:attention-visibility', 7], ['preference:setting', 7],
     ['project:github-observation', 8], ['project:douyin-binding', 8], ['project:douyin-snapshot', 9],
     ['agent:position', 8], ['agent:skill', 9], ['agent:profile', 10], ['agent:instruction-draft', 11], ['project:team-member', 11],
@@ -345,7 +345,8 @@ function payloadIdentity(item) {
     case 'project:card': case 'project:metric': return value.id ?? null;
     case 'project:github-binding': return value.binding_id ?? null;
     case 'project:douyin-setting': return value.card_id ?? null;
-    case 'project:operating-project': return value.card_id ?? null;
+    case 'project:operating-project':
+    case 'project:operating-progress': return value.card_id ?? null;
     case 'project:progress': return value.project_name ?? null;
     case 'project:link': return tuple('card_id', 'related_card_id');
     case 'project:capability': return tuple('card_id', 'capability');
@@ -447,6 +448,8 @@ export class WorkbenchRecoveryAdapter {
         ['id', 'card_id', 'name', 'value', 'unit', 'period', 'source', 'source_label', 'updated_at'])));
       for (const row of readRows(db, 'workbench_operating_projects')) records.push(record('project:operating-project', row.card_id, row.updated_at,
         rowValue(row, ['card_id', 'preset', 'preset_version', 'created_at', 'updated_at'])));
+      for (const row of readRows(db, 'workbench_operating_project_progress')) records.push(record('project:operating-progress', row.card_id, row.updated_at,
+        rowValue(row, ['card_id', 'check_date', 'last_progress_date', 'last_progress_note', 'business_status', 'status_reason', 'updated_at'])));
       for (const row of readRows(db, 'workbench_operating_capabilities')) records.push(record('project:capability', json([row.card_id, row.capability]), row.updated_at ?? row.created_at,
         { ...rowValue(row, ['card_id', 'capability', 'version', 'created_at']), updated_at: row.updated_at ?? row.created_at }));
       for (const row of readRows(db, 'workbench_github_project_bindings')) records.push(record('project:github-binding', row.binding_id, row.updated_at, {
@@ -702,6 +705,7 @@ export class WorkbenchRecoveryAdapter {
               db.prepare('INSERT INTO workbench_card_links(card_id,related_card_id,created_at) VALUES(?,?,?) ON CONFLICT(card_id,related_card_id) DO NOTHING').run(item.value.card_id,item.value.related_card_id,item.value.created_at); break;
             case 'project:metric': insertOrUpdate(db, 'workbench_metrics', item.value, 'id', ['id','card_id','name','value','unit','period','source','source_label','updated_at']); break;
             case 'project:operating-project': insertOrUpdate(db, 'workbench_operating_projects', item.value, 'card_id', ['card_id','preset','preset_version','created_at','updated_at']); break;
+            case 'project:operating-progress': insertOrUpdate(db, 'workbench_operating_project_progress', item.value, 'card_id', ['card_id','check_date','last_progress_date','last_progress_note','business_status','status_reason','updated_at']); break;
             case 'project:capability': {
               const { capability, version } = item.value;
               if (!Number.isInteger(version) || !Object.hasOwn(CAPABILITY_VERSIONS, capability)

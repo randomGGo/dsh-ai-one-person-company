@@ -25,7 +25,7 @@ import { normalizeTopicCandidateKey, prepareTopicExploration, publicTopicSources
 import { executionPermissionScopeSignature, isUnstartedHandoffExecution, prepareExecutionPermissionScope } from '../shared/execution-permissions.mjs';
 import { createBlockedModelTrial, modelTrialSignature, modelTrialRequestPayload, prepareModelTrial, MODEL_TRIAL_PROMPT, MODEL_TRIAL_PROMPT_ID, MODEL_TRIAL_ROUTE_ASSURANCE } from '../shared/model-trial.mjs';
 import { normalizeLongTermModelContractDraft, longTermModelContractFingerprintPayload, LONG_TERM_MODEL_CONTRACT_DIGEST_VERSION } from '../shared/long-term-model-contract.mjs';
-import { mergeProjectProgress } from '../shared/project-progress.mjs';
+import { emptyProjectProgress, mergeProjectProgress, sameProjectProgress } from '../shared/project-progress.mjs';
 import { independentReviewPayload, verifyIndependentReviewSignature } from './review-verification.mjs';
 import { cachedReviewSummaryFor, clearReviewDigestCache, hasReviewRequestHistory, listReviewRequests,
   REVIEW_REQUEST_COLUMNS, REVIEW_REQUEST_HISTORY_DDL, reviewableResultFromRow, toReviewRequest } from './review-record.mjs';
@@ -109,6 +109,7 @@ function projectDate(value, field) {
 
 function toProjectProgress(row) {
   return {
+    ...(row.card_id ? { projectCardId: row.card_id } : {}),
     projectName: row.project_name,
     checkDate: row.check_date,
     lastProgressDate: row.last_progress_date,
@@ -946,10 +947,22 @@ export class WorkbenchStore {
       WHERE project_name IS NOT NULL AND deleted_at IS NULL AND archived_at IS NULL ORDER BY project_name`).all().map((row) => row.name);
   }
 
+  listRegisteredOperatingProjectCardIds() {
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='workbench_operating_projects' AND type='table'").get()) return [];
+    return this.db.prepare('SELECT card_id FROM workbench_operating_projects').all().map(row => row.card_id);
+  }
+
   listProjectProgress() {
-    return this.db.prepare(`SELECT progress.* FROM workbench_project_progress progress
-      WHERE EXISTS (SELECT 1 FROM workbench_cards card WHERE card.project_name=progress.project_name AND card.deleted_at IS NULL AND card.archived_at IS NULL)
-      ORDER BY progress.project_name COLLATE BINARY`).all().map(toProjectProgress);
+    const registeredIds = JSON.stringify(this.listRegisteredOperatingProjectCardIds());
+    const legacy = this.db.prepare(`SELECT progress.* FROM workbench_project_progress progress
+      WHERE EXISTS (SELECT 1 FROM workbench_cards card WHERE card.project_name=progress.project_name
+        AND card.deleted_at IS NULL AND card.archived_at IS NULL AND card.id NOT IN (SELECT value FROM json_each(?)))
+      ORDER BY progress.project_name COLLATE BINARY`).all(registeredIds);
+    const operating = registeredIds === '[]' ? [] : this.db.prepare(`SELECT progress.*,card.project_name
+      FROM workbench_operating_project_progress progress JOIN workbench_cards card ON card.id=progress.card_id
+      WHERE card.deleted_at IS NULL AND card.archived_at IS NULL AND card.project_name IS NOT NULL
+      ORDER BY card.project_name COLLATE BINARY,card.id`).all();
+    return [...legacy, ...operating].map(toProjectProgress);
   }
 
   listTopicCandidates({ includeHandoffId = false } = {}) {
@@ -1738,24 +1751,34 @@ export class WorkbenchStore {
 
   saveProjectProgress(input) {
     if (!input || typeof input.projectName !== 'string' || !input.projectName.trim() || input.projectName.length > 120) throw new Error('invalid-project-name');
-    const { projectName } = input;
+    const { projectCardId } = input;
+    if (projectCardId !== undefined && (typeof projectCardId !== 'string' || !projectCardId || projectCardId.length > 80)) throw new Error('project-not-found');
     const checkDate = projectDate(input.checkDate, 'check-date');
     const lastProgressDate = projectDate(input.lastProgressDate, 'last-progress-date');
     if (!['normal', 'paused', 'blocked', 'waiting_input'].includes(input.businessStatus)) throw new Error('invalid-business-status');
     const desired = { checkDate, lastProgressDate, lastProgressNote: lastProgressDate ? (typeof input.lastProgressNote === 'string' ? input.lastProgressNote.trim().slice(0, 240) : '') : '', businessStatus: input.businessStatus, statusReason: input.businessStatus !== 'normal' && typeof input.statusReason === 'string' ? input.statusReason.trim().slice(0, 400) : '' };
     const at = new Date().toISOString();
     return this.transaction(() => {
-      if (!this.db.prepare('SELECT 1 FROM workbench_cards WHERE project_name=? AND deleted_at IS NULL AND archived_at IS NULL LIMIT 1').get(projectName)) throw new Error('project-not-found');
-      let values = desired;
-      if (input.baseline) {
-        const row = this.db.prepare('SELECT * FROM workbench_project_progress WHERE project_name=?').get(projectName);
-        const current = row ? toProjectProgress(row) : { projectName, checkDate: null, lastProgressDate: null, lastProgressNote: '', businessStatus: 'normal', statusReason: '' };
-        values = mergeProjectProgress(input.baseline, current, desired);
-        if (row && ['checkDate', 'lastProgressDate', 'lastProgressNote', 'businessStatus', 'statusReason'].every((field) => values[field] === current[field])) return toProjectProgress(row);
-      }
-      this.db.prepare('INSERT INTO workbench_project_progress (project_name, check_date, last_progress_date, last_progress_note, business_status, status_reason, updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(project_name) DO UPDATE SET check_date=excluded.check_date, last_progress_date=excluded.last_progress_date, last_progress_note=excluded.last_progress_note, business_status=excluded.business_status, status_reason=excluded.status_reason, updated_at=excluded.updated_at')
-        .run(projectName, values.checkDate, values.lastProgressDate, values.lastProgressNote, values.businessStatus, values.statusReason, at);
-      return toProjectProgress(this.db.prepare('SELECT * FROM workbench_project_progress WHERE project_name=?').get(projectName));
+      const registeredIds = this.listRegisteredOperatingProjectCardIds();
+      const project = projectCardId
+        ? registeredIds.includes(projectCardId) && this.db.prepare(`SELECT project_name FROM workbench_cards
+          WHERE id=? AND project_name IS NOT NULL AND deleted_at IS NULL AND archived_at IS NULL`).get(projectCardId)
+        : this.db.prepare(`SELECT project_name FROM workbench_cards WHERE project_name=? AND deleted_at IS NULL AND archived_at IS NULL
+          AND id NOT IN (SELECT value FROM json_each(?)) LIMIT 1`).get(input.projectName, JSON.stringify(registeredIds));
+      if (!project) throw new Error('project-not-found');
+      const projectName = project.project_name;
+      const table = projectCardId ? 'workbench_operating_project_progress' : 'workbench_project_progress';
+      const key = projectCardId ? 'card_id' : 'project_name';
+      const id = projectCardId ?? projectName;
+      const row = this.db.prepare(`SELECT * FROM ${table} WHERE ${key}=?`).get(id);
+      const current = row ? toProjectProgress({ ...row, project_name: projectName }) : emptyProjectProgress(projectName, projectCardId);
+      const values = input.baseline ? mergeProjectProgress(input.baseline, current, desired) : { ...current, ...desired };
+      if (row && sameProjectProgress(current, values)) return current;
+      this.db.prepare(`INSERT INTO ${table} (${key},check_date,last_progress_date,last_progress_note,business_status,status_reason,updated_at)
+        VALUES (?,?,?,?,?,?,?) ON CONFLICT(${key}) DO UPDATE SET check_date=excluded.check_date,last_progress_date=excluded.last_progress_date,
+        last_progress_note=excluded.last_progress_note,business_status=excluded.business_status,status_reason=excluded.status_reason,updated_at=excluded.updated_at`)
+        .run(id, values.checkDate, values.lastProgressDate, values.lastProgressNote, values.businessStatus, values.statusReason, at);
+      return { ...values, updatedAt: at };
     });
   }
   listAgents(agents = this.org.listAgents()) {

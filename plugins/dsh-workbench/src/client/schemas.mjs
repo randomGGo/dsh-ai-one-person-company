@@ -55,6 +55,7 @@ const projectProgressBaseline = () => z.strictObject({
   statusReason: z.string().max(400),
 });
 export const projectProgressInput = () => z.strictObject({
+  projectCardId: id().optional(),
   projectName: z.string().min(1).max(120),
   checkDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
   lastProgressDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),

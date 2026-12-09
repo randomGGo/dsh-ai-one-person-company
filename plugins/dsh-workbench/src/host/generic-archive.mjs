@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { validPersonalArchiveInput } from '../shared/personal-archive.mjs';
-import { PROJECT_BUSINESS_STATUS_LABELS } from '../shared/project-progress.mjs';
+import { PROJECT_BUSINESS_STATUS_LABELS, projectProgressKey } from '../shared/project-progress.mjs';
 import { activeWorkflowStepLabel } from '../shared/workflow-activity.mjs';
 import { savedGoalNextStep } from '../shared/saved-goal.mjs';
 
@@ -65,10 +65,20 @@ function readPreference(markdown) {
   return value === '尚未保存长期偏好。只有用户明确点击保存后才会写入此处。' ? '' : value;
 }
 
-function markdownFiles({ handoffs, cards, agents, progress, usage, unassigned, preference, now,
+function markdownFiles({ handoffs, cards, agents, progress, registeredProjectCards, usage, unassigned, preference, now,
   pendingDeliveries, deliverySummaries, completedWorkflows, activeSteps, reviewRequests }) {
   const files = new Map();
   const cardsById = new Map(cards.map(card => [card.id, card]));
+  const projectsByCard = new Map();
+  const projectGroups = new Map();
+  for (const card of cards) {
+    const { projectName } = card;
+    if (!text(projectName)) continue;
+    const projectCardId = registeredProjectCards.has(card.id) ? card.id : null;
+    const key = projectProgressKey({ projectName, projectCardId });
+    projectsByCard.set(card.id, key);
+    if (!projectGroups.has(key)) projectGroups.set(key, { key, projectName, projectCardId, fileName: projectCardId ? `project-card-${idName(projectCardId)}` : idName(projectName) });
+  }
   const agentsById = new Map(agents.map(agent => [agent.id, agent]));
   const deliveriesByTask = new Map(deliverySummaries.map(item => [item.handoffId, item]));
   const pendingByTask = new Set(pendingDeliveries.map(item => item.handoffId));
@@ -94,8 +104,11 @@ function markdownFiles({ handoffs, cards, agents, progress, usage, unassigned, p
   };
   files.set('README.md', '# 通用协作档案\n\n本机工作台自动维护的协作副本。它与已绑定档案分开保存，可随时回看。\n\n- [待安排的目标](00-入口/04-待归属目标.md)\n- [任务索引](00-入口/02-任务索引.md)\n- [项目索引](00-入口/03-项目索引.md)\n- [使用习惯观察](01-个人档案/03-使用习惯观察.md)\n- [已确认的协作偏好](01-个人档案/02-AI协作偏好.md)\n');
   files.set(TASK_INDEX_FILE, `# 工作台任务索引\n\n${handoffs.length ? handoffs.map(taskLine).join('\n') : '暂无已保存任务。'}\n`);
-  const projects = [...new Set(cards.map((card) => text(card.projectName)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  files.set(PROJECT_INDEX_FILE, `# 工作台项目索引\n\n${projects.length ? projects.map((name) => `- [${escapeLinkLabel(escapeCell(name))}](../02-项目档案/${idName(name)}.md)`).join('\n') : '暂无已纳管项目。'}\n`);
+  const projects = [...projectGroups.values()].sort((a, b) => a.projectName.localeCompare(b.projectName) || a.key.localeCompare(b.key));
+  files.set(PROJECT_INDEX_FILE, `# 工作台项目索引\n\n${projects.length ? projects.map(project => {
+    const id = project.projectCardId ? ` · 编号 ${escapeCell(project.projectCardId)}` : '';
+    return `- [${escapeLinkLabel(escapeCell(project.projectName))}](../02-项目档案/${project.fileName}.md)${id}`;
+  }).join('\n') : '暂无已纳管项目。'}\n`);
   files.set('00-入口/04-待归属目标.md', `# 待安排的目标\n\n${pendingTargets.length ? pendingTargets.map(pendingTargetLine).join('\n') : '目前没有待安排的目标。'}\n`);
   const usageCounts = { manual: 0, ceo: 0 };
   const countedHandoffs = new Set();
@@ -117,14 +130,15 @@ function markdownFiles({ handoffs, cards, agents, progress, usage, unassigned, p
     const taskSummary = summary(handoff.goal);
     files.set(rel, `# 任务 ${taskArchiveTitle(handoff)}\n\n- 任务编号：${escapeCell(handoff.id)}\n- 项目：${card?.projectName ? escapeCell(card.projectName) : '未归属 / 【待确认】'}\n- 创建时间：${escapeCell(handoff.createdAt) || '【待确认】'}\n- 任务状态：${taskStatus(handoff)}\n${acceptance}${lookup}- 状态来源：工作台任务与验收记录\n\n## 任务目标摘要\n\n${taskSummary || '【待确认】工作台未提供任务目标。'}\n`);
   }
-  const progressByProject = new Map(progress.map((item) => [item.projectName, item]));
-  for (const projectName of projects) {
-    const belongsToProject = (item) => text(cardsById.get(item.cardId)?.projectName) === projectName;
+  const progressByProject = new Map(progress.map(item => [projectProgressKey(item), item]));
+  for (const { key, projectName, projectCardId, fileName } of projects) {
+    const belongsToProject = item => projectsByCard.get(item.cardId) === key;
     const relatedHandoffs = handoffs.filter(belongsToProject);
     const relatedTargets = pendingTargets.filter(belongsToProject);
-    const saved = progressByProject.get(projectName);
-    const rel = `02-项目档案/${idName(projectName)}.md`;
-    files.set(rel, `# 项目 ${escapeCell(projectName)}\n\n来源：工作台中当前纳管的项目卡片。\n\n## 已保存进展\n\n${saved ? [
+    const saved = progressByProject.get(key);
+    const rel = `02-项目档案/${fileName}.md`;
+    const identity = projectCardId ? `- 项目编号：${escapeCell(projectCardId)}\n\n` : '';
+    files.set(rel, `# 项目 ${escapeCell(projectName)}\n\n${identity}来源：工作台中当前纳管的项目卡片。\n\n## 已保存进展\n\n${saved ? [
       `- 业务状态：${PROJECT_BUSINESS_STATUS_LABELS[saved.businessStatus] ?? '待核对'}`,
       saved.lastProgressDate ? `- 最近进展日期：${escapeCell(saved.lastProgressDate)}` : '',
     ].filter(Boolean).join('\n') : '【待确认】工作台尚无已保存的项目进展。'}\n\n## 关联任务\n\n${relatedHandoffs.length ? relatedHandoffs.map(taskLine).join('\n') : '暂无关联任务。'}\n${relatedTargets.length ? `\n## 待安排的目标\n\n${relatedTargets.map(pendingTargetLine).join('\n')}\n` : ''}`);
@@ -259,7 +273,8 @@ export function createGenericArchive({ store, stateDir, archiveWorkspace, goalWo
     ]);
     const ids = new Set(handoffs.map((item) => item.id));
     const validUsage = usage.filter((item) => ids.has(item.handoffId));
-    const generated = markdownFiles({ handoffs, cards, agents, progress, usage: validUsage, unassigned, preference: '', now: now(),
+    const registeredProjectCards = new Set(store.listRegisteredOperatingProjectCardIds?.() ?? []);
+    const generated = markdownFiles({ handoffs, cards, agents, progress, registeredProjectCards, usage: validUsage, unassigned, preference: '', now: now(),
       pendingDeliveries: goalWorkflow?.listPendingDeliveryAcceptances?.(handoffs) ?? [],
       deliverySummaries: goalWorkflow?.listCompletedDeliverySummaries?.(handoffs) ?? [],
       completedWorkflows: goalWorkflow?.listCompletedWorkflowHandoffIds?.(handoffs) ?? [],
