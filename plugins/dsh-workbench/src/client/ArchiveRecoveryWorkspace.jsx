@@ -6,7 +6,11 @@ const labels = {
   agents: 'Agent 与岗位配置', 'agent-instructions': 'Agent 指令草稿与自定义模板', 'archive-references': '档案与成果引用',
 };
 
+const reviewStageLabels = { pending_review: '待独立复核', pending_user: '待本人签收', accepted: '已签收', rejected: '已退回', returned: '复核退回' };
+
 const errors = {
+  'recovery-task-file-preview-unavailable': '此成果不能完整预览，请按文件引用在本机核对。',
+  'recovery-task-file-changed': '成果文件内容已变化，请重新核对档案。',
   'archive-recovery-manifest-changed': '清单已有变化，请重新读取后再操作。',
   'archive-recovery-binding-changed': '档案绑定已变化，请重新打开设置。',
   'recovery-task-evidence-changed': '来源证据或引用摘要已有变化，请重新打开任务详情。',
@@ -34,6 +38,7 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
   const [conflictPreview, setConflictPreview] = useState(null);
   const [evidence, setEvidence] = useState(null);
   const [taskEvidenceDetail, setTaskEvidenceDetail] = useState(null);
+  const [evidenceFile, setEvidenceFile] = useState(null);
   const [taskReviewReason, setTaskReviewReason] = useState('');
   const [taskReviewConfirmed, setTaskReviewConfirmed] = useState(false);
   const [sourceStoppedConfirmed, setSourceStoppedConfirmed] = useState(false);
@@ -71,10 +76,39 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
   const input = { bindingId, scopes, fingerprint: state?.manifest?.fingerprint ?? null };
   const localReview = taskEvidenceDetail?.localReview;
   const sourceReviewStatus = taskEvidenceDetail?.sourceEvidence?.review?.status;
+  const sourceReviewStage = reviewStageLabels[sourceReviewStatus];
   const waitingOwnerSignoff = localReview?.reviewDecision?.status === 'passed' && !localReview?.ownerDecision;
   const localReviewClosed = Boolean(localReview?.ownerDecision || localReview?.reviewDecision?.status === 'returned');
   const canOpenReview = sourceReviewStatus === 'pending_review' && !localReview?.reviewDecision;
   const canOpenOwnerSignoff = (sourceReviewStatus === 'pending_user' && !localReview?.ownerDecision) || waitingOwnerSignoff;
+
+  const openEvidenceTask = item => run(async () => {
+    setTaskReviewReason('');
+    setTaskReviewConfirmed(false);
+    setSourceStoppedConfirmed(false);
+    setEvidenceFile(null);
+    setTaskEvidenceDetail(null);
+    setTaskEvidenceDetail(await adapter.readArchiveRecoveryEvidenceTask({ bindingId, taskId: item.id,
+      sourceBindingId: item.sourceBindingId, sourceManifestDigest: item.sourceManifestDigest }));
+  });
+
+  const previewEvidenceFile = file => run(async () => {
+    setEvidenceFile(null);
+    const preview = await adapter.previewArchiveEntry(file.path, bindingId);
+    if (preview?.truncated !== false || typeof preview.text !== 'string' || typeof preview.contentSha256 !== 'string') {
+      throw new Error('recovery-task-file-preview-unavailable');
+    }
+    if (preview.contentSha256 !== file.digest) {
+      setTaskReviewConfirmed(false);
+      setSourceStoppedConfirmed(false);
+      setTaskEvidenceDetail(detail => ({ ...detail, evidenceReady: false, continuationReady: false,
+        continuationBlockers: ['来源成果引用无法在当前绑定档案中核实'],
+        referenceChecks: detail.referenceChecks.map(reference => reference.path === file.path
+          ? { ...reference, verified: false } : reference) }));
+      throw new Error('recovery-task-file-changed');
+    }
+    setEvidenceFile({ path: file.path, text: preview.text });
+  });
 
   return <details className="archive-recovery" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>工作台备份与恢复</summary>
@@ -162,10 +196,9 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
       <p>以下内容不会进入执行队列，也不会修改 Agent 当前配置。</p>
       {evidence.tasks.length > 0 && <details open><summary>普通任务摘要（{evidence.tasks.length}）</summary><ul>
         {evidence.tasks.map(item => <li key={`${item.sourceBindingId}:${item.sourceManifestDigest}:${item.id}`}>
-          <b>{item.goal}</b><p>档案来源任务编号 <input aria-label="原任务编号" readOnly value={item.id} onClick={event => event.currentTarget.select()} /> · 来源状态 {item.sourceStatus === 'pending' ? '待启动' : item.sourceEvidence?.sourceState?.status ?? item.sourceStatus} · {item.reason}</p>
+          <b>{item.goal}</b><p>档案来源任务编号 <input aria-label="原任务编号" readOnly value={item.id} onClick={event => event.currentTarget.select()} /> · 来源状态 {reviewStageLabels[item.sourceEvidence?.review?.status] ?? (item.sourceStatus === 'pending' ? '待启动' : item.sourceEvidence?.sourceState?.status ?? item.sourceStatus)} · {item.reason}</p>
           <button className="button" type="button" disabled={busy || typeof adapter.readArchiveRecoveryEvidenceTask !== 'function'}
-            onClick={() => run(async () => { setSourceStoppedConfirmed(false); setTaskEvidenceDetail(await adapter.readArchiveRecoveryEvidenceTask({ bindingId, taskId: item.id,
-              sourceBindingId: item.sourceBindingId, sourceManifestDigest: item.sourceManifestDigest })); })}>
+            onClick={() => openEvidenceTask(item)}>
             按原任务编号回查</button>
         </li>)}
       </ul></details>}
@@ -174,7 +207,7 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
         <p role="note">以下内容来自恢复档案，未经本机核验；来源签收、成果和文件记录都不构成本机签收或执行授权。本机恢复回执只记录证据复核，不创建任务、不排队执行，也不恢复旧 Session 或权限。</p>
         <p>来源任务编号 <code>{taskEvidenceDetail.id}</code> · 原状态 {taskEvidenceDetail.sourceStatus === 'pending' ? '待启动' : taskEvidenceDetail.sourceStatus} · 创建时间 {taskEvidenceDetail.createdAt || '未记录'}</p>
         <p>{taskEvidenceDetail.reason}</p>
-        {taskEvidenceDetail.sourceStatus !== 'pending' && taskEvidenceDetail.sourceEvidence?.sourceState?.kind && <p>任务类型 {taskEvidenceDetail.sourceEvidence.sourceState.kind} · 来源阶段 {taskEvidenceDetail.sourceEvidence.sourceState.status ?? '未知'}</p>}
+        {taskEvidenceDetail.sourceStatus !== 'pending' && !sourceReviewStage && taskEvidenceDetail.sourceEvidence?.sourceState?.kind && <p>任务类型 {taskEvidenceDetail.sourceEvidence.sourceState.kind} · 来源阶段 {taskEvidenceDetail.sourceEvidence.sourceState.status ?? '未知'}</p>}
         {taskEvidenceDetail.sourceEvidence?.checkpoint?.stage && <><h5>来源进度检查点</h5>
           <p>阶段：{taskEvidenceDetail.sourceEvidence.checkpoint.stage}</p>
           {taskEvidenceDetail.sourceEvidence.checkpoint.progress && <p>进展：{taskEvidenceDetail.sourceEvidence.checkpoint.progress}</p>}
@@ -186,16 +219,27 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
         {taskEvidenceDetail.sourceEvidence?.execution?.result?.metrics?.length > 0 && <><h5>来源成果数据</h5>
           <pre className="operation-import-record">{JSON.stringify(taskEvidenceDetail.sourceEvidence.execution.result.metrics, null, 2)}</pre></>}
         {taskEvidenceDetail.sourceEvidence?.review?.status && <><h5>来源审核记录（待本机核证）</h5>
-          <p>来源状态 {taskEvidenceDetail.sourceEvidence.review.status} · 风险级别 {taskEvidenceDetail.sourceEvidence.review.risk ?? '未记录'} · 时间 {taskEvidenceDetail.sourceEvidence.review.decidedAt ?? '未记录'}</p>
+          <p>来源状态 {sourceReviewStage ?? taskEvidenceDetail.sourceEvidence.review.status} · 风险级别 {taskEvidenceDetail.sourceEvidence.review.risk ?? '未记录'} · 时间 {taskEvidenceDetail.sourceEvidence.review.decidedAt ?? '未记录'}</p>
           {taskEvidenceDetail.sourceEvidence.review.resultSummary && <p>验收摘要：{taskEvidenceDetail.sourceEvidence.review.resultSummary}</p>}
           {taskEvidenceDetail.sourceEvidence.review.rationale && <p>依据：{taskEvidenceDetail.sourceEvidence.review.rationale}</p>}
           {taskEvidenceDetail.sourceEvidence.review.reason && <p>结论说明：{taskEvidenceDetail.sourceEvidence.review.reason}</p>}
         </>}
-        {taskEvidenceDetail.sourceEvidence?.deliverables?.length > 0 && <><h5>成果文件引用（相对路径，仅供核对）</h5><ul>
-          {taskEvidenceDetail.sourceEvidence.deliverables.map(file => <li key={`${file.path}:${file.digest}`}><code>{file.path}</code> · 来源状态 {file.status} · SHA-256 {file.digest}
-            · 当前档案核验 {taskEvidenceDetail.referenceChecks?.find(item => item.path === file.path)?.verified ? '匹配' : '未匹配'}</li>)}
+        {taskEvidenceDetail.sourceEvidence?.deliverables?.length > 0 && <><h5>成果文件引用</h5><ul>
+          {taskEvidenceDetail.sourceEvidence.deliverables.map(file => {
+            const verified = taskEvidenceDetail.referenceChecks?.some(item => item.path === file.path && item.digest === file.digest && item.verified);
+            const previewable = verified && /\.(md|txt|text|csv|tsv)$/i.test(file.path) && typeof adapter.previewArchiveEntry === 'function';
+            return <li key={`${file.path}:${file.digest}`}>
+              <code>{file.path}</code> · 来源状态 {file.status} · SHA-256 {file.digest} · 当前档案核验 {verified ? '匹配' : '未匹配'}
+              {previewable && <button className="text-link" type="button" disabled={busy}
+                aria-label={`预览已核验成果 ${file.path.split(/[\\/]/u).at(-1)}`}
+                onClick={() => previewEvidenceFile(file)}>预览成果</button>}
+            </li>;
+          })}
         </ul></>}
-        <section aria-label="恢复原任务手动续作">
+        {evidenceFile && <section aria-label="已核验成果预览"><h5>{evidenceFile.path}</h5>
+          <div className="archive-text-preview"><pre tabIndex={0}>{evidenceFile.text}</pre></div>
+        </section>}
+        {!sourceReviewStage && <section aria-label="恢复原任务手动续作">
           <h5>按原任务编号恢复手动续作</h5>
           <p>这只会在本机建立待启动任务，不会排队、授权或执行。{taskEvidenceDetail.sourceEvidence?.operatingVideo === true
             ? '之后请在原任务中重新选择本机素材和输出目录，并由 Owner 确认后手动生成成片。'
@@ -221,7 +265,7 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
                 }
               });
             }}>恢复为原编号待启动任务</button>
-        </section>
+        </section>}
         {localReview?.reviewDecision && <p role="status">本机恢复复核回执：{localReview.reviewDecision.status === 'passed' ? '复核通过，待 Owner 签收' : '复核退回'} · {localReview.reviewDecision.decidedAt} · {localReview.reviewDecision.reason}</p>}
         {localReview?.ownerDecision && <p role="status">本机 Owner 决定：{localReview.ownerDecision.status === 'accepted' ? '确认来源证据' : '退回待核对'} · {localReview.ownerDecision.decidedAt} · {localReview.ownerDecision.reason}</p>}
         {taskEvidenceDetail.importedHistory?.length > 0 && <details><summary>档案中的历史恢复回执（只读来源记录）</summary><ul>
