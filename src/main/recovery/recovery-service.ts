@@ -287,11 +287,13 @@ export class RecoveryService {
     expectedDigest?: string | null;
     verifyBinding?: () => Promise<boolean>;
     attachments?: unknown;
+    pendingConflicts?: unknown;
   } = {}): Promise<RecoveryManifest> {
     const selected = validateScopes(scopes);
     const records = await this.adapter.listRecords(selected);
     const manifest = createManifest({ archiveId, coverage: selected, records });
     if (options.attachments !== undefined) manifest.attachments = options.attachments;
+    if (options.pendingConflicts !== undefined) manifest.pendingConflicts = options.pendingConflicts;
     await writeManifest(root, manifest, options);
     return manifest;
   }
@@ -315,7 +317,8 @@ export class RecoveryService {
     const evidenceRecords = scopedIncoming.filter(isTaskEvidence);
     const applied = await this.adapter.applyRecords({ mode, scopes: allowed, records: [...plan.importRecords, ...evidenceRecords], expectedLocal: local,
       confirmed, archiveBindingConfirmed: confirmed, archiveBindingId: options.archiveBindingId, sourceManifestDigest: snapshot.digest,
-      sourceArchiveId: manifest.archiveId.trim() && manifest.archiveId.length <= 150 ? manifest.archiveId : undefined });
+      sourceArchiveId: manifest.archiveId.trim() && manifest.archiveId.length <= 150 ? manifest.archiveId : undefined,
+      ...(manifest.pendingConflicts === undefined ? {} : { pendingConflicts: manifest.pendingConflicts }) });
     return { ...applied, keptLocal: applied.keptLocal + plan.keptLocal.length, conflicts: [...plan.conflicts, ...applied.conflicts], skipped: applied.skipped + plan.skipped };
   }
 }

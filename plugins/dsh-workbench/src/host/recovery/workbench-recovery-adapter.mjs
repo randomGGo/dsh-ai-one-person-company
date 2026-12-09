@@ -52,6 +52,23 @@ function hasCredentialSignal(value) {
   return false;
 }
 
+function portableRecoveryConflict(entry, scopes) {
+  const { record: candidate, sourceManifestDigest, reason } = entry ?? {};
+  if (!candidate || typeof sourceManifestDigest !== 'string' || !DIGEST.test(sourceManifestDigest)) return null;
+  const { type, id, updatedAt, value, relativePath } = candidate;
+  if (typeof id !== 'string' || !id || id.length > 500 || typeof updatedAt !== 'string'
+    || !scopes.some(scope => SCOPE_TYPES[scope]?.includes(type))
+    || ['task:pending-checkpoint', 'task:recovery-evidence', 'task:github-upgrade', 'agent:instruction-draft'].includes(type)
+    || (relativePath !== undefined && !safeRelativeReference(relativePath))) return null;
+  const record = { type, id, updatedAt, value, relativePath };
+  if (hasCredentialSignal(record)) return null;
+  const conflictId = sha256(stableJsonString(record));
+  if (entry.conflictId !== undefined && entry.conflictId !== conflictId) return null;
+  const explanation = typeof reason === 'string' && !hasCredentialSignal(reason) && reason.trim()
+    ? reason.slice(0, 500) : '本机记录已保留，需要核对传入版本';
+  return { conflictId, sourceManifestDigest, reason: explanation, record };
+}
+
 function safeRelativeReference(value) {
   return typeof value === 'string' && value.length <= 500 && value.length > 0
     && !value.startsWith('/') && !value.startsWith('\\') && !/^[a-z]:/i.test(value)
@@ -666,13 +683,15 @@ export class WorkbenchRecoveryAdapter {
 
   async listRecords(scopes) { return this.listRecordsSync(scopes); }
 
-  async applyRecords({ mode, scopes, records, expectedLocal = [], confirmed, archiveBindingConfirmed = false, archiveBindingId = null, sourceManifestDigest = null, sourceArchiveId = null }) {
+  async applyRecords({ mode, scopes, records, expectedLocal = [], confirmed, archiveBindingConfirmed = false,
+    archiveBindingId = null, sourceManifestDigest = null, sourceArchiveId = null, pendingConflicts }) {
     if (mode === 'overwrite' && confirmed !== true) throw new Error('recovery-overwrite-confirmation-required');
     const selected = new Set(scopes);
     const imported = [];
     const conflicts = [];
     let skipped = 0;
     let keptLocal = 0;
+    let restoredConflictEvidence = 0;
     const { db } = this.store;
     const ordered = orderRecords(records);
     conflicts.push(...ordered.rejected);
@@ -686,6 +705,11 @@ export class WorkbenchRecoveryAdapter {
     const actualByKey = new Map(this.listRecordsSync(scopes).map((item) => [`${item.type}\0${item.id}`, item]));
     const archiveItems = ordered.safe.filter((item) => item.type === 'archive:card-link');
     this.store.transaction(() => {
+      if (confirmed === true && archiveBindingConfirmed === true && typeof archiveBindingId === 'string'
+        && archiveBindingId && DIGEST.test(sourceManifestDigest ?? '') && Array.isArray(pendingConflicts)) {
+        restoredConflictEvidence = this.saveRecoveryConflicts(archiveBindingId, scopes, pendingConflicts)
+          .filter(item => item?.inserted).length;
+      }
       const transactionalLocalByKey = new Map(this.listRecordsSync(scopes).map((item) => [`${item.type}\0${item.id}`, item]));
       for (const item of ordered.safe.filter((record) => record.type !== 'archive:card-link')) {
         const scope = Object.keys(SCOPE_TYPES).find((key) => SCOPE_TYPES[key].includes(item.type));
@@ -900,7 +924,8 @@ export class WorkbenchRecoveryAdapter {
         conflicts.push({ ...item, reason: error instanceof Error ? error.message : '当前档案未能验证该相对路径' });
       }
     }
-    return { imported: imported.length, keptLocal, conflicts, skipped };
+    return { imported: imported.length, keptLocal, conflicts, skipped,
+      ...(restoredConflictEvidence ? { restoredConflictEvidence } : {}) };
   }
 
   importGithubUpgradeTask(db, { value, updatedAt }) {
@@ -1018,23 +1043,36 @@ export class WorkbenchRecoveryAdapter {
     return Number(inserted.changes) > 0;
   }
 
-  rememberRecoveryConflicts(bindingId, sourceManifestDigest, conflicts) {
+  saveRecoveryConflicts(bindingId, scopes, entries) {
     const insert = this.store.db.prepare(`INSERT INTO workbench_archive_recovery_conflicts
       (binding_id,conflict_id,source_manifest_digest,type,record_id,updated_at,reason,record_json,imported_at)
       VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(binding_id,conflict_id) DO NOTHING`);
-    return this.store.transaction(() => conflicts.map(({ type, id, updatedAt, reason, value, relativePath }) => {
-      const summary = { type, id, updatedAt, reason };
-      if (['task:pending-checkpoint', 'task:recovery-evidence', 'task:github-upgrade', 'agent:instruction-draft'].includes(type)) return summary;
-      const incoming = { type, id, updatedAt, value, relativePath };
-      if (!Object.values(SCOPE_TYPES).some(types => types.includes(type)) || id.length > 500
-        || (relativePath !== undefined && !safeRelativeReference(relativePath)) || hasCredentialSignal(incoming)) return summary;
-      const recordJson = stableJsonString(incoming);
-      const conflictId = sha256(recordJson);
-      const explanation = typeof reason === 'string' && !hasCredentialSignal(reason) && reason.trim()
-        ? reason.slice(0, 500) : '本机记录已保留，需要核对传入版本';
-      insert.run(bindingId, conflictId, sourceManifestDigest, type, id, updatedAt, explanation, recordJson, new Date().toISOString());
-      return { ...summary, reason: explanation, conflictId };
+    return this.store.transaction(() => entries.map(item => {
+      const entry = portableRecoveryConflict(item, scopes);
+      if (!entry) return null;
+      const { conflictId, sourceManifestDigest, reason, record } = entry;
+      const saved = insert.run(bindingId, conflictId, sourceManifestDigest, record.type, record.id, record.updatedAt,
+        reason, stableJsonString(record), new Date().toISOString());
+      return { conflictId, reason, inserted: Number(saved.changes) === 1 };
     }));
+  }
+
+  rememberRecoveryConflicts(bindingId, sourceManifestDigest, conflicts) {
+    const saved = this.saveRecoveryConflicts(bindingId, Object.keys(SCOPE_TYPES),
+      conflicts.map(({ reason, ...record }) => ({ sourceManifestDigest, reason, record })));
+    return conflicts.map(({ type, id, updatedAt, reason }, index) => ({
+      type, id, updatedAt, reason: saved[index]?.reason ?? reason,
+      ...(saved[index] ? { conflictId: saved[index].conflictId } : {}),
+    }));
+  }
+
+  exportRecoveryConflicts(bindingId, scopes, previous) {
+    const stored = this.store.db.prepare(`SELECT conflict_id AS conflictId,source_manifest_digest AS sourceManifestDigest,
+      reason,record_json AS recordJson FROM workbench_archive_recovery_conflicts WHERE binding_id=? ORDER BY conflict_id`)
+      .all(bindingId).map(({ recordJson, ...entry }) => ({ ...entry, record: JSON.parse(recordJson) }));
+    const entries = [...(Array.isArray(previous) ? previous : []), ...stored]
+      .map(item => portableRecoveryConflict(item, scopes)).filter(Boolean);
+    return [...new Map(entries.map(item => [item.conflictId, item])).values()].sort((a, b) => a.conflictId.localeCompare(b.conflictId));
   }
 
   readSavedRecoveryConflict(bindingId, conflictId) {

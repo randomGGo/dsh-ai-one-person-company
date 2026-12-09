@@ -10,18 +10,21 @@ import { createDouyinObservationService } from '../src/host/douyin-observation.m
 import { createAgentTemplateService } from '../src/host/agent-template-service.mjs';
 import { WorkbenchRecoveryAdapter } from '../src/host/recovery/workbench-recovery-adapter.mjs';
 
-test('keeps an equal-time incoming project conflict after backup and workbench restart', async () => {
+test('carries a pending project conflict through rebackup, restart and a third workbench', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-recovery-conflict-'));
   const archive = path.join(root, 'archive');
   fs.mkdirSync(path.join(archive, '00-入口'), { recursive: true });
   const source = new WorkbenchStore(path.join(root, 'source'));
   let target = new WorkbenchStore(path.join(root, 'target'));
+  const third = new WorkbenchStore(path.join(root, 'third'));
+  const outsideScope = new WorkbenchStore(path.join(root, 'outside-scope'));
   const workspaceFor = (store, name) => createArchiveWorkspace({ store, stateDir: path.join(root, name), discoveryRoots: [] });
   const recoveryFor = (store, archiveWorkspace) => createArchiveRecoveryWorkspace({ store, archiveWorkspace, requireOwner() {}, autoUpdate: false });
   const sourceWorkspace = workspaceFor(source, 'source');
   const targetWorkspace = workspaceFor(target, 'target');
   const sourceRecovery = recoveryFor(source, sourceWorkspace);
   let targetRecovery = recoveryFor(target, targetWorkspace);
+  let thirdRecovery, outsideRecovery;
   try {
     const { bindingId: sourceId } = await sourceWorkspace.bindArchiveLocation(archive);
     const { bindingId } = await targetWorkspace.bindArchiveLocation(archive);
@@ -51,9 +54,46 @@ test('keeps an equal-time incoming project conflict after backup and workbench r
     expect(target.getCard(card.id).title).toBe('本机有效的合成项目');
     await expect(targetRecovery.actions.readArchiveRecoveryConflict({ bindingId: sourceId, conflictId: saved.conflicts[0].conflictId }))
       .rejects.toThrow('archive-recovery-binding-changed');
+
+    const migrated = path.join(root, 'migrated-archive');
+    fs.cpSync(archive, migrated, { recursive: true, errorOnExist: true });
+    const thirdWorkspace = workspaceFor(third, 'third');
+    const { bindingId: thirdId } = await thirdWorkspace.bindArchiveLocation(migrated);
+    thirdRecovery = recoveryFor(third, thirdWorkspace);
+    const thirdInput = { ...input, bindingId: thirdId, fingerprint: currentBackup.manifest.fingerprint };
+    const added = await thirdRecovery.actions.restoreArchiveRecovery(thirdInput);
+    expect(added.conflicts).toHaveLength(0);
+    expect(added.restoredConflictEvidence).toBe(1);
+    const thirdSaved = await thirdRecovery.actions.listArchiveRecoveryEvidence({ bindingId: thirdId });
+    expect(thirdSaved.conflicts).toEqual(saved.conflicts);
+    expect(await thirdRecovery.actions.readArchiveRecoveryConflict({ bindingId: thirdId, conflictId: saved.conflicts[0].conflictId }))
+      .toEqual(view);
+    expect(await thirdRecovery.actions.restoreArchiveRecovery(thirdInput)).toMatchObject({ imported: 0, conflicts: [] });
+    expect((await thirdRecovery.actions.listArchiveRecoveryEvidence({ bindingId: thirdId })).conflicts).toHaveLength(1);
+
+    const mixedBackup = await thirdRecovery.actions.backupArchiveRecovery({ bindingId: thirdId,
+      fingerprint: thirdInput.fingerprint, scopes: ['projects', 'preferences'] });
+    const otherWorkspace = workspaceFor(outsideScope, 'outside-scope');
+    const { bindingId: otherId } = await otherWorkspace.bindArchiveLocation(migrated);
+    outsideRecovery = recoveryFor(outsideScope, otherWorkspace);
+    await outsideRecovery.actions.restoreArchiveRecovery({ ...input, bindingId: otherId, scopes: ['preferences'],
+      fingerprint: mixedBackup.manifest.fingerprint });
+    expect((await outsideRecovery.actions.listArchiveRecoveryEvidence({ bindingId: otherId })).conflicts).toEqual([]);
+
+    const manifestFile = path.join(migrated, '恢复清单.json');
+    const changedManifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    expect(changedManifest.pendingConflicts).toHaveLength(1);
+    changedManifest.pendingConflicts[0].record.value.title = '合成摘要不匹配的版本';
+    fs.writeFileSync(manifestFile, JSON.stringify(changedManifest), 'utf8');
+    const stale = await outsideRecovery.actions.getArchiveRecoveryState({ bindingId: otherId });
+    const regular = await outsideRecovery.actions.restoreArchiveRecovery({ ...input, bindingId: otherId,
+      fingerprint: stale.manifest.fingerprint });
+    expect(regular.restoredConflictEvidence).toBeUndefined();
+    expect((await outsideRecovery.actions.listArchiveRecoveryEvidence({ bindingId: otherId })).conflicts).toEqual([]);
+    expect(outsideScope.getCard(card.id).title).toBe('本机有效的合成项目');
   } finally {
-    await sourceRecovery.close(); await targetRecovery.close();
-    source.close(); target.close();
+    await sourceRecovery.close(); await targetRecovery.close(); await thirdRecovery?.close(); await outsideRecovery?.close();
+    source.close(); target.close(); third.close(); outsideScope.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

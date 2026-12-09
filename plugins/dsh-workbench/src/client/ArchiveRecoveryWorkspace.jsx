@@ -346,7 +346,8 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
       {evidence.tasks.length === 0 && evidence.agentInstructions.length === 0 && !evidence.conflicts?.length && <p>当前绑定下没有已保存的待核对证据。</p>}
     </section>}
     {summary && <>
-      <p role="status">已导入 {summary.imported} 条 · 保留本机 {summary.keptLocal} 条 · 待核对 {summary.conflicts.length} 条</p>
+      <p role="status">已导入 {summary.imported} 条 · 保留本机 {summary.keptLocal} 条 · 待核对 {summary.conflicts.length} 条
+        {summary.restoredConflictEvidence > 0 && ` · 恢复历史待核对版本 ${summary.restoredConflictEvidence} 条`}</p>
       {summary.conflicts.length > 0 && <details><summary>待核对记录</summary>
         {renderConflicts(summary.conflicts, summary.fingerprint)}</details>}
     </>}
