@@ -316,8 +316,12 @@ export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requir
         return readState(binding);
       });
     },
-    async readArchiveRecoveryConflict({ bindingId, fingerprint, type, id } = {}) {
+    async readArchiveRecoveryConflict({ bindingId, fingerprint, type, id, conflictId } = {}) {
       requireOwner();
+      if (conflictId !== undefined) {
+        const binding = await requireBinding(bindingId);
+        return records.readSavedRecoveryConflict(binding.bindingId, conflictId);
+      }
       if (typeof fingerprint !== 'string' || typeof type !== 'string' || typeof id !== 'string' || type.length > 100 || id.length > 500) {
         throw new Error('archive-recovery-conflict-invalid');
       }
@@ -385,7 +389,7 @@ export function createArchiveRecoveryWorkspace({ store, archiveWorkspace, requir
         }
         const summary = await service.restore(binding.root, mode, selectedScopes(scopes), confirmed, fingerprint, { archiveBindingId: binding.bindingId });
         return { ...summary, fingerprint,
-          conflicts: summary.conflicts.map(({ type, id, updatedAt, reason }) => ({ type, id, updatedAt, reason })) };
+          conflicts: records.rememberRecoveryConflicts(binding.bindingId, fingerprint, summary.conflicts) };
       });
     },
   };

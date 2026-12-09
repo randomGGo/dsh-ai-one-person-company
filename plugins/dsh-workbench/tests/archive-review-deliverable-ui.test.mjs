@@ -26,7 +26,13 @@ it('opens only the verified version of a restored deliverable and requires a fre
         });
         const adapter = {
           getArchiveRecoveryState: async () => ({}),
-          listArchiveRecoveryEvidence: async () => ({ tasks: [task('A'), task('B')], agentInstructions: [] }),
+          listArchiveRecoveryEvidence: async () => ({ tasks: [task('A'), task('B')], agentInstructions: [], conflicts: [
+            { type: 'project:card', id: 'project-A', conflictId: digest },
+          ] }),
+          readArchiveRecoveryConflict: async ({ bindingId, conflictId }) => {
+            if (bindingId !== 'current-binding' || conflictId !== digest) throw Error('wrong-conflict-binding');
+            return { preview: '档案传入标题', localPreview: '本机有效标题' };
+          },
           readArchiveRecoveryEvidenceTask: async ({ taskId }) => task(taskId),
           reviewArchiveRecoveryTaskEvidence: async () => { throw Error('unexpected-review'); },
           previewArchiveEntry: async (relativePath, bindingId) => {
@@ -73,6 +79,11 @@ it('opens only the verified version of a restored deliverable and requires a fre
     await explanation.fill('文件已变化');
     await confirmed.check();
     expect(await detail.getByRole('button', { name: '本机复核通过' }).isEnabled()).toBe(false);
+    await page.getByText('本机已保存的冲突版本（1）', { exact: true }).click();
+    await page.getByRole('button', { name: '查看传入记录' }).click();
+    const conflict = page.getByRole('region', { name: '恢复冲突详情' });
+    await conflict.getByText('档案传入标题', { exact: true }).waitFor();
+    await conflict.getByText('本机有效标题', { exact: true }).waitFor();
   } finally {
     await browser.close();
   }

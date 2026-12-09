@@ -6,12 +6,18 @@ const labels = {
   agents: 'Agent 与岗位配置', 'agent-instructions': 'Agent 指令草稿与自定义模板', 'archive-references': '档案与成果引用',
 };
 
+const conflictLabels = {
+  'project:card': '项目卡', 'project:progress': '项目进展', 'project:operating-progress': '项目进展',
+  'task:draft-target': '交办草稿', 'preference:setting': '工作台设置', 'agent:profile': 'Agent 配置',
+};
+
 const reviewStageLabels = { pending_review: '待独立复核', pending_user: '待本人签收', accepted: '已签收', rejected: '已退回', returned: '复核退回' };
 
 const errors = {
   'recovery-task-file-preview-unavailable': '此成果不能完整预览，请按文件引用在本机核对。',
   'recovery-task-file-changed': '成果文件内容已变化，请重新核对档案。',
   'archive-recovery-manifest-changed': '清单已有变化，请重新读取后再操作。',
+  'archive-recovery-conflict-missing': '当前档案绑定下找不到这条待核对版本。',
   'archive-recovery-binding-changed': '档案绑定已变化，请重新打开设置。',
   'recovery-task-evidence-changed': '来源证据或引用摘要已有变化，请重新打开任务详情。',
   'recovery-task-evidence-incomplete': '完整成果或可验证引用不足，不能通过或签收。',
@@ -110,6 +116,24 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
     setEvidenceFile({ path: file.path, text: preview.text });
   });
 
+  const renderConflicts = (conflicts, fingerprint = null) => <ul>{conflicts.map(item => {
+    const key = `${fingerprint ?? 'saved'}:${item.conflictId ?? item.type + ':' + item.id}`;
+    return <li key={key}>{conflictLabels[item.type] ?? '恢复记录'} · {item.id} {item.updatedAt ? `· ${formatLocalDateTime(item.updatedAt)}` : ''}
+      {item.reason && <p>{item.reason}</p>}
+      {typeof adapter.readArchiveRecoveryConflict === 'function' && <button className="button" type="button" disabled={busy}
+        onClick={() => run(async () => {
+          setConflictPreview(null);
+          const selection = item.conflictId ? { conflictId: item.conflictId } : { fingerprint, type: item.type, id: item.id };
+          const result = await adapter.readArchiveRecoveryConflict({ bindingId, ...selection });
+          setConflictPreview({ key, ...result });
+        })}>查看传入记录</button>}
+      {conflictPreview?.key === key && <section aria-label="恢复冲突详情">
+        <h5>传入版本</h5><pre className="operation-import-record">{conflictPreview.preview}</pre>
+        {conflictPreview.localPreview && <><h5>本机当前版本</h5><pre className="operation-import-record">{conflictPreview.localPreview}</pre></>}
+      </section>}
+    </li>;
+  })}</ul>;
+
   return <details className="archive-recovery" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>工作台备份与恢复</summary>
     {state?.error && <p role="alert">{state.error === 'incompatible' ? '恢复清单版本较新，请更新工作台后再恢复。' : '恢复清单无法读取，请在档案中核对原文件。'}</p>}
@@ -190,10 +214,15 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
     <button className="text-link" type="button" disabled={busy} onClick={() =>
       run(async () => { setAttachmentChecks({}); setState(await adapter.getArchiveRecoveryState({ bindingId })); setConfirmRestore(false); })}>重新读取清单</button>
     {typeof adapter.listArchiveRecoveryEvidence === 'function' && <button className="text-link" type="button" disabled={busy}
-      onClick={() => run(async () => setEvidence(await adapter.listArchiveRecoveryEvidence({ bindingId })))}>查看本机已保存的待核对证据</button>}
+      onClick={() => run(async () => {
+        setConflictPreview(null);
+        setEvidence(await adapter.listArchiveRecoveryEvidence({ bindingId }));
+      })}>查看本机已保存的待核对证据</button>}
     {evidence && <section className="archive-recovery-evidence" aria-label="本机恢复待核对证据">
       <h4>本机保存的待核对证据</h4>
       <p>以下内容不会进入执行队列，也不会修改 Agent 当前配置。</p>
+      {evidence.conflicts?.length > 0 && <details><summary>本机已保存的冲突版本（{evidence.conflicts.length}）</summary>
+        {renderConflicts(evidence.conflicts)}</details>}
       {evidence.tasks.length > 0 && <details open><summary>普通任务摘要（{evidence.tasks.length}）</summary><ul>
         {evidence.tasks.map(item => <li key={`${item.sourceBindingId}:${item.sourceManifestDigest}:${item.id}`}>
           <b>{item.goal}</b><p>档案来源任务编号 <input aria-label="原任务编号" readOnly value={item.id} onClick={event => event.currentTarget.select()} /> · 来源状态 {reviewStageLabels[item.sourceEvidence?.review?.status] ?? (item.sourceStatus === 'pending' ? '待启动' : item.sourceEvidence?.sourceState?.status ?? item.sourceStatus)} · {item.reason}</p>
@@ -314,20 +343,12 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
           </details>
         </li>)}
       </ul></details>}
-      {evidence.tasks.length === 0 && evidence.agentInstructions.length === 0 && <p>当前绑定下没有已保存的待核对证据。</p>}
+      {evidence.tasks.length === 0 && evidence.agentInstructions.length === 0 && !evidence.conflicts?.length && <p>当前绑定下没有已保存的待核对证据。</p>}
     </section>}
     {summary && <>
       <p role="status">已导入 {summary.imported} 条 · 保留本机 {summary.keptLocal} 条 · 待核对 {summary.conflicts.length} 条</p>
-      {summary.conflicts.length > 0 && <details><summary>待核对记录</summary><ul>{summary.conflicts.map((item, index) =>
-        <li key={`${item.type}:${item.id}:${index}`}>{item.type} · {item.id} {item.updatedAt ? `· ${formatLocalDateTime(item.updatedAt)}` : ''}
-          {item.reason && <p>{item.reason}</p>}
-          {typeof adapter.readArchiveRecoveryConflict === 'function' && <button className="button" type="button" disabled={busy}
-            onClick={() => run(async () => setConflictPreview(await adapter.readArchiveRecoveryConflict({
-              bindingId, fingerprint: summary.fingerprint, type: item.type, id: item.id,
-            })))}>查看传入记录</button>}
-        </li>)}</ul>
-        {conflictPreview && <pre className="operation-import-record">{conflictPreview.preview}</pre>}
-      </details>}
+      {summary.conflicts.length > 0 && <details><summary>待核对记录</summary>
+        {renderConflicts(summary.conflicts, summary.fingerprint)}</details>}
     </>}
     {message && <p role="alert">{message}</p>}
   </details>;

@@ -26,6 +26,7 @@ CEO_STORAGE_TABLES = {
 }
 OPERATIONS_STORAGE_TABLES = {
     "workbench_archive_recovery_policy",
+    "workbench_archive_recovery_conflicts",
     "workbench_archive_recovery_pending_tasks",
     "workbench_archive_recovery_pending_agent_instructions",
     "workbench_attention_visibility",

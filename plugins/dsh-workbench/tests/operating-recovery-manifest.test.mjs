@@ -10,6 +10,54 @@ import { createDouyinObservationService } from '../src/host/douyin-observation.m
 import { createAgentTemplateService } from '../src/host/agent-template-service.mjs';
 import { WorkbenchRecoveryAdapter } from '../src/host/recovery/workbench-recovery-adapter.mjs';
 
+test('keeps an equal-time incoming project conflict after backup and workbench restart', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-recovery-conflict-'));
+  const archive = path.join(root, 'archive');
+  fs.mkdirSync(path.join(archive, '00-入口'), { recursive: true });
+  const source = new WorkbenchStore(path.join(root, 'source'));
+  let target = new WorkbenchStore(path.join(root, 'target'));
+  const workspaceFor = (store, name) => createArchiveWorkspace({ store, stateDir: path.join(root, name), discoveryRoots: [] });
+  const recoveryFor = (store, archiveWorkspace) => createArchiveRecoveryWorkspace({ store, archiveWorkspace, requireOwner() {}, autoUpdate: false });
+  const sourceWorkspace = workspaceFor(source, 'source');
+  const targetWorkspace = workspaceFor(target, 'target');
+  const sourceRecovery = recoveryFor(source, sourceWorkspace);
+  let targetRecovery = recoveryFor(target, targetWorkspace);
+  try {
+    const { bindingId: sourceId } = await sourceWorkspace.bindArchiveLocation(archive);
+    const { bindingId } = await targetWorkspace.bindArchiveLocation(archive);
+    const card = source.saveCard({ title: '档案传入的合成项目', projectName: '合成业务' });
+    target.saveCard({ ...card, title: '本机有效的合成项目' });
+    const instant = '2026-12-08T09:00:00.000Z';
+    source.db.prepare('UPDATE workbench_cards SET updated_at=? WHERE id=?').run(instant, card.id);
+    target.db.prepare('UPDATE workbench_cards SET updated_at=? WHERE id=?').run(instant, card.id);
+    const scopes = ['projects'];
+    const { manifest } = await sourceRecovery.actions.backupArchiveRecovery({ bindingId: sourceId, scopes });
+    const input = { bindingId, scopes, mode: 'incremental', confirmed: true, fingerprint: manifest.fingerprint };
+    const restored = await targetRecovery.actions.restoreArchiveRecovery(input);
+    expect(restored.conflicts).toMatchObject([{ type: 'project:card', id: card.id, conflictId: expect.any(String) }]);
+    expect(target.getCard(card.id).title).toBe('本机有效的合成项目');
+    expect((await targetRecovery.actions.restoreArchiveRecovery(input)).conflicts).toEqual(restored.conflicts);
+    const currentBackup = await targetRecovery.actions.backupArchiveRecovery({ bindingId, scopes, fingerprint: manifest.fingerprint });
+    expect(currentBackup.manifest.fingerprint).not.toBe(manifest.fingerprint);
+    await targetRecovery.close();
+    target.close();
+    target = new WorkbenchStore(path.join(root, 'target'));
+    targetRecovery = recoveryFor(target, workspaceFor(target, 'target'));
+    const saved = await targetRecovery.actions.listArchiveRecoveryEvidence({ bindingId });
+    expect(saved.conflicts).toMatchObject([{ type: 'project:card', id: card.id, conflictId: restored.conflicts[0].conflictId }]);
+    const view = await targetRecovery.actions.readArchiveRecoveryConflict({ bindingId, conflictId: saved.conflicts[0].conflictId });
+    expect(JSON.parse(view.preview)).toMatchObject({ id: card.id, updatedAt: instant, value: { title: '档案传入的合成项目' } });
+    expect(JSON.parse(view.localPreview)).toMatchObject({ id: card.id, value: { title: '本机有效的合成项目' } });
+    expect(target.getCard(card.id).title).toBe('本机有效的合成项目');
+    await expect(targetRecovery.actions.readArchiveRecoveryConflict({ bindingId: sourceId, conflictId: saved.conflicts[0].conflictId }))
+      .rejects.toThrow('archive-recovery-binding-changed');
+  } finally {
+    await sourceRecovery.close(); await targetRecovery.close();
+    source.close(); target.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('custom template versions travel only with the explicit Agent instructions scope', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-template-recovery-'));
   const source = new WorkbenchStore(path.join(root, 'source'));
