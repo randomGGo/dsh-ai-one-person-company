@@ -75,6 +75,37 @@ function safeRelativeReference(value) {
     && !value.split(/[\\/]/).includes('..') && !/[\u0000-\u001f\u007f]/.test(value);
 }
 
+function sanitizeGitHubObservationRefs(value) {
+  const { repository, observations } = value ?? {};
+  if (typeof repository !== 'string' || !/^[a-z0-9_.-]{1,100}\/[a-z0-9_.-]{1,100}$/.test(repository)
+    || !Array.isArray(observations) || observations.length === 0 || observations.length > 4) return null;
+  const ids = new Set();
+  const metrics = new Set();
+  const safe = [];
+  for (const item of observations) {
+    const { id, metric, capturedAt } = item ?? {};
+    if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(id)
+      || !['releases', 'stars', 'feedback', 'traffic'].includes(metric)
+      || !timestampIsValid(capturedAt) || capturedAt.length > 40 || ids.has(id) || metrics.has(metric)) return null;
+    ids.add(id);
+    metrics.add(metric);
+    safe.push({ id, metric, capturedAt });
+  }
+  return { repository, observations: safe };
+}
+
+function readGitHubTaskObservationRefs(scopeJson) {
+  try {
+    const operating = JSON.parse(scopeJson)?.operating;
+    const pin = operating?.githubSource;
+    if (operating?.capability !== 'github' || typeof operating.cardId !== 'string' || !pin || pin.repository !== operating.source
+      || !Array.isArray(pin.observationIds) || pin.observationIds.length > 4 || !Array.isArray(operating.evidence)) return null;
+    const refs = sanitizeGitHubObservationRefs({ repository: pin.repository,
+      observations: pin.observationIds.map(id => operating.evidence.find(item => item?.id === id)) });
+    return refs ? { cardId: operating.cardId, refs } : null;
+  } catch { return null; }
+}
+
 function sanitizeSourceEvidence(value) {
   const stored = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const evidence = stored.sourceEvidence && typeof stored.sourceEvidence === 'object' ? stored.sourceEvidence : stored;
@@ -143,6 +174,8 @@ function sanitizeSourceEvidence(value) {
     return [{ path: item.path, digest: item.digest, status: item.status }];
   });
   if (evidence.operatingVideo === true) result.operatingVideo = true;
+  const githubObservations = sanitizeGitHubObservationRefs(evidence.githubObservations);
+  if (githubObservations) result.githubObservations = githubObservations;
   return result;
 }
 
@@ -266,8 +299,8 @@ function sameArchiveRecoveryHandoff(handoff, item, evidenceDigest) {
     && JSON.stringify(checkpoint) === JSON.stringify(expected);
 }
 
-function sourceEvidenceForHandoff(db, row, operatingVideo, trackedExecution) {
-  const evidence = { sourceState: {}, checkpoint: {}, execution: { status: row.execution_status }, review: {}, deliverables: [] };
+function sourceEvidenceForHandoff(db, row, operatingVideo, trackedExecution, githubObservations) {
+  const evidence = { sourceState: {}, checkpoint: {}, execution: { status: row.execution_status }, review: {}, deliverables: [], githubObservations };
   let snapshot;
   try { snapshot = JSON.parse(row.snapshot_json ?? 'null'); }
   catch { /* Keep the source state if an old snapshot is unreadable. */ }
@@ -304,6 +337,7 @@ function sourceEvidenceForHandoff(db, row, operatingVideo, trackedExecution) {
         evidence.checkpoint = { ...sourceEvidence.checkpoint, ...saved.checkpoint };
         evidence.sourceState = { kind: 'checkpoint', status: 'in_progress' };
         evidence.deliverables = [...sourceEvidence.deliverables];
+        evidence.githubObservations ??= sourceEvidence.githubObservations;
         break;
       }
     } catch { /* Keep current state readable even if previously imported evidence is missing. */ }
@@ -635,6 +669,18 @@ export class WorkbenchRecoveryAdapter {
           cardId: handoff.card_id, createdAt: handoff.created_at, sourceStatus: handoff.execution_status, state: '待核对',
           reason: 'GitHub 升级验收任务状态不完整，需人工核对' }));
       }
+      const planning = readRows(db, 'workbench_ceo_goal_plans');
+      const targetLinks = readRows(db, 'workbench_unassigned_target_handoffs');
+      const targetByHandoff = new Map(targetLinks.map(row => [row.handoff_id, row.target_id]));
+      const githubRefsByTarget = new Map();
+      for (const row of planning) {
+        const scope = readGitHubTaskObservationRefs(row.scope_json);
+        if (scope) githubRefsByTarget.set(row.target_id, scope);
+      }
+      const githubRefs = (targetId, cardId) => {
+        const scope = githubRefsByTarget.get(targetId);
+        return scope && scope.cardId === cardId ? scope.refs : undefined;
+      };
       const operatingVideoCards = new Map(exists(db, 'workbench_unassigned_target_handoffs')
         ? this.store.listOperatingVideoTaskLinks().map(({ handoffId, cardId }) => [handoffId, cardId]) : []);
       const trackedExecution = new Set(['workbench_execution_queue', 'workbench_goal_workflows',
@@ -643,7 +689,7 @@ export class WorkbenchRecoveryAdapter {
       for (const row of readRows(db, 'workbench_handoffs')) {
         if (githubHandoffs.has(row.id)) continue;
         const sourceEvidence = sourceEvidenceForHandoff(db, row, operatingVideoCards.get(row.id) === row.card_id,
-          trackedExecution.has(row.id));
+          trackedExecution.has(row.id), githubRefs(targetByHandoff.get(row.id), row.card_id));
         const unstarted = isUnstartedRecovery(row.execution_status, sourceEvidence);
         records.push(record('task:pending-checkpoint', row.id, '', {
           originalTaskId: row.id, goal: row.goal, cardId: row.card_id, createdAt: row.created_at, sourceStatus: row.execution_status,
@@ -653,16 +699,20 @@ export class WorkbenchRecoveryAdapter {
               : '原任务执行结果需在原环境核实',
         }));
       }
-      const engaged = new Set(['workbench_ceo_goal_plans', 'workbench_unassigned_target_handoffs',
-        'workbench_unassigned_target_attribution_handoffs'].flatMap(table => readRows(db, table).map(item => item.target_id)));
+      const engaged = new Set([...planning, ...targetLinks, ...readRows(db, 'workbench_unassigned_target_attribution_handoffs')]
+        .map(item => item.target_id));
       for (const row of readRows(db, 'workbench_unassigned_targets')) {
         if (row.revision === 0 && !row.card_id && !row.intent_json && !row.attribution_question
           && !engaged.has(row.id) && !taskIsHidden(db, 'target', row.id)) {
           records.push(record('task:draft-target', row.id, row.created_at, rowValue(row, ['id','request_id','goal','created_at'])));
         } else {
+          const githubObservations = githubRefs(row.id, row.card_id);
           records.push(record('task:pending-checkpoint', row.id, '', {
             originalTaskId: row.id, goal: row.goal, cardId: row.card_id, createdAt: row.created_at,
-            sourceStatus: row.status, sourceEvidence: { sourceState: { kind: 'attribution-target', status: row.status, revision: row.revision } },
+            sourceStatus: row.status, sourceEvidence: {
+              sourceState: { kind: 'attribution-target', status: row.status, revision: row.revision },
+              ...(githubObservations && { githubObservations }),
+            },
             state: '待核对', reason: '待归属任务需要负责人确认，不会自动分派',
           }));
         }

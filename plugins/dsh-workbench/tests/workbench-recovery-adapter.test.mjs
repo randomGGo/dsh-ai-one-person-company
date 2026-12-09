@@ -5,6 +5,9 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 import { WorkbenchStore } from '../src/host/store.mjs';
+import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
+import { createUnassignedTargetHandoffService } from '../src/host/unassigned-target-handoff.mjs';
+import { DEFAULT_PROJECT_MANAGER_AGENT_ID } from '../src/shared/default-organization.mjs';
 import { GITHUB_UPGRADE_CHECKLIST } from '../src/host/github-upgrade.mjs';
 import { createArchiveWorkspace } from '../src/host/archive-workspace.mjs';
 import { createArchiveRecoveryWorkspace } from '../src/host/archive-recovery-workspace.mjs';
@@ -204,6 +207,53 @@ describe('WorkbenchRecoveryAdapter', () => {
     expect(secondAdapter.listRecoveryEvidence('binding-two').tasks[0]).toMatchObject({
       id: 'handoff-pending', sourceBindingId: 'binding-one', sourceManifestDigest: '1'.repeat(64),
     });
+  });
+
+  it('preserves the chosen GitHub observation through the original task and two archive transfers', async () => {
+    const source = fixture();
+    const first = fixture();
+    const second = fixture();
+    ensureDefaultOrganization(source);
+    const handoffs = createUnassignedTargetHandoffService(source);
+    const card = source.saveCard({ title: '合成发行复盘', projectName: '合成发行复盘', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
+    const target = source.saveUnassignedTarget({ requestId: randomUUID(), goal: '复盘合成仓库发行' });
+    source.updateUnassignedTargetCard({ targetId: target.id, cardId: card.id, expectedCardId: null });
+    const root = handoffs.create(target.id);
+    const plan = source.createHandoff({ requestId: randomUUID(), cardId: card.id, agentId: DEFAULT_PROJECT_MANAGER_AGENT_ID, goal: '拟定方案' });
+    const selected = { id: randomUUID(), metric: 'releases', capturedAt: '2026-12-08T09:00:00.000Z' };
+    const later = { id: randomUUID(), metric: 'releases', capturedAt: '2026-12-08T09:30:00.000Z' };
+    const repository = 'synthetic/review';
+    const scope = { operating: { cardId: card.id, capability: 'github', source: repository,
+      githubSource: { repository, observationIds: [selected.id] }, evidence: [selected, later] } };
+    source.db.prepare(`INSERT INTO workbench_ceo_goal_plans(target_id,target_revision,handoff_id,clarification,scope_json)
+      VALUES(?,0,?,'',?)`).run(target.id, plan.id, JSON.stringify(scope));
+
+    const sourceAdapter = new WorkbenchRecoveryAdapter(source);
+    const records = await sourceAdapter.listRecords(['tasks']);
+    const expected = { repository, observations: [selected] };
+    for (const id of [root.id, target.id]) {
+      expect(records.find(record => record.id === id).value.sourceEvidence.githubObservations).toEqual(expected);
+    }
+    expect(records.find(record => record.id === plan.id).value.sourceEvidence.githubObservations).toBeUndefined();
+    const transfer = (adapter, binding, records) => adapter.applyRecords({
+      mode: 'incremental', scopes: ['tasks'], records, confirmed: true, archiveBindingId: binding, sourceManifestDigest: 'a'.repeat(64),
+    });
+    const firstAdapter = new WorkbenchRecoveryAdapter(first);
+    await transfer(firstAdapter, 'first-binding', records);
+    const secondAdapter = new WorkbenchRecoveryAdapter(second);
+    const portable = await firstAdapter.listRecords(['tasks']);
+    await transfer(secondAdapter, 'second-binding', portable);
+    expect((await transfer(secondAdapter, 'second-binding', portable)).imported).toBe(0);
+    for (const id of [root.id, target.id]) {
+      const result = await secondAdapter.readRecoveryTaskEvidence('second-binding', { taskId: id });
+      expect(result.sourceEvidence.githubObservations).toEqual(expected);
+    }
+    expect(second.db.prepare('SELECT COUNT(*) AS n FROM workbench_execution_queue').get().n).toBe(0);
+
+    scope.operating.cardId = randomUUID();
+    source.db.prepare('UPDATE workbench_ceo_goal_plans SET scope_json=? WHERE target_id=?').run(JSON.stringify(scope), target.id);
+    const wrongProject = await sourceAdapter.listRecords(['tasks']);
+    expect(wrongProject.find(record => record.id === root.id).value.sourceEvidence.githubObservations).toBeUndefined();
   });
 
   it('preserves source-only review, result, and relative deliverable evidence for lookup by original task ID', async () => {

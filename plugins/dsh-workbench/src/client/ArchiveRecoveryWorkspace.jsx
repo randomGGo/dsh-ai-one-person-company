@@ -33,6 +33,8 @@ const errors = {
   'agent-unavailable': '当前项目卡负责人不可用，不能恢复续作。',
 };
 
+const githubObservationLabels = { releases: '发行', stars: '星标', feedback: '反馈', traffic: '流量' };
+
 export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpenRecoveredTask }) {
   const [state, setState] = useState(null);
   const [scopes, setScopes] = useState(() => Object.keys(labels).filter(scope => scope !== 'agent-instructions'));
@@ -237,6 +239,12 @@ export function ArchiveRecoveryWorkspace({ adapter, bindingId, onRestored, onOpe
         <p>来源任务编号 <code>{taskEvidenceDetail.id}</code> · 原状态 {taskEvidenceDetail.sourceStatus === 'pending' ? '待启动' : taskEvidenceDetail.sourceStatus} · 创建时间 {taskEvidenceDetail.createdAt || '未记录'}</p>
         <p>{taskEvidenceDetail.reason}</p>
         {taskEvidenceDetail.sourceStatus !== 'pending' && !sourceReviewStage && taskEvidenceDetail.sourceEvidence?.sourceState?.kind && <p>任务类型 {taskEvidenceDetail.sourceEvidence.sourceState.kind} · 来源阶段 {taskEvidenceDetail.sourceEvidence.sourceState.status ?? '未知'}</p>}
+        {taskEvidenceDetail.sourceEvidence?.githubObservations && <>
+          <h5>原交办采用的 GitHub 观察</h5>
+          <p>仓库 <code>{taskEvidenceDetail.sourceEvidence.githubObservations.repository}</code></p>
+          <ul>{taskEvidenceDetail.sourceEvidence.githubObservations.observations.map(({ id, metric, capturedAt }) =>
+            <li key={id}>{githubObservationLabels[metric]} · 取数时间 <time dateTime={capturedAt}>{capturedAt}</time> · 观察编号 <code>{id}</code></li>)}</ul>
+        </>}
         {taskEvidenceDetail.sourceEvidence?.checkpoint?.stage && <><h5>来源进度检查点</h5>
           <p>阶段：{taskEvidenceDetail.sourceEvidence.checkpoint.stage}</p>
           {taskEvidenceDetail.sourceEvidence.checkpoint.progress && <p>进展：{taskEvidenceDetail.sourceEvidence.checkpoint.progress}</p>}
