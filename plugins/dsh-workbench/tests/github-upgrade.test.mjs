@@ -295,6 +295,10 @@ test('keeps existing GitHub acceptance on a store created before archive receipt
   const { store, actions, reopen } = setup(t);
   const release = await actions.refreshGitHubUpgradeRelease();
   const { tasks: [{ id: handoffId }] } = actions.createGitHubUpgradeHandoff({ releaseId: release.id });
+  actions.saveGitHubUpgradeCheck({ handoffId, itemId: 'task-archive', result: 'failed', checksVersion: 0 });
+  actions.saveGitHubUpgradeCheck({ handoffId, itemId: 'task-archive', result: 'passed', checksVersion: 1 });
+  actions.saveGitHubUpgradeCheck({ handoffId, itemId: 'handoff-layout', result: 'passed', checksVersion: 2 });
+  actions.saveGitHubUpgradeCheck({ handoffId, itemId: 'handoff-layout', result: 'pending', checksVersion: 3 });
   const recorded = actions.decideGitHubUpgradeChecklist({ handoffId, decision: 'accepted' });
   store.db.exec(`ALTER TABLE workbench_github_upgrade_tasks DROP COLUMN checks_updated_at;
     ALTER TABLE workbench_github_upgrade_tasks DROP COLUMN source_receipts_json;`);
@@ -304,7 +308,20 @@ test('keeps existing GitHub acceptance on a store created before archive receipt
   const [entry] = await new WorkbenchRecoveryAdapter(restored.store).listRecords(['tasks']);
   assert.equal(entry.type, 'task:github-upgrade');
   assert.equal(entry.value.upgrade.decision, 'accepted');
+  assert.equal(entry.value.upgrade.checkHistoryIncomplete, true);
   assert.equal(entry.updatedAt, recorded.decidedAt);
+  const { store: target, actions: targetActions } = setup(t);
+  const result = await new WorkbenchRecoveryAdapter(target).applyRecords({
+    mode: 'incremental', scopes: ['tasks'], records: [entry], confirmed: true,
+  });
+  assert.equal(result.imported, 1);
+  const carried = targetActions.getGitHubUpgradeChecklist({ handoffId });
+  assert.equal(carried.status, 'pending');
+  assert.equal(carried.checksVersion, 0);
+  const [source] = carried.sourceReceipts;
+  assert.equal(source.status, 'accepted');
+  assert.equal(source.checkHistoryIncomplete, true);
+  assert.deepEqual(source.checks.map(check => [check.id, check.result]), [['task-archive', 'passed']]);
 });
 
 test('desktop Owner can follow the original handoff from a compact overview and guest calls are denied', async t => {

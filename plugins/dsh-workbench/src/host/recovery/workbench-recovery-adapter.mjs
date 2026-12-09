@@ -566,14 +566,15 @@ export class WorkbenchRecoveryAdapter {
           release: rowValue(release, ['project_name','repository','release_id','tag','baseline_tag','url','published_at','observed_at']),
           upgrade: { handoff_id: row.handoff_id, project_name: row.project_name, repository: row.repository, change_id: row.change_id,
             is_primary: row.is_primary, checklist, results, checks_version: row.checks_version, decision: row.decision,
-            decided_at: row.decided_at, decision_reason: row.decision_reason },
+            decided_at: row.decided_at, decision_reason: row.decision_reason,
+            ...(!checkTimeKnown && { checkHistoryIncomplete: true }) },
           ...(sourceReceipts?.length && { sourceReceipts }),
         };
-        if (handoff.execution_status === 'completed' && checkTimeKnown && timestampIsValid(changedAt)
+        if (handoff.execution_status === 'completed' && timestampIsValid(changedAt)
           && validGithubUpgrade(value) && !hasCredentialSignal(value.upgrade.decision_reason ?? '')) records.push(record('task:github-upgrade', handoff.id, changedAt, value));
         else records.push(record('task:pending-checkpoint', handoff.id, '', { originalTaskId: handoff.id, goal: handoff.goal,
-          cardId: handoff.card_id, createdAt: handoff.created_at, sourceStatus: handoff.execution_status, state: '待核对', reason: checkTimeKnown
-            ? 'GitHub 升级验收任务状态不完整，需人工核对' : '检查项有无时间戳的变更，需人工核对' }));
+          cardId: handoff.card_id, createdAt: handoff.created_at, sourceStatus: handoff.execution_status, state: '待核对',
+          reason: 'GitHub 升级验收任务状态不完整，需人工核对' }));
       }
       for (const row of readRows(db, 'workbench_handoffs')) {
         if (githubHandoffs.has(row.id)) continue;
@@ -868,8 +869,9 @@ export class WorkbenchRecoveryAdapter {
     const receipts = [...priorReceipts, ...githubSourceReceipts(value.sourceReceipts)];
     const checks = upgrade.checklist.flatMap(({ id, title }) => Object.hasOwn(upgrade.results, id)
       ? [{ id, title, ...rowValue(upgrade.results[id], ['result','recordedAt']) }] : []);
-    if (upgrade.decision || checks.length) receipts.push({ updatedAt, status: upgrade.decision ?? 'pending',
-      decidedAt: upgrade.decided_at, reason: upgrade.decision_reason, checks });
+    if (upgrade.decision || checks.length || upgrade.checkHistoryIncomplete) receipts.push({ updatedAt, status: upgrade.decision ?? 'pending',
+      decidedAt: upgrade.decided_at, reason: upgrade.decision_reason, checks,
+      ...(upgrade.checkHistoryIncomplete && { checkHistoryIncomplete: true }) });
     const sources = json(githubSourceReceipts(receipts));
     if (priorUpgrade) {
       if (sources === priorUpgrade.source_receipts_json) return false;
@@ -1128,7 +1130,9 @@ function githubSourceReceipts(receipts = []) {
     if (!timestampIsValid(entry?.updatedAt) || !['pending','accepted','returned'].includes(entry.status)
       || (entry.status === 'pending' ? entry.decidedAt !== null : !timestampIsValid(entry.decidedAt))
       || (entry.reason !== null && (typeof entry.reason !== 'string' || entry.reason.length > 500))
-      || !Array.isArray(entry.checks) || entry.checks.length > 100 || (!entry.checks.length && entry.status === 'pending')) {
+      || (entry.checkHistoryIncomplete !== undefined && entry.checkHistoryIncomplete !== true)
+      || !Array.isArray(entry.checks) || entry.checks.length > 100
+      || (!entry.checks.length && entry.status === 'pending' && !entry.checkHistoryIncomplete)) {
       throw new Error('recovery-github-source-receipts-invalid');
     }
     const checks = entry.checks.map((check) => {
@@ -1138,7 +1142,8 @@ function githubSourceReceipts(receipts = []) {
       }
       return rowValue(check, ['id','title','result','recordedAt']);
     });
-    const receipt = { ...rowValue(entry, ['updatedAt','status','decidedAt','reason']), checks };
+    const receipt = { ...rowValue(entry, ['updatedAt','status','decidedAt','reason']), checks,
+      ...(entry.checkHistoryIncomplete && { checkHistoryIncomplete: true }) };
     if (hasCredentialSignal(receipt) || new Set(checks.map(check => check.id)).size !== checks.length) {
       throw new Error('recovery-github-source-receipts-invalid');
     }
@@ -1154,6 +1159,7 @@ function validGithubUpgrade(value) {
   if (!validGitHubRelease(release)) return false;
   if (upgrade.handoff_id !== handoff.id || upgrade.project_name !== release.project_name || upgrade.repository !== release.repository
     || upgrade.change_id !== release.release_id || ![0,1].includes(upgrade.is_primary) || !Number.isSafeInteger(upgrade.checks_version) || upgrade.checks_version < 0
+    || (upgrade.checkHistoryIncomplete !== undefined && upgrade.checkHistoryIncomplete !== true)
     || !Array.isArray(upgrade.checklist) || !upgrade.checklist.length || upgrade.checklist.length > 100
     || !upgrade.results || typeof upgrade.results !== 'object' || Array.isArray(upgrade.results)
     || ![null,'accepted','returned'].includes(upgrade.decision)
