@@ -653,7 +653,8 @@ describe('WorkbenchRecoveryAdapter', () => {
     target.db.prepare("UPDATE workbench_github_upgrade_tasks SET decision='returned',decided_at=?,decision_reason='本机决定' WHERE handoff_id='handoff-gh'").run(at);
     const current = await new WorkbenchRecoveryAdapter(target).listRecords(['projects', 'agents', 'tasks']);
     const second = await new WorkbenchRecoveryAdapter(target).applyRecords({ mode: 'overwrite', scopes: ['projects', 'agents', 'tasks'], records, expectedLocal: current, confirmed: true });
-    expect(second.conflicts.some((item) => item.reason.includes('已有 GitHub 验收决定'))).toBe(true);
+    expect(second.keptLocal).toBeGreaterThan(0);
+    expect(second.conflicts.some((item) => item.type === 'task:github-upgrade')).toBe(false);
     expect(target.db.prepare("SELECT decision,decision_reason FROM workbench_github_upgrade_tasks WHERE handoff_id='handoff-gh'").get())
       .toEqual({ decision: 'returned', decision_reason: '本机决定' });
   });

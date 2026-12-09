@@ -258,8 +258,17 @@ test('keeps GitHub acceptance evidence when a check is corrected and cleared bef
     assert.deepEqual(targetActions.getGitHubUpgradeChecklist({ handoffId }).sourceReceipts, [original]);
 
     const local = targetActions.decideGitHubUpgradeChecklist({ handoffId, decision: 'returned', reason: '需要补验' });
+    const restoredOlder = await targetArchive.restore(archiveDir, 'incremental', ['tasks'], true);
+    assert.equal(restoredOlder.imported, 0);
+    assert.deepEqual(restoredOlder.conflicts, []);
     const backedUp = await archiveRecord(target);
     await targetArchive.backup(archiveDir, 'synthetic-github-archive', ['tasks']);
+    const restoredOwnBackup = await targetArchive.restore(archiveDir, 'incremental', ['tasks'], true);
+    assert.equal(restoredOwnBackup.imported, 0);
+    assert.deepEqual(restoredOwnBackup.conflicts, []);
+    const retained = targetActions.getGitHubUpgradeChecklist({ handoffId });
+    assert.equal(retained.status, 'returned');
+    assert.deepEqual(retained.sourceReceipts, [original]);
     const { store: finalStore, actions: finalActions } = setup(t);
     const finalAdapter = new WorkbenchRecoveryAdapter(finalStore);
     const changed = structuredClone(backedUp);
