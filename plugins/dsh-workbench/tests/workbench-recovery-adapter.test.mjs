@@ -132,6 +132,32 @@ describe('WorkbenchRecoveryAdapter', () => {
     expect(target.db.prepare("SELECT agent_id,skill_id,seq FROM agent_skills").get()).toEqual({ agent_id: 'agent-s', skill_id: 'skill-s', seq: 0 });
   });
 
+  it('keeps existing Agent skills when a legacy profile omits the skills field', async () => {
+    const target = fixture();
+    const at = '2026-12-01T08:00:00.000Z';
+    const fromArchive = '2026-12-02T08:00:00.000Z';
+    target.db.prepare("INSERT INTO skills(id,name,description,is_template,created_at,updated_at) VALUES('skill-local','本机技能','',0,?,?)").run(at, at);
+    target.db.prepare("INSERT INTO agents(id,name,description,status,created_at,updated_at) VALUES('agent-local','本机 Agent','','enabled',?,?)").run(at, at);
+    target.db.prepare("INSERT INTO agent_skills(agent_id,skill_id,seq) VALUES('agent-local','skill-local',0)").run();
+    const adapter = new WorkbenchRecoveryAdapter(target);
+    const apply = async (fields, updatedAt = fromArchive) => {
+      const expectedLocal = await adapter.listRecords(['agents']);
+      const original = expectedLocal.find(item => item.type === 'agent:profile');
+      const { skills, ...value } = original.value;
+      return adapter.applyRecords({ mode: 'overwrite', scopes: ['agents'], expectedLocal, confirmed: true,
+        records: [{ ...original, updatedAt, value: { ...value, name: '档案 Agent', updated_at: updatedAt, ...fields } }] });
+    };
+    const localSkills = () => target.db.prepare("SELECT skill_id FROM agent_skills WHERE agent_id='agent-local'").all();
+    expect(await apply({})).toMatchObject({ imported: 1, conflicts: [] });
+    expect(target.db.prepare("SELECT name,updated_at FROM agents WHERE id='agent-local'").get())
+      .toEqual({ name: '档案 Agent', updated_at: fromArchive });
+    expect(localSkills()).toEqual([{ skill_id: 'skill-local' }]);
+    expect(await apply({ skills: null })).toMatchObject({ imported: 0, conflicts: [expect.any(Object)] });
+    expect(localSkills()).toEqual([{ skill_id: 'skill-local' }]);
+    expect(await apply({ skills: [] }, '2026-12-03T08:00:00.000Z')).toMatchObject({ imported: 1, conflicts: [] });
+    expect(localSkills()).toEqual([]);
+  });
+
   it('restores an untouched goal under its original ID and leaves it idle', async () => {
     const source = fixture();
     const target = fixture();

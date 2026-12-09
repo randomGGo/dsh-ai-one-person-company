@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { planIncremental, readManifest, readManifestSnapshot, RECOVERY_FORMAT_VERSION, RecoveryService, writeManifest, createManifest } from '../../src/main/recovery/recovery-service';
+import { planIncremental, planOverwrite, readManifest, readManifestSnapshot, RECOVERY_FORMAT_VERSION, RecoveryService, writeManifest, createManifest } from '../../src/main/recovery/recovery-service';
 import type { RecoveryDataAdapter, RecoveryRecord } from '../../src/shared/recovery-types';
 
 const temps: string[] = [];
@@ -38,6 +38,20 @@ describe('archive recovery manifest', () => {
     expect(plan.keptLocal.map((item) => item.id)).toEqual(['equal', 'newer-local']);
   });
 
+  it.each([planIncremental, planOverwrite])('compares the same instant and ignores additional record metadata (%#)', (plan) => {
+    const local = [
+      rec('unchanged', '2026-12-08T23:00:00Z', { title: '同一项目', summary: { stage: 1, status: 'ready' } }),
+      rec('conflict', '2026-12-08T23:00:00Z', { title: '本机内容' }),
+    ];
+    const incoming = [
+      { ...rec('unchanged', '2026-12-09T07:00:00+08:00', { summary: { status: 'ready', stage: 1 }, title: '同一项目' }), optionalHint: '可忽略' },
+      rec('conflict', '2026-12-09T07:00:00+08:00', { title: '来自档案的另一个值' }),
+    ];
+    expect(plan(local, incoming)).toMatchObject({
+      importRecords: [], conflicts: [incoming[1]], keptLocal: local,
+    });
+  });
+
   it('requires explicit overwrite confirmation before reading or applying a restore', async () => {
     const dir = await tempDir();
     let applied = false;
@@ -67,6 +81,28 @@ describe('archive recovery manifest', () => {
     expect(manifest.coverage).toEqual(['projects']);
     expect(manifest.records[0]).toMatchObject({ id: 'unidentified-0', updatedAt: '', value: { name: 'needs-check' } });
     expect(manifest.records[1]).toMatchObject({ id: 'has-id', updatedAt: '' });
+  });
+
+  it('keeps the exact legacy file when writing a verified replacement manifest', async () => {
+    const dir = await tempDir();
+    const file = path.join(dir, '恢复清单.json');
+    const legacy = '{\n  "records": [{ "type": "project:record", "value": { "title": "待核对的原档案" } }]\n}\n';
+    await writeFile(file, legacy, 'utf8');
+    const { digest } = await readManifestSnapshot(dir);
+    const safe = rec('known', '2026-12-09T00:00:00Z', { title: '本机已确认项目' });
+    const service = new RecoveryService({
+      listRecords: async () => [safe],
+      applyRecords: async () => ({ imported: 0, keptLocal: 0, conflicts: [], skipped: 0 }),
+    });
+    const preserved = `恢复清单.原始-${digest}.json`;
+    const result = await service.backup(dir, 'synthetic-current', ['projects'], { expectedDigest: digest });
+    expect(await readFile(path.join(dir, preserved), 'utf8')).toBe(legacy);
+    expect(await readManifest(dir)).toEqual(result);
+    expect(result.records).toEqual([safe]);
+    const current = await readManifestSnapshot(dir);
+    await service.backup(dir, 'synthetic-current', ['projects'], { expectedDigest: current.digest });
+    expect((await readdir(dir)).sort()).toEqual([preserved, '恢复清单.json'].sort());
+    expect(await readFile(path.join(dir, preserved), 'utf8')).toBe(legacy);
   });
 
   it('rejects duplicate identities and keeps an invalid-time new record in the unresolved plan', async () => {

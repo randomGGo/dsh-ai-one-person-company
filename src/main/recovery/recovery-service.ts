@@ -2,6 +2,7 @@ import { lstat, open, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 
 import { RECOVERY_SCOPES, type RecoveryDataAdapter, type RecoveryManifest, type RecoveryMode, type RecoveryRecord, type RecoveryScope, type RecoverySummary } from '../../shared/recovery-types';
 
@@ -74,12 +75,16 @@ export function createManifest(input: {
   };
 }
 
-export async function readManifestSnapshot(root: string): Promise<{
+export function readManifestSnapshot(root: string) {
+  return readManifestSnapshotFile(safeArchivePath(root));
+}
+
+async function readManifestSnapshotFile(file: string): Promise<{
   manifest: RecoveryManifest;
   digest: string;
+  legacyBytes: Buffer | null;
   summary: { archiveId: string; generatedAt: string; coverage: RecoveryScope[]; records: number; unresolved: number };
 }> {
-  const file = safeArchivePath(root);
   let raw: Buffer;
   let handle;
   try {
@@ -103,7 +108,7 @@ export async function readManifestSnapshot(root: string): Promise<{
   await handle?.close();
   let parsed: unknown;
   try { parsed = JSON.parse(raw.toString('utf8')); } catch { throw new RecoveryError('恢复清单 JSON 已损坏'); }
-  if (!parsed || typeof parsed !== 'object') throw new RecoveryError('恢复清单格式无效');
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new RecoveryError('恢复清单格式无效');
   const source = parsed as Partial<RecoveryManifest>;
   if (source.format && source.format !== 'dsh-workbench-recovery') throw new RecoveryError('无法识别恢复清单格式');
   if (source.formatVersion !== undefined && !Number.isInteger(source.formatVersion)) throw new RecoveryError('恢复清单版本字段无效');
@@ -117,6 +122,10 @@ export async function readManifestSnapshot(root: string): Promise<{
     records: Array.isArray(source.records) ? source.records : [],
   } as RecoveryManifest;
   if (manifest.formatVersion > RECOVERY_FORMAT_VERSION || manifest.formatVersion < 1) throw new RecoveryError('恢复清单版本不兼容，请更新插件后再恢复', 'incompatible');
+  const legacy = !source.format || source.formatVersion === undefined || !manifest.archiveId
+    || !timestampIsValid(manifest.generatedAt) || !manifest.coverage.length || !Array.isArray(source.records)
+    || manifest.records.some(item => !item || typeof item !== 'object' || typeof item.type !== 'string' || !item.type
+      || typeof item.id !== 'string' || !item.id || typeof item.updatedAt !== 'string');
   if (!manifest.coverage.length) manifest.coverage = [...new Set(manifest.records.map((item) => {
     if (!item || typeof item !== 'object' || typeof item.type !== 'string') return null;
     return scopeForType(item.type);
@@ -134,6 +143,7 @@ export async function readManifestSnapshot(root: string): Promise<{
   return {
     manifest,
     digest: createHash('sha256').update(raw).digest('hex'),
+    legacyBytes: legacy ? raw : null,
     summary: {
       archiveId: manifest.archiveId,
       generatedAt: manifest.generatedAt,
@@ -142,6 +152,17 @@ export async function readManifestSnapshot(root: string): Promise<{
       unresolved: manifest.records.filter((item) => !timestampIsValid(item.updatedAt) || item.id.startsWith('unidentified-')).length,
     },
   };
+}
+
+async function preserveLegacyManifest(file: string, snapshot: Awaited<ReturnType<typeof readManifestSnapshotFile>>): Promise<void> {
+  if (!snapshot.legacyBytes) return;
+  const preserved = path.join(path.dirname(file), `恢复清单.原始-${snapshot.digest}.json`);
+  try {
+    await writeFile(preserved, snapshot.legacyBytes, { flag: 'wx' });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if ((await readManifestSnapshotFile(preserved)).digest !== snapshot.digest) throw new RecoveryError('原始恢复清单副本与当前档案不符');
+  }
 }
 
 export async function readManifest(root: string): Promise<RecoveryManifest> {
@@ -166,10 +187,9 @@ export async function writeManifest(root: string, manifest: RecoveryManifest, op
     throw error;
   });
   if (previous && (!previous.isFile() || previous.isSymbolicLink() || previous.nlink !== 1 || previous.size > MAX_RECOVERY_MANIFEST_BYTES)) throw new RecoveryError('现有恢复清单不是普通文件或超过大小限制');
-  if (Object.hasOwn(options, 'expectedDigest')) {
-    const currentDigest = previous ? (await readManifestSnapshot(root)).digest : null;
-    if (currentDigest !== options.expectedDigest) throw new RecoveryError('恢复清单在预览后发生变化');
-  }
+  const matchesPreview = Object.hasOwn(options, 'expectedDigest');
+  const snapshot = matchesPreview && previous ? await readManifestSnapshotFile(file) : null;
+  if (matchesPreview && (snapshot?.digest ?? null) !== options.expectedDigest) throw new RecoveryError('恢复清单在预览后发生变化');
   if (options.verifyBinding && await options.verifyBinding() !== true) throw new RecoveryError('协作档案绑定已变化');
   const rootIdentity = `${rootInfo.dev}:${rootInfo.ino}`;
   const temp = `${file}.${randomUUID()}.tmp`;
@@ -187,8 +207,9 @@ export async function writeManifest(root: string, manifest: RecoveryManifest, op
     });
     if ((previous === null) !== (current === null) || (previous && current && fileIdentity(previous) !== fileIdentity(current))
       || (current && (!current.isFile() || current.isSymbolicLink() || current.nlink !== 1))) throw new RecoveryError('现有恢复清单在写入期间发生变化');
-    if (Object.hasOwn(options, 'expectedDigest')) {
-      const currentDigest = current ? (await readManifestSnapshot(root)).digest : null;
+    if (snapshot) await preserveLegacyManifest(file, snapshot);
+    if (matchesPreview) {
+      const currentDigest = current ? (await readManifestSnapshotFile(file)).digest : null;
       if (currentDigest !== options.expectedDigest) throw new RecoveryError('恢复清单在预览后发生变化');
     }
     if (options.verifyBinding && await options.verifyBinding() !== true) throw new RecoveryError('协作档案绑定已变化');
@@ -198,6 +219,10 @@ export async function writeManifest(root: string, manifest: RecoveryManifest, op
     await rm(temp, { force: true }).catch(() => undefined);
     throw error;
   }
+}
+
+function sameRecordContent(left: RecoveryRecord, right: RecoveryRecord): boolean {
+  return left.relativePath === right.relativePath && isDeepStrictEqual(left.value, right.value);
 }
 
 export function planIncremental(local: RecoveryRecord[], incoming: RecoveryRecord[]) {
@@ -221,10 +246,9 @@ export function planIncremental(local: RecoveryRecord[], incoming: RecoveryRecor
     if (!timestampIsValid(record.updatedAt) || !timestampIsValid(current.updatedAt)) { conflicts.push(record); keptLocal.push(current); skipped++; continue; }
     const incomingTime = Date.parse(record.updatedAt);
     const localTime = Date.parse(current.updatedAt);
-    if (!Number.isFinite(incomingTime) || !Number.isFinite(localTime)) { conflicts.push(record); keptLocal.push(current); skipped++; continue; }
     if (incomingTime > localTime) importRecords.push(record);
     else if (incomingTime < localTime) keptLocal.push(current);
-    else if (JSON.stringify(record) === JSON.stringify(current)) keptLocal.push(current);
+    else if (sameRecordContent(record, current)) keptLocal.push(current);
     else { conflicts.push(record); keptLocal.push(current); }
   }
   return { importRecords, conflicts, keptLocal, skipped };
@@ -246,8 +270,8 @@ export function planOverwrite(local: RecoveryRecord[], incoming: RecoveryRecord[
       conflicts.push(record);
       if (current) keptIds.add(`${current.type}\0${current.id}`);
       skipped++;
-    } else if (current && record.updatedAt === current.updatedAt && JSON.stringify(record) !== JSON.stringify(current)) {
-      conflicts.push(record);
+    } else if (current && Date.parse(record.updatedAt) === Date.parse(current.updatedAt)) {
+      if (!sameRecordContent(record, current)) conflicts.push(record);
       keptIds.add(`${current.type}\0${current.id}`);
     } else {
       importRecords.push(record);
