@@ -3,7 +3,7 @@
 <p align="center"><strong>在 DSH 里分派 Agent、跟进任务、验收交付</strong></p>
 
 <p align="center">
-  <a href="https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.74">下载工作台 0.1.74</a> ·
+  <a href="https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.75">下载工作台 0.1.75</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#看看怎么用">看看怎么用</a> ·
   <a href="#协作档案集成">协作档案</a> ·
@@ -18,7 +18,7 @@ AI一人公司是面向独立开发者和个人经营者的 [DeepSeek Harness（
 
 ### 安装工作台
 
-1. 从 [0.1.74 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.74)下载 `local-dsh-workbench-0.1.74.tgz`，保留文件原样。
+1. 从 [0.1.75 发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.75)下载 `local-dsh-workbench-0.1.75.tgz`，保留文件原样。
 2. 打开 DSH 左侧的「插件管理」，选择「添加插件 → 安装第三方插件」，粘贴下载的 TGZ 文件完整路径，点击「安装」。安装后确认工作台已启用。
 3. 从 DSH 左侧栏打开「AI一人公司」。
 
@@ -81,6 +81,8 @@ flowchart TD
 3. **接手后**，Agent 从档案找到草稿和检查范围，只核对剩余的 Windows 下载链接，把结果登记到原任务。确认后更新《当前状态》，留好下一步和证据链接，下一次换会话仍可从同一入口接手。
 
 ## 插件内更新
+
+当前公开版为 0.1.75。已运行 0.1.75 时无需重复安装。0.1.75 发行页上的 `ai-workbench-update-from-0.1.74.zip` 用于从 0.1.74 冷升级。
 
 如尚未安装更新协调插件，可从[发行页](https://github.com/randomGGo/dsh-ai-one-person-company/releases/tag/v0.1.69)下载 `local-dsh-workbench-update-0.1.0.tgz`，在 DSH「插件管理」安装并启用。发行页里的 `ai-workbench-update.zip` 是更新包，可从工作台版本页下载。
 
