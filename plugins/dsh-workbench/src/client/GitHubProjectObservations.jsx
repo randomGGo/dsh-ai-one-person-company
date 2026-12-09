@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { GITHUB_TRAFFIC_MESSAGES } from '../shared/operations-workspace.mjs';
+import { GITHUB_PUBLIC_MESSAGES, GITHUB_TRAFFIC_MESSAGES } from '../shared/operations-workspace.mjs';
 
 const METRIC_LABELS = { releases: '发行', stars: '星标', feedback: '反馈', traffic: '流量' };
 const sourceKey = ({ owner, repository }) => `${owner}/${repository}`;
@@ -7,6 +7,23 @@ const displayDate = (value, formatDate) => value ? formatDate?.(value) ?? new Da
 
 function list(value) {
   return Array.isArray(value) ? value : [];
+}
+
+function MetricValue({ metric, data, formatDate }) {
+  if (!data) return <p>暂无成功读取的数据</p>;
+  if (metric === 'releases') return <ul>
+    {list(data).map(release => <li key={release.id}><a href={release.url} target="_blank" rel="noopener noreferrer">{release.title} · {release.tag}</a>
+      <span> · {release.publishedAt ? displayDate(release.publishedAt, formatDate) : '发布时间未知'}</span>
+      {list(release.assets).map(asset => <div key={asset.id}><a href={asset.downloadUrl} target="_blank" rel="noopener noreferrer" download>
+        下载 {asset.name}
+      </a><span> · {asset.downloadCount} 次下载 · {asset.size} bytes</span></div>)}
+    </li>)}
+  </ul>;
+  if (metric === 'stars') return <p>{data.count ?? '未取得'} 星标 · <a href={data.url} target="_blank" rel="noopener noreferrer">打开仓库</a></p>;
+  if (metric === 'feedback') return <ul>{list(data).map(item => <li key={item.id}>
+    <a href={item.url} target="_blank" rel="noopener noreferrer">#{item.number} {item.title}</a> · {item.state} · {item.comments} 条评论
+  </li>)}</ul>;
+  return <p>{data.viewCount} 次浏览／{data.uniqueVisitors} 独立访客 · {data.cloneCount} 次克隆／{data.uniqueCloners} 独立克隆者 · {data.window}</p>;
 }
 
 export function GitHubProjectObservations({ adapter, projectId, cardId, revision = 0, version = 2, defaultRepository, formatDate,
@@ -34,19 +51,24 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
     else setObservations(null);
     const knownSources = await adapter.listGitHubProjectSources(target);
     setSources(knownSources);
-    if (!historySource && knownSources.length) setHistorySource(sourceKey(knownSources[0]));
-    if (historySource) {
-      const selected = knownSources.find(item => sourceKey(item) === historySource);
-      if (selected) setHistory(await adapter.listGitHubProjectHistory({ ...target, ...selected }));
-      else setHistory([]);
-    }
-  }, [adapter, projectId, cardId, historySource, defaultRepository]);
+    setHistorySource(previous => knownSources.some(item => sourceKey(item) === previous) ? previous
+      : knownSources.length ? sourceKey(knownSources[0]) : '');
+  }, [adapter, projectId, cardId, defaultRepository]);
 
   useEffect(() => {
     let live = true;
     void refreshView().catch(() => { if (live) setNotice('无法读取 GitHub 项目记录。'); });
     return () => { live = false; };
   }, [refreshView, revision, version]);
+
+  useEffect(() => {
+    let live = true;
+    const selected = sources.find(item => sourceKey(item) === historySource);
+    setHistory([]);
+    if (selected) void adapter.listGitHubProjectHistory({ projectId, cardId, owner: selected.owner, repository: selected.repository })
+      .then(items => { if (live) setHistory(items); }, () => { if (live) setNotice('无法读取所选来源的历史观察。'); });
+    return () => { live = false; };
+  }, [adapter, projectId, cardId, historySource, sources]);
 
   const run = async (operation, success = '') => {
     if (busy) return;
@@ -58,7 +80,7 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
       if (success) setNotice(success);
     } catch (error) {
       await refreshView().catch(() => {});
-      setNotice(GITHUB_TRAFFIC_MESSAGES[error?.message] ?? '操作未完成；已保存的数据仍可查看并重试。');
+      setNotice(GITHUB_TRAFFIC_MESSAGES[error?.message] ?? GITHUB_PUBLIC_MESSAGES[error?.message] ?? '操作未完成，已保存的数据仍可查看。');
     } finally { setBusy(false); onStateChanged?.(); }
   };
 
@@ -68,10 +90,12 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
   const readError = observations?.lastError;
   const rolledBack = readError === 'github-project-module-rolled-back';
   const trafficNotice = GITHUB_TRAFFIC_MESSAGES[readError];
-  const shownNotice = (active && hasTraffic && trafficNotice) || notice;
+  const shownNotice = (active && hasTraffic && trafficNotice)
+    || (binding?.status === 'disconnected' && GITHUB_PUBLIC_MESSAGES[readError]) || notice;
   const allMetrics = observations?.metrics ?? {};
   const metrics = moduleVersion >= 2 ? allMetrics : allMetrics.releases ? { releases: allMetrics.releases } : {};
   const source = useMemo(() => binding ? `${binding.repository_owner}/${binding.repository_name}` : '', [binding]);
+  const sameRepository = source === `${owner.trim().toLowerCase()}/${repository.trim().toLowerCase()}`;
 
   const seedSuggestion = () => {
     const evidence = [];
@@ -115,23 +139,26 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
     }}>
       <label>仓库所有者 <input value={owner} onChange={event => setOwner(event.target.value)} required maxLength={100} /></label>
       <label>仓库名 <input value={repository} onChange={event => setRepository(event.target.value)} required maxLength={100} /></label>
-      <button className="button button-primary" type="submit" disabled={busy || !owner.trim() || !repository.trim()}>
-        {binding ? (source === `${owner.trim()}/${repository.trim()}` ? '重连此仓库' : '绑定新仓库') : '绑定仓库'}
+      <button className="button button-primary" type="submit" disabled={busy || !owner.trim() || !repository.trim() || sameRepository}>
+        {binding ? '绑定新仓库' : '绑定仓库'}
       </button>
       {binding && active && <button className="button" type="button" disabled={busy}
         onClick={() => void run(() => adapter.setGitHubProjectStatus({ bindingId: binding.binding_id, status: 'disabled' }), '已停用 GitHub 取数。')}>
         停用
       </button>}
       {binding && binding.status === 'disabled' && <button className="button" type="button" disabled={busy}
-        onClick={() => void run(() => adapter.bindGitHubProject({ projectId, cardId, owner: binding.repository_owner, repository: binding.repository_name }), '已沿原仓库重连。')}>
+        onClick={() => void run(async () => {
+          await adapter.bindGitHubProject({ projectId, cardId, owner: binding.repository_owner, repository: binding.repository_name });
+          await adapter.refreshGitHubProject({ bindingId: binding.binding_id, includeTraffic: hasTraffic });
+        }, '已沿原仓库重连并刷新。')}>
         重连
       </button>}
     </form>
     {binding && <>
       <div className="project-progress-actions">
-        <button className="button" type="button" disabled={busy || !active}
+        <button className="button" type="button" disabled={busy || binding.status === 'disabled'}
           onClick={() => void run(() => adapter.refreshGitHubProject({ bindingId: binding.binding_id, includeTraffic: hasTraffic }), 'GitHub 数据已刷新。')}>
-          刷新数据
+          {binding.status === 'disconnected' ? '重连并刷新' : '刷新数据'}
         </button>
         {moduleVersion >= 2 && <><span>流量权限 · {hasTraffic ? '已明确启用' : '未启用'}</span>
         <button className="button" type="button" disabled={busy || !active || hasTraffic}
@@ -144,24 +171,13 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
         </button>}</>}
       </div>
       {moduleVersion >= 2 && <p>流量读取使用本机已登录的 GitHub CLI，在你启用权限并刷新时执行。</p>}
-      <p>最近成功读取：{displayDate(observations?.lastSuccessAt, formatDate)}{readError && !trafficNotice && !rolledBack ? ` · ${readError}` : ''}</p>
+      <p>最近成功读取：{displayDate(observations?.lastSuccessAt, formatDate)}</p>
       <div className="github-project-metrics">
         {Object.entries(METRIC_LABELS).filter(([metric]) => moduleVersion >= 2 || metric === 'releases').map(([metric, label]) => {
           const value = metrics[metric];
-          const data = value?.data;
           return <article key={metric} className="github-upgrade-release">
             <div className="project-progress-actions"><b>{label}</b><span>{displayDate(value?.capturedAt, formatDate)}</span></div>
-            {!data ? <p>暂无成功读取的数据</p> : metric === 'releases' ? <ul>
-              {list(data).map(release => <li key={release.id}><a href={release.url} target="_blank" rel="noopener noreferrer">{release.title} · {release.tag}</a>
-                <span> · {release.publishedAt ? displayDate(release.publishedAt, formatDate) : '发布时间未知'}</span>
-                {list(release.assets).map(asset => <div key={asset.id}><a href={asset.downloadUrl} target="_blank" rel="noopener noreferrer" download>
-                  下载 {asset.name}
-                </a><span> · {asset.downloadCount} 次下载 · {asset.size} bytes</span></div>)}
-              </li>)}
-            </ul> : metric === 'stars' ? <p>{data.count ?? '未取得'} 星标 · <a href={data.url} target="_blank" rel="noopener noreferrer">打开仓库</a></p>
-              : metric === 'feedback' ? <ul>{list(data).map(item => <li key={item.id}>
-                <a href={item.url} target="_blank" rel="noopener noreferrer">#{item.number} {item.title}</a> · {item.state} · {item.comments} 条评论
-              </li>)}</ul> : <p>{data.viewCount} 次浏览／{data.uniqueVisitors} 独立访客 · {data.cloneCount} 次克隆／{data.uniqueCloners} 独立克隆者 · {data.window}</p>}
+            <MetricValue metric={metric} data={value?.data} formatDate={formatDate} />
           </article>;
         })}
       </div>
@@ -170,9 +186,10 @@ export function GitHubProjectObservations({ adapter, projectId, cardId, revision
         <label>来源 <select value={historySource} onChange={event => setHistorySource(event.target.value)}>
           {sources.map(item => <option key={sourceKey(item)} value={sourceKey(item)}>{sourceKey(item)}</option>)}
         </select></label>
-        {history.length === 0 ? <p>该来源暂无历史观察。</p> : <ul>{history.map(item => <li key={item.id}>
-          {METRIC_LABELS[item.metric]} · {displayDate(item.capturedAt, formatDate)} · {item.repository}
-        </li>)}</ul>}
+        {history.length === 0 ? <p>该来源暂无历史观察。</p> : <ul>{history.map(item => <li key={item.id}><details>
+          <summary>{METRIC_LABELS[item.metric]} · {displayDate(item.capturedAt, formatDate)} · {item.repository}</summary>
+          <MetricValue metric={item.metric} data={item.data} formatDate={formatDate} />
+        </details></li>)}</ul>}
       </details>
       <details onToggle={event => { if (event.currentTarget.open && !suggestionTitle) seedSuggestion(); }}>
         <summary>根据观察拟一条交办建议</summary>
