@@ -45,8 +45,8 @@ it('keeps the editable suggestion tied to the displayed repository and observati
     await page.getByText('合成发行 0 · v0.1.0').waitFor();
     await page.getByText('根据观察拟一条交办建议', { exact: true }).click();
     const body = page.getByRole('textbox', { name: '建议与依据' });
+    await expect.poll(() => body.inputValue(), { timeout: 10000 }).toContain('引用依据和一项可执行的下一步');
     const prefilled = await body.inputValue();
-    expect(prefilled).toContain('引用依据和一项可执行的下一步');
     expect(prefilled).toContain('v0.1.0');
     expect(prefilled).not.toContain('流量窗口');
     await body.fill(prefilled + '\n补充核对发布日期。');
@@ -54,6 +54,7 @@ it('keeps the editable suggestion tied to the displayed repository and observati
     await refresh.press('Enter');
     await page.getByText('合成发行 1 · v0.1.1').waitFor();
     const open = page.getByRole('button', { name: '打开项目交办', exact: true });
+    await expect.poll(() => open.isEnabled(), { timeout: 10000 }).toBe(true);
     await open.press('Enter');
     const [first] = await page.evaluate(() => window.submissions);
     expect(first.source).toEqual({ repository: 'synthetic/original', observationIds: ['release-0'] });
@@ -64,7 +65,10 @@ it('keeps the editable suggestion tied to the displayed repository and observati
     await refresh.press('Enter');
     await page.getByText('仓库或数据权限已变化，请重新核对建议依据。').waitFor();
     expect(await open.isEnabled()).toBe(false);
-    await page.getByRole('button', { name: '按当前数据拟建议' }).press('Enter');
+    const reseed = page.getByRole('button', { name: '按当前数据拟建议' });
+    await expect.poll(() => reseed.isEnabled(), { timeout: 10000 }).toBe(true);
+    await reseed.press('Enter');
+    await expect.poll(() => open.isEnabled(), { timeout: 10000 }).toBe(true);
     await open.press('Enter');
     const submissions = await page.evaluate(() => window.submissions);
     expect(submissions[1].source).toEqual({ repository: 'synthetic/changed', observationIds: ['release-2'] });
