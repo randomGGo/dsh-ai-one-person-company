@@ -756,12 +756,15 @@ export class WorkbenchRecoveryAdapter {
             case 'agent:skill': insertOrUpdate(db, 'skills', item.value, 'id', ['id','name','description','is_template','created_at','updated_at']); break;
             case 'agent:profile': {
               const value = item.value;
-              const skills = Array.isArray(value.skills) ? value.skills : [];
+              const hasSkills = Object.hasOwn(value, 'skills');
+              if (hasSkills && !Array.isArray(value.skills)) throw new Error('recovery-agent-skills-invalid');
               const existing = db.prepare('SELECT status FROM agents WHERE id=?').get(value.id);
               const safeValue = { ...value, status: existing?.status ?? 'disabled' };
               insertOrUpdate(db, 'agents', safeValue, 'id', ['id','name','description','project_name','position_id','manager_id','role_label','status','created_at','updated_at']);
-              db.prepare('DELETE FROM agent_skills WHERE agent_id=?').run(value.id);
-              for (const relation of skills) db.prepare('INSERT INTO agent_skills(agent_id,skill_id,seq) VALUES(?,?,?)').run(value.id, relation.skillId, relation.seq);
+              if (hasSkills) {
+                db.prepare('DELETE FROM agent_skills WHERE agent_id=?').run(value.id);
+                for (const relation of value.skills) db.prepare('INSERT INTO agent_skills(agent_id,skill_id,seq) VALUES(?,?,?)').run(value.id, relation.skillId, relation.seq);
+              }
               break;
             }
             case 'agent:template-version': {
