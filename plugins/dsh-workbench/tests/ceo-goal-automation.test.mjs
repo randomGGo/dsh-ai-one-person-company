@@ -19,8 +19,7 @@ import { registerOperatingProjectForCard } from '../src/host/operations-workspac
 const fixtures = [];
 const model = 'fixed-model';
 
-async function fixture() {
-  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ceo-automatic-handoff-'));
+async function fixture({ stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ceo-automatic-handoff-')), starts = [] } = {}) {
   const store = new WorkbenchStore(stateDir);
   const context = { stateDir, store };
   fixtures.push(context);
@@ -40,7 +39,6 @@ async function fixture() {
     groups: [{ id: 'fixed-provider', name: 'Fixed', models: [{ id: model, name: 'Fixed' }] }],
   }) });
   context.product = product;
-  const starts = [];
   store.setExecutionConcurrency(4);
   const executor = {
     isNativeExecutionReady: () => true,
@@ -73,7 +71,13 @@ async function fixture() {
     product.completeNativeExecutionResult(id, task.execution.sessionId, output, task.execution.requestId);
     await product.onHandoffTerminal(id);
   };
-  return { store, starts, begin, save, read, complete, call, workspaceSelection, product, executor };
+  const restart = async () => {
+    await product.close();
+    store.close();
+    fixtures.splice(fixtures.indexOf(context), 1);
+    return fixture({ stateDir, starts });
+  };
+  return { store, starts, begin, save, read, complete, call, workspaceSelection, product, executor, restart };
 }
 
 afterEach(async () => {
@@ -321,7 +325,7 @@ it.each([false, true])('keeps the original project paused when its repository or
 });
 
 it('keeps the GitHub observations selected before refresh and binds retries to the same evidence', async () => {
-  const { store, call, read, begin, complete, starts, product } = await fixture();
+  const { store, call, read, begin, complete, starts, product, restart } = await fixture();
   const card = store.saveCard({ title: '合成发布复盘', projectName: '合成发布复盘', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
   const other = store.saveCard({ title: '合成发布复盘', projectName: '合成发布复盘', responsibleAgentId: DEFAULT_PROJECT_MANAGER_AGENT_ID });
   for (const projectCard of [card, other]) {
@@ -364,7 +368,7 @@ it('keeps the GitHub observations selected before refresh and binds retries to t
   expect(await call('saveProjectCeoTarget', input)).toMatchObject({ id: saved.id, cardId: card.id });
   expect(() => call('saveProjectCeoTarget', { ...input, githubSource: { ...input.githubSource, observationIds: [fresh] } }))
     .toThrow('request-id-conflict');
-  const setTraffic = enabled => store.db.prepare('UPDATE workbench_github_project_bindings SET traffic_permission=? WHERE binding_id=?')
+  const setTraffic = (enabled, currentStore = store) => currentStore.db.prepare('UPDATE workbench_github_project_bindings SET traffic_permission=? WHERE binding_id=?')
     .run(Number(enabled), binding);
   setTraffic(false);
   const beforePlanning = await begin(saved.id);
@@ -395,9 +399,9 @@ it('keeps the GitHub observations selected before refresh and binds retries to t
   const running = await begin(saved.id);
   expect(running.receipt.handoffId).toBe(result.receipt.handoffId);
   const child = store.getHandoff(running.receipt.firstTaskId);
-  const taskContext = handoff => product.getGoalWorkflowTaskContext({ handoff,
+  const taskContext = (handoff, currentProduct = product) => currentProduct.getGoalWorkflowTaskContext({ handoff,
     sessionId: handoff.execution.sessionId, requestId: handoff.execution.requestId });
-  const packet = handoff => JSON.parse(taskContext(handoff).split('\n').find(line => line.startsWith('{"rootHandoffId"')));
+  const packet = (handoff, currentProduct) => JSON.parse(taskContext(handoff, currentProduct).split('\n').find(line => line.startsWith('{"rootHandoffId"')));
   expect(packet(child).githubObservations).toEqual({ repository: 'synthetic/release', observations: picked });
   setTraffic(false);
   expect(() => taskContext(child)).toThrow('github-source-required');
@@ -429,16 +433,26 @@ it('keeps the GitHub observations selected before refresh and binds retries to t
   expect(store.getNativeTextAuthorization(reserved[0].handoffId).modelRequests).toBe(0);
   expect((await begin(saved.id)).automation).toMatchObject({ reason: 'github-source-required' });
 
-  setTraffic(true);
-  const [reviewing, retried] = await Promise.all([begin(saved.id), begin(saved.id)]);
-  const reviewer = store.getHandoff(reviewing.executionProgress.handoffId);
+  const reopened = await restart();
+  expect((await reopened.read(saved.id)).automation).toMatchObject({ reason: 'github-source-required' });
+  expect((await reopened.begin(saved.id)).automation).toMatchObject({ reason: 'github-source-required' });
+  expect(starts).toEqual([ceo.handoffId, child.id]);
+  const pendingReview = reopened.store.getHandoff(reserved[0].handoffId);
+  expect(pendingReview.execution).toMatchObject({ status: 'pending', requestId: null });
+  expect(reopened.store.getNativeTextAuthorization(pendingReview.id)).toMatchObject({
+    authorizationId: reserved[0].authorizationId, modelRequests: 0,
+  });
+
+  setTraffic(true, reopened.store);
+  const [reviewing, retried] = await Promise.all([reopened.begin(saved.id), reopened.begin(saved.id)]);
+  const reviewer = reopened.store.getHandoff(reviewing.executionProgress.handoffId);
   expect(retried.executionProgress.handoffId).toBe(reviewer.id);
   expect(reviewer.id).toBe(reserved[0].handoffId);
-  expect(store.getNativeTextAuthorization(reviewer.id).authorizationId).toBe(reserved[0].authorizationId);
+  expect(reopened.store.getNativeTextAuthorization(reviewer.id).authorizationId).toBe(reserved[0].authorizationId);
   expect(reviewing.receipt.handoffId).toBe(result.receipt.handoffId);
-  expect(packet(reviewer).githubObservations).toEqual({ repository: 'synthetic/release', observations: picked });
+  expect(packet(reviewer, reopened.product).githubObservations).toEqual({ repository: 'synthetic/release', observations: picked });
   expect(starts).toEqual([ceo.handoffId, child.id, reviewer.id]);
-  expect(store.db.prepare('SELECT count(*) AS n FROM workbench_unassigned_targets').get().n).toBe(1);
+  expect(reopened.store.db.prepare('SELECT count(*) AS n FROM workbench_unassigned_targets').get().n).toBe(1);
 });
 
 it('adds one missing project specialist only after the Owner confirms and reuses the original CEO task', async () => {
