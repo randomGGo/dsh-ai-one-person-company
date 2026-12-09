@@ -498,13 +498,15 @@ describe('video team handoff Markdown export', () => {
 
   it('exports only editable text and whitelisted evidence labels, without serializing evidence identifiers or metrics', () => {
     const markdown = buildVideoTeamHandoffMarkdown(syntheticDraft);
-    for (const section of ['## 试做目标与结构方向', '## 待验证假设', '## 交付物', '## 验收标准', '## 证据质量与事实范围', '## 试验可比性与结论边界']) {
+    for (const section of ['## 试做目标与结构方向', '## 待验证假设', '## 交付物', '## 验收标准', '## 数据依据']) {
       expect(markdown).toContain(section);
     }
     expect(markdown).toContain(syntheticDraft.goal);
     expect(markdown).toContain(syntheticDraft.hypotheses[0]);
     expect(markdown).toContain(syntheticDraft.hypotheses[1]);
-    expect(markdown).toContain('分享前请核对填写内容');
+    expect(markdown).not.toContain('导出范围与隐私');
+    expect(markdown).not.toContain('分享前请核对填写内容');
+    expect(markdown.match(/发布后观察时长未对齐/gu)).toHaveLength(1);
     expect(markdown).toContain(syntheticDraft.deliverable);
     for (const line of syntheticDraft.acceptance) expect(markdown).toContain(line);
     expect(markdown).toContain('2026-11-09T04:00:00.000Z');
@@ -512,6 +514,22 @@ describe('video team handoff Markdown export', () => {
     for (const secret of ['synthetic-account-secret', 'synthetic-snapshot-secret', 'C:\\private\\workbench.sqlite3', 'synthetic-token-secret', '88,888', '9,999', 'do-not-export']) {
       expect(markdown).not.toContain(secret);
     }
+  });
+
+  it('omits blank business sections and keeps the specific reason the evidence cannot be compared', () => {
+    const markdown = buildVideoTeamHandoffMarkdown({
+      ...syntheticDraft,
+      goal: ' ',
+      hypotheses: ['\t'],
+      deliverable: '',
+      script: '\n',
+      acceptance: [],
+      evidence: { ...syntheticDraft.evidence, comparisonReason: 'missing_shared_metric' },
+    });
+    expect(markdown.match(/^## .*$/gmu)).toEqual(['## 数据依据']);
+    expect(markdown).toContain('两份快照缺少共同的作品指标');
+    expect(markdown).not.toContain('待填写');
+    expect(markdown).not.toContain('观察时长未对齐');
   });
 
   it('creates a local Markdown download from the supplied draft without calling any adapter', async () => {
