@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { mainRepositoryRoot } from './artifact-paths.mjs';
 
-export function zipReaderBuildOptions() {
-  const require = createRequire(import.meta.url);
+export function zipReaderBuildOptions(repository = mainRepositoryRoot()) {
+  const require = createRequire(path.join(repository, 'package.json'));
   const yauzl = createRequire(require.resolve('yauzl'));
   const fdSlicer = createRequire(yauzl.resolve('fd-slicer'));
   const licenses = [['yauzl', require], ['fd-slicer', yauzl], ['buffer-crc32', yauzl], ['pend', fdSlicer]]
@@ -16,7 +17,7 @@ export function zipReaderBuildOptions() {
       name: 'bundle-workbench-zip-reader',
       setup(build) {
         build.onResolve({ filter: /^(yauzl|fd-slicer|buffer-crc32|pend)$/ }, ({ path: name, importer }) => ({
-          path: createRequire(importer).resolve(name),
+          path: (name === 'yauzl' ? require : createRequire(importer)).resolve(name),
         }));
       },
     }],

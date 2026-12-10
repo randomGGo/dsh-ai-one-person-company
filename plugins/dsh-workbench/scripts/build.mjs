@@ -3,15 +3,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { readAsarEntry } from './asar-reader.mjs';
 import { LIVE_UPDATE_PROTOCOL, LIVE_UPDATE_QUEUE_PROTOCOL, LIVE_UPDATE_ROTATION_PROTOCOL } from '../src/shared/live-update-hold.mjs';
 import { createReleaseProvenance, writeReleaseProvenance } from './release-provenance.mjs';
 import { zipReaderBuildOptions } from './zip-reader-build.mjs';
+import { developmentDistPath, mainRepositoryRoot, pluginRoot, stagePackageMetadata } from './artifact-paths.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const repo = path.resolve(root, '../..');
-const outDir = path.join(root, 'dist');
+const root = pluginRoot;
+const repo = mainRepositoryRoot(root);
+const outDir = developmentDistPath(repo, root);
 fsSync.mkdirSync(outDir, { recursive: true });
 const workbenchBuiltAt = new Date().toISOString();
 const require = createRequire(path.join(repo, 'package.json'));
@@ -47,7 +47,7 @@ for (const [name, text] of browserLicenses) {
   }
 }
 const noticeFooter = `/*!\n${[license, notices].join('\n\n').replaceAll('*/', '* /')}\n*/`;
-const zipReaderOptions = zipReaderBuildOptions();
+const zipReaderOptions = zipReaderBuildOptions(repo);
 
 const remoteInfoSource = readAsarEntry(asarPath, 'dsh/node_modules/@deepseek-ai/dsh-typert-protocol/lib/types/remote-info.js');
 const zodPrefix = 'dsh/node_modules/zod/';
@@ -89,7 +89,7 @@ const host = await esbuild.build({
   define: { __WORKBENCH_BUILT_AT__: JSON.stringify(workbenchBuiltAt) },
 });
 const client = await esbuild.build({
-  absWorkingDir: repo, preserveSymlinks: true,
+  absWorkingDir: repo, preserveSymlinks: true, nodePaths: [path.join(repo, 'node_modules')],
   entryPoints: [path.join(root, 'src/client/dsh-client.mjs')], bundle: true, platform: 'browser', format: 'cjs', target: 'es2022',
   external: ['react'], plugins: [remoteInfoPlugin, stylePlugin, zodPlugin], define: {
     __WORKBENCH_BUILT_AT__: JSON.stringify(workbenchBuiltAt),
@@ -107,11 +107,11 @@ await fs.writeFile(path.join(outDir, 'index.mjs'), host.outputFiles[0].contents)
 await fs.writeFile(path.join(outDir, 'client.bundle.js'), clientBundle, 'utf8');
 await fs.copyFile(path.join(root, 'src/host/native-archive-metadata.py'), path.join(outDir, 'native-archive-metadata.py'));
 
-const git = (args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+const git = (args) => execFileSync('git', args, { cwd: path.resolve(root, '../..'), encoding: 'utf8' }).trim();
 const status = git(['status', '--porcelain=v1', '--untracked-files=all']);
 const changedFiles = status.split(/\r?\n/).filter(Boolean).map((line) => line.slice(3).replaceAll('\\', '/'));
 const packageJson = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
-const packageLock = JSON.parse(await fs.readFile(path.join(repo, 'package-lock.json'), 'utf8'));
+const packageLock = JSON.parse(await fs.readFile(path.join(root, '../../package-lock.json'), 'utf8'));
 const manifest = createReleaseProvenance({
   packageJson,
   packageLock,
@@ -146,4 +146,5 @@ writeReleaseProvenance(path.join(outDir, 'release-provenance.json'), manifest);
 
 execFileSync(process.execPath, ['--check', path.join(outDir, 'index.mjs')]);
 execFileSync(process.execPath, ['--check', path.join(outDir, 'client.bundle.js')]);
+stagePackageMetadata(root, outDir);
 process.stdout.write(`built index.mjs (${host.outputFiles[0].contents.byteLength} bytes), client.bundle.js (${Buffer.byteLength(clientBundle)} bytes), and release provenance\n`);

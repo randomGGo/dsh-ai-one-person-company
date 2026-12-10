@@ -8,6 +8,7 @@ import { verifyReleaseProvenance } from './release-provenance.mjs';
 import { hashPluginRootContract } from './safe-start-layout.mjs';
 import { coldSchemaEffect } from '../src/shared/update-schema.mjs';
 import { RELEASE_OWNER as OWNER, RELEASE_REPO as REPO, updateBaselineLabel } from '../src/shared/release-source.mjs';
+import { developmentDistPath, mainRepositoryRoot, pluginRoot, releaseArtifactDir, releaseOutputPath } from './artifact-paths.mjs';
 
 const PLUGIN_PREFIX = 'plugins/dsh-workbench/';
 const PLUGIN_NAME = '@local/dsh-workbench';
@@ -133,7 +134,7 @@ function safeInstallPolicy(evidence, provenance, dshCompatibility, rootContractH
   };
 }
 
-export function buildUpdatePackage({ distPath, channel, tagName, repositoryPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..'), safeInstallEvidence = null }) {
+export function buildUpdatePackage({ distPath, channel, tagName, repositoryPath = mainRepositoryRoot(), safeInstallEvidence = null }) {
   if (typeof distPath !== 'string' || !path.isAbsolute(distPath) || typeof repositoryPath !== 'string' || !path.isAbsolute(repositoryPath)
     || !['stable', 'test'].includes(channel)
     || typeof tagName !== 'string' || !/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(tagName)) {
@@ -147,8 +148,9 @@ export function buildUpdatePackage({ distPath, channel, tagName, repositoryPath 
   const root = fs.realpathSync(distPath);
   const rootStat = fs.lstatSync(distPath);
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error('update-package-dist-invalid');
-  const formalDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
-  if (path.resolve(root) === formalDist || (fs.existsSync(formalDist) && path.resolve(root) === fs.realpathSync(formalDist))) {
+  const formalDists = [path.join(pluginRoot, 'dist'), path.join(repositoryPath, 'plugins/dsh-workbench/dist')].map((value) => path.resolve(value));
+  if (formalDists.some((formalDist) => path.resolve(root) === formalDist
+    || (fs.existsSync(formalDist) && path.resolve(root) === fs.realpathSync(formalDist)))) {
     throw new Error('update-package-formal-dist-forbidden');
   }
   const provenancePath = path.join(root, 'release-provenance.json');
@@ -199,8 +201,11 @@ export function writeUpdatePackage({ distPath, channel, tagName, outputPath, rep
   if (typeof outputPath !== 'string' || !path.isAbsolute(outputPath) || fs.existsSync(outputPath)) throw new Error('update-package-output-must-not-exist');
   const parent = fs.realpathSync(path.dirname(outputPath));
   if (path.resolve(parent, path.basename(outputPath)) !== path.resolve(outputPath)) throw new Error('update-package-output-invalid');
-  const formalDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
-  if (parent === formalDist || parent.startsWith(`${formalDist}${path.sep}`)) throw new Error('update-package-formal-dist-forbidden');
+  const formalDists = [path.join(pluginRoot, 'dist'), path.join(repositoryPath ?? mainRepositoryRoot(), 'plugins/dsh-workbench/dist')]
+    .map((value) => path.resolve(value));
+  if (formalDists.some((formalDist) => parent === formalDist || parent.startsWith(`${formalDist}${path.sep}`))) {
+    throw new Error('update-package-formal-dist-forbidden');
+  }
   const result = buildUpdatePackage({ distPath, channel, tagName, repositoryPath, safeInstallEvidence });
   if (coldSchemaEffect(result.manifest.installPolicy?.databaseSchemaEffect) && path.basename(outputPath) !== result.fileName) {
     throw new Error('update-package-output-name-invalid');
@@ -210,14 +215,14 @@ export function writeUpdatePackage({ distPath, channel, tagName, outputPath, rep
 }
 
 function parseArgs(args) {
-  const required = ['--dist', '--channel', '--tag', '--output'];
+  const required = ['--channel', '--tag'];
   const values = Object.create(null);
   for (let index = 0; index < args.length; index += 2) {
     const key = args[index];
-    if (![...required, '--safe-install-evidence'].includes(key) || !args[index + 1] || Object.hasOwn(values, key)) throw new Error('update-package-arguments-invalid');
+    if (!['--dist', '--channel', '--tag', '--output', '--safe-install-evidence'].includes(key) || !args[index + 1] || Object.hasOwn(values, key)) throw new Error('update-package-arguments-invalid');
     values[key] = args[index + 1];
   }
-  if (!required.every((key) => Object.hasOwn(values, key))) throw new Error('usage: node scripts/package-update.mjs --dist <absolute-verified-dist> --channel stable|test --tag vX.Y.Z[-pre] --output <absolute-new-zip-path> [--safe-install-evidence <absolute-json-path>]');
+  if (!required.every((key) => Object.hasOwn(values, key))) throw new Error('usage: node scripts/package-update.mjs --channel stable|test --tag vX.Y.Z[-pre] [--dist <absolute-verified-dist>] [--output <absolute-new-zip-path>] [--safe-install-evidence <absolute-json-path>]');
   return values;
 }
 
@@ -226,8 +231,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     const args = parseArgs(process.argv.slice(2));
     const evidencePath = args['--safe-install-evidence'];
     if (evidencePath && (!path.isAbsolute(evidencePath) || fs.statSync(evidencePath).size > 32 * 1024)) throw new Error('update-safe-install-evidence-path-invalid');
-    const result = writeUpdatePackage({ distPath: args['--dist'], channel: args['--channel'], tagName: args['--tag'], outputPath: args['--output'],
-      safeInstallEvidence: evidencePath ? JSON.parse(fs.readFileSync(evidencePath, 'utf8')) : null });
+    const repositoryPath = mainRepositoryRoot();
+    const commit = execFileSync('git', ['rev-parse', '--verify', `${args['--tag']}^{commit}`], { cwd: repositoryPath, encoding: 'utf8', windowsHide: true }).trim();
+    const version = args['--tag'].slice(1);
+    const safeInstallEvidence = evidencePath ? JSON.parse(fs.readFileSync(evidencePath, 'utf8')) : null;
+    const defaultFileName = coldSchemaEffect(safeInstallEvidence?.databaseSchemaEffect)
+      ? `ai-workbench-update-from-${safeInstallEvidence.previous?.version}.zip` : 'ai-workbench-update.zip';
+    const directory = releaseArtifactDir(version, commit, repositoryPath);
+    const outputPath = releaseOutputPath(directory, args['--output'] ?? path.join(directory, defaultFileName));
+    const distPath = args['--dist'] ?? developmentDistPath(repositoryPath);
+    const result = writeUpdatePackage({ distPath, channel: args['--channel'], tagName: args['--tag'], outputPath, repositoryPath, safeInstallEvidence });
     process.stdout.write(`${result.fileName} ${result.archive.byteLength} bytes sha256:${result.sha256}\n`);
     if (result.manifest.installPolicy) {
       const policy = result.manifest.installPolicy;

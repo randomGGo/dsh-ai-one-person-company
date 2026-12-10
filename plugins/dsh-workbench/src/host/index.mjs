@@ -20,6 +20,7 @@ import { createDshModelTrialTransport } from './dsh-model-trial-transport.mjs';
 import pluginPackage from '../../package.json' with { type: 'json' };
 import releaseNotes from '../release/current.json' with { type: 'json' };
 import { createPluginUpdater } from './plugin-updater.mjs';
+import { installedPluginRoot } from '../../scripts/safe-start-layout.mjs';
 import { createVersionQueryConversation } from './version-query-conversation.mjs';
 import { assertOperatingSchemaReadyForLiveUpdate, createUpdateMaintenance, hasEnabledWorkbenchAutomation } from './update-maintenance.mjs';
 import { readLiveUpdateHold } from '../shared/live-update-hold.mjs';
@@ -55,7 +56,8 @@ export async function apply(ctx) {
     finally { previousDatabase.close(); }
   }
   const runningBuildTime = typeof __WORKBENCH_BUILT_AT__ === 'undefined' ? null : __WORKBENCH_BUILT_AT__;
-  const updater = createPluginUpdater({ stateDir, currentVersion: pluginPackage.version, dshCompatibility: releaseNotes.dshCompatibility,
+  const updater = createPluginUpdater({ stateDir, pluginRoot: installedPluginRoot(import.meta.url),
+    currentVersion: pluginPackage.version, dshCompatibility: releaseNotes.dshCompatibility,
     runningBuildTime, hostUrl: import.meta.url });
   let reviewers;
   try {

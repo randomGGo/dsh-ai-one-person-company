@@ -7,12 +7,14 @@ import { createTestEvidence, VITEST_SCOPE_FILE_ENV } from './test-evidence.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import { extractAsarPrefix, readAsarEntry } from './asar-reader.mjs';
+import { mainRepositoryRoot, testTempRoot } from './artifact-paths.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repo = path.resolve(root, '../..');
-const require = createRequire(path.join(repo, 'package.json'));
+const mainRepo = mainRepositoryRoot(root);
+const require = createRequire(path.join(mainRepo, 'package.json'));
 const args = process.argv.slice(2);
-const evidence = process.env.DSH_WORKBENCH_TEST_EVIDENCE === '1' ? createTestEvidence(repo, args) : null;
+const evidence = process.env.DSH_WORKBENCH_TEST_EVIDENCE === '1' ? createTestEvidence(repo, args, mainRepo) : null;
 
 function runVitest(args) {
   const vitest = require.resolve('vitest/vitest.mjs');
@@ -50,22 +52,31 @@ function runVitest(args) {
   }
 }
 
-const exitCode = runTestGroups({
-  args,
-  stage: process.env.B03_MXC_STAGE_PACKAGE,
-  runVitest,
-  runNode: (nodeArgs) => {
-    const result = spawnSync(process.execPath, nodeArgs, { cwd: repo, stdio: 'inherit' });
-    if (evidence) result.workbenchEvidence = {
-      runner: nodeArgs[0] === '--test' ? 'Node test runner' : 'Node script', runnerVersion: process.version,
-      arguments: nodeArgs, scopeStatus: 'explicit-invocation-only',
-    };
-    return result;
-  },
-  recordGroup: evidence ? evidence.recordGroup : undefined,
-});
-if (evidence) {
-  const { reference, logDigest } = evidence.finish(exitCode);
-  console.log(`[workbench test] Evidence: ${reference}\n[workbench test] SHA-256: ${logDigest}`);
+const tempParent = testTempRoot(mainRepo);
+fs.mkdirSync(tempParent, { recursive: true });
+const testTemp = fs.mkdtempSync(path.join(tempParent, 'dsh-workbench-'));
+for (const key of ['TMP', 'TEMP', 'TMPDIR']) process.env[key] = testTemp;
+
+try {
+  const exitCode = runTestGroups({
+    args,
+    stage: process.env.B03_MXC_STAGE_PACKAGE,
+    runVitest,
+    runNode: (nodeArgs) => {
+      const result = spawnSync(process.execPath, nodeArgs, { cwd: repo, stdio: 'inherit' });
+      if (evidence) result.workbenchEvidence = {
+        runner: nodeArgs[0] === '--test' ? 'Node test runner' : 'Node script', runnerVersion: process.version,
+        arguments: nodeArgs, scopeStatus: 'explicit-invocation-only',
+      };
+      return result;
+    },
+    recordGroup: evidence ? evidence.recordGroup : undefined,
+  });
+  if (evidence) {
+    const { reference, logDigest } = evidence.finish(exitCode);
+    console.log(`[workbench test] Evidence: ${reference}\n[workbench test] SHA-256: ${logDigest}`);
+  }
+  process.exitCode = exitCode;
+} finally {
+  fs.rmSync(testTemp, { recursive: true, force: true });
 }
-process.exitCode = exitCode;

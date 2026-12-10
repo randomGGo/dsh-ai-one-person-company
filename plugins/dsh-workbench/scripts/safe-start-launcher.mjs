@@ -126,7 +126,7 @@ function createWindowsSystem(layout) {
     inspectDatabase: () => inspect('inspect', liveDatabase),
     backupDatabase: (snapshot) => inspect('backup', liveDatabase, snapshot),
     async readCandidate(currentVersion, rolledBackDigest) {
-      return readAuthenticatedStagedUpdate({ stateDir: layout.stateDir, currentVersion,
+      return readAuthenticatedStagedUpdate({ stateDir: layout.stateDir, pluginRoot: layout.pluginRoot, currentVersion,
         dshCompatibility: getUpdateCompatibility(), rolledBackDigest });
     },
     async startDsh(challenge) {
@@ -234,7 +234,7 @@ export function prepareReleaseUpdate({ layout, system, tag, fetchImpl = globalTh
     };
     const initialState = readStateDigest();
     const dshCompatibility = system.getUpdateCompatibility();
-    const updater = createPluginUpdater({ stateDir: layout.stateDir, currentVersion: installed.version,
+    const updater = createPluginUpdater({ stateDir: layout.stateDir, pluginRoot: layout.pluginRoot, currentVersion: installed.version,
       dshCompatibility, runningBuildTime: installed.buildTime, hostUrl: pathToFileURL(path.join(dist, 'index.mjs')).href, fetchImpl });
     try {
       const { staged } = await updater.preparePublishedUpdate(tag, async () => {

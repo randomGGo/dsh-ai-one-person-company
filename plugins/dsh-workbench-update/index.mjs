@@ -143,7 +143,8 @@ function createSystem(ctx, peer, layout) {
     updateQueueCheckpoint: ({ operationId, state, hostInstanceId }) => invoke('workbench', 'pageUpdateQueueCheckpoint', {
       input: { operationId, state }, hostInstanceId,
     }),
-    readCandidate: (currentVersion) => readAuthenticatedStagedUpdate({ stateDir: layout.stateDir, currentVersion, dshCompatibility: SUPPORTED_DSH }),
+    readCandidate: (currentVersion) => readAuthenticatedStagedUpdate({ stateDir: layout.stateDir, pluginRoot: layout.pluginRoot,
+      currentVersion, dshCompatibility: SUPPORTED_DSH }),
     readRuntime,
     async beginMaintenance({ operationId, hostInstanceId }) {
       const deadline = Date.now() + 5000;

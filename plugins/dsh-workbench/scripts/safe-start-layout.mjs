@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { verifyReleaseProvenance } from './release-provenance.mjs';
 
@@ -9,6 +10,15 @@ export const INSTALL_ASSETS = [
 export const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const samePath = (left, right) => process.platform === 'win32'
   ? left.toLowerCase() === right.toLowerCase() : left === right;
+
+export const UPDATE_ARTIFACT_LAYOUT_VERSION = 1;
+
+export function installedPluginRoot(hostUrl) {
+  const host = fs.realpathSync(fileURLToPath(hostUrl));
+  const directory = path.dirname(host);
+  return path.basename(host) === 'index.mjs' && path.basename(directory) === 'dist'
+    ? path.dirname(directory) : null;
+}
 
 export function requireDirectory(directory) {
   const stat = fs.lstatSync(directory);

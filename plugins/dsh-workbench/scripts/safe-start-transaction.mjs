@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { hasUnfinishedLiveQueueCheckpoint, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
 import { coldSchemaEffect } from '../src/shared/update-schema.mjs';
-import { assetHashes, boundPluginRootContract, hash, INSTALL_ASSETS, installedPluginAssets, requireDirectory, requireFile } from './safe-start-layout.mjs';
+import { assetHashes, boundPluginRootContract, hash, INSTALL_ASSETS, installedPluginAssets, requireDirectory, requireFile, UPDATE_ARTIFACT_LAYOUT_VERSION } from './safe-start-layout.mjs';
 
 const TERMINAL = new Set(['accepted', 'rolled-back']);
 const PHASES = new Set(['prepared', 'verifying', 'awaiting-shutdown', ...TERMINAL]);
@@ -24,7 +24,7 @@ const RECOVERY_BLOCK_BY_ERROR = new Map([
   ['safe-start-failed-assets-already-exist', 'assets-unverified'],
 ]);
 
-function ensureDirectory(directory) {
+export function ensureDirectory(directory) {
   try { fs.mkdirSync(directory); } catch (error) { if (error.code !== 'EEXIST') throw error; }
   requireDirectory(directory);
 }
@@ -102,6 +102,7 @@ function readJournal(file, pluginRoot) {
   const value = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (value?.formatVersion !== 1 || !UUID.test(value.id ?? '') || !PHASES.has(value.phase) || value.pluginRoot !== pluginRoot
     || !HEX.test(value.rootContractHash ?? '') || !HEX.test(value.bootConfigurationHash ?? '') || !cleanDatabase(value.database)
+    || (value.artifactLayoutVersion !== undefined && value.artifactLayoutVersion !== UPDATE_ARTIFACT_LAYOUT_VERSION)
     || !/^sha256:[a-f0-9]{64}$/.test(value.archiveDigest ?? '')
     || (value.schemaMigration !== undefined && (!value.directRelease || !validStorageMigration(value.schemaMigration)
       || !(matchesOriginalSchema(value.database, value.schemaMigration) || matchesMigratedSchema(value.database, value.schemaMigration))))
@@ -148,14 +149,17 @@ async function runLocked(layout, system, control, direct) {
   if ((await system.listProcesses()).length) return { status: recovering ? 'rollback-pending-dsh-running' : 'already-running' };
   const dist = path.join(layout.pluginRoot, 'dist');
   const runs = path.join(control, 'runs');
-  const getRunPaths = (id) => ({
-    run: path.join(runs, id),
-    backup: path.join(runs, id, 'assets'),
-    incoming: path.join(layout.pluginRoot, `dist.safe-start-${id}.new`),
-    previous: path.join(layout.pluginRoot, `dist.safe-start-${id}.old`),
-    failed: path.join(layout.pluginRoot, `dist.safe-start-${id}.failed`),
-    restore: path.join(layout.pluginRoot, `dist.safe-start-${id}.restore`),
-  });
+  const artifactRuns = path.join(layout.pluginRoot, 'update-runs');
+  const getRunPaths = ({ id, artifactLayoutVersion }) => {
+    const run = path.join(runs, id);
+    const artifacts = artifactLayoutVersion ? path.join(artifactRuns, `safe-start-${id}`) : run;
+    const swapRoot = artifactLayoutVersion ? artifacts : layout.pluginRoot;
+    return { run, artifacts, backup: path.join(artifacts, 'assets'),
+      incoming: path.join(swapRoot, `dist.safe-start-${id}.new`),
+      previous: path.join(swapRoot, `dist.safe-start-${id}.old`),
+      failed: path.join(swapRoot, `dist.safe-start-${id}.failed`),
+      restore: path.join(swapRoot, `dist.safe-start-${id}.restore`) };
+  };
   const assertStopped = async () => {
     if ((await system.listProcesses()).length) throw new Error('safe-start-dsh-reappeared');
   };
@@ -190,9 +194,10 @@ async function runLocked(layout, system, control, direct) {
   }
 
   async function restorePreviousAssets(journal) {
-    const paths = getRunPaths(journal.id);
+    const paths = getRunPaths(journal);
     const verifyLayout = () => assertUpdateLayout(journal.rootContractHash, journal.bootConfigurationHash);
     requireDirectory(paths.run);
+    requireDirectory(paths.artifacts);
     await verifyLayout();
     await assertStopped();
     const inspect = () => system.inspectDatabase().catch(() => null);
@@ -291,8 +296,11 @@ async function runLocked(layout, system, control, direct) {
 
   const id = randomUUID();
   ensureDirectory(runs);
-  const paths = getRunPaths(id);
+  const artifactLayoutVersion = UPDATE_ARTIFACT_LAYOUT_VERSION;
+  const paths = getRunPaths({ id, artifactLayoutVersion });
+  ensureDirectory(artifactRuns);
   fs.mkdirSync(paths.run);
+  fs.mkdirSync(paths.artifacts);
   copyAssets(dist, paths.backup, installed.hashes);
   const backup = await system.backupDatabase(path.join(paths.run, 'workbench-backup.sqlite3'));
   if (!cleanDatabase(backup) || backup.backupCreated !== true || backup.schemaHash !== before.schemaHash || backup.dataHash !== before.dataHash) {
@@ -302,7 +310,7 @@ async function runLocked(layout, system, control, direct) {
   fs.mkdirSync(paths.incoming);
   for (const name of INSTALL_ASSETS) fs.writeFileSync(path.join(paths.incoming, name), candidate.files.get(name), { flag: 'wx', flush: true });
   verifyAssets(paths.incoming, candidateAssets);
-  const journal = { formatVersion: 1, id, phase: 'prepared', pluginRoot: layout.pluginRoot, rootContractHash, bootConfigurationHash,
+  const journal = { formatVersion: 1, artifactLayoutVersion, id, phase: 'prepared', pluginRoot: layout.pluginRoot, rootContractHash, bootConfigurationHash,
     previousVersion: installed.version, nextVersion: candidate.manifest.package.version, archiveDigest: candidate.archiveDigest,
     ...(direct ? { directRelease: { tag: candidate.manifest.source.tagName, assetName: candidate.releaseAssetName,
       previousCommit: installed.commit, nextCommit: candidate.provenance.source.commit } } : {}),

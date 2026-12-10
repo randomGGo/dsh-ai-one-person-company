@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
+import { samePath } from '../../scripts/safe-start-layout.mjs';
 import { verifyReleaseProvenance, verifyReleaseProvenanceBytes } from '../../scripts/release-provenance.mjs';
 import { readInstalledReleaseEvidence, readReleasePackageEvidence } from './release-package-evidence.mjs';
 import { coldSchemaEffect } from '../shared/update-schema.mjs';
@@ -35,6 +36,22 @@ const MAX_COMPATIBILITY_PAGES = 5;
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const stageFolderName = (version, channel, digest) => `${version}-${channel}${digest ? `-release-${digest.slice(7, 23)}` : ''}`;
+function stageRootFor(stateDir, pluginRoot) {
+  if (pluginRoot !== null && (typeof pluginRoot !== 'string' || !path.isAbsolute(pluginRoot))) {
+    throw new Error('update-config-invalid');
+  }
+  return path.join(pluginRoot ?? stateDir, 'update-staging');
+}
+
+function recordedStageDirectory(staged, root, legacyRoot) {
+  if (typeof staged.path !== 'string') return null;
+  const name = stageFolderName(staged.version, staged.channel, staged.archiveDigest);
+  const current = path.join(root, name);
+  const legacy = path.join(legacyRoot, name);
+  if (samePath(staged.path, current)) return current;
+  return samePath(staged.path, legacy) ? legacy : null;
+}
+
 const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
   let crc = value;
   for (let bit = 0; bit < 8; bit += 1) crc = (crc & 1) ? (0xedb88320 ^ (crc >>> 1)) : (crc >>> 1);
@@ -353,13 +370,22 @@ async function readPinnedFile(file, expected) {
   } finally { await handle.close(); }
 }
 
-async function inspectStageArchive(stateDir, stageDir, archiveName = AUTHENTICATED_ARCHIVE) {
+async function verifyStageRoot(root) {
+  const stat = await fsp.lstat(root);
+  const expected = path.join(await fsp.realpath(path.dirname(root)), path.basename(root));
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !samePath(await fsp.realpath(root), expected)) {
+    throw new Error('update-stage-path-invalid');
+  }
+  return expected;
+}
+
+async function inspectStageArchive(stageDir, archiveName = AUTHENTICATED_ARCHIVE) {
   let stageStat;
   try { stageStat = await fsp.lstat(stageDir); } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
   if (!stageStat.isDirectory() || stageStat.isSymbolicLink()) throw new Error('update-stage-path-invalid');
   const realStage = await fsp.realpath(stageDir);
-  const expectedStage = path.join(await fsp.realpath(stateDir), 'update-staging', path.basename(stageDir));
-  if (process.platform === 'win32' ? realStage.toLowerCase() !== expectedStage.toLowerCase() : realStage !== expectedStage) {
+  const expectedStage = path.join(await verifyStageRoot(path.dirname(stageDir)), path.basename(stageDir));
+  if (!samePath(realStage, expectedStage)) {
     throw new Error('update-stage-path-invalid');
   }
   const archivePath = path.join(stageDir, archiveName);
@@ -457,7 +483,7 @@ export async function readDirectPublishedUpdate({ tag, currentVersion, currentCo
 }
 
 // The launcher may only use bytes unpacked from the archive re-authenticated in this call.
-export async function readAuthenticatedStagedUpdate({ stateDir, currentVersion, dshCompatibility, rolledBackDigest, fetchImpl = globalThis.fetch }) {
+export async function readAuthenticatedStagedUpdate({ stateDir, pluginRoot = null, currentVersion, dshCompatibility, rolledBackDigest, fetchImpl = globalThis.fetch }) {
   if (!path.isAbsolute(stateDir) || !validVersion(currentVersion) || typeof dshCompatibility !== 'string') throw new Error('update-config-invalid');
   const statePath = path.join(stateDir, STATE_FILE);
   let stateStat;
@@ -472,11 +498,9 @@ export async function readAuthenticatedStagedUpdate({ stateDir, currentVersion, 
     throw new Error('update-stage-source-unverified');
   }
   if (staged.archiveDigest === rolledBackDigest || compareVersions(staged.version, currentVersion) <= 0) return null;
-  const stageDir = path.join(stateDir, 'update-staging', stageFolderName(staged.version, staged.channel, staged.archiveDigest));
-  if (typeof staged.path !== 'string' || (process.platform === 'win32' ? staged.path.toLowerCase() !== stageDir.toLowerCase() : staged.path !== stageDir)) {
-    throw new Error('update-stage-path-invalid');
-  }
-  const inspected = await inspectStageArchive(stateDir, stageDir);
+  const stageDir = recordedStageDirectory(staged, stageRootFor(stateDir, pluginRoot), stageRootFor(stateDir, null));
+  if (!stageDir) throw new Error('update-stage-path-invalid');
+  const inspected = await inspectStageArchive(stageDir);
   if (!inspected?.archiveStat) throw new Error('update-stage-original-archive-missing');
   const { archivePath, archiveStat } = inspected;
   if (archiveStat.size < 1 || archiveStat.size > MAX_ARCHIVE_BYTES) throw new Error('update-stage-path-invalid');
@@ -489,11 +513,12 @@ export async function readAuthenticatedStagedUpdate({ stateDir, currentVersion, 
   return authenticatedCandidate(archive, release, { currentVersion, dshCompatibility, channel: staged.channel }, signal);
 }
 
-export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility, runningBuildTime = null, hostUrl = null, fetchImpl = globalThis.fetch, now = () => Date.now(), zipReader = null }) {
+export function createPluginUpdater({ stateDir, pluginRoot = null, currentVersion, dshCompatibility, runningBuildTime = null, hostUrl = null, fetchImpl = globalThis.fetch, now = () => Date.now(), zipReader = null }) {
   if (!path.isAbsolute(stateDir) || !validVersion(currentVersion) || typeof dshCompatibility !== 'string' || typeof fetchImpl !== 'function') {
     throw new Error('update-config-invalid');
   }
-  const root = path.join(stateDir, 'update-staging');
+  const root = stageRootFor(stateDir, pluginRoot);
+  const legacyRoot = stageRootFor(stateDir, null);
   const statePath = path.join(stateDir, STATE_FILE);
   let activeOperation = null;
   let downloadProgress = null;
@@ -595,8 +620,9 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     const staged = state.staged;
     const validStage = staged && validVersion(staged.version) && ['stable', 'test'].includes(staged.channel)
       && (!staged.archiveDigest || /^sha256:[a-f0-9]{64}$/.test(staged.archiveDigest));
-    const expectedDirectory = validStage ? path.join(root, stageFolderName(staged.version, staged.channel, staged.archiveDigest)) : null;
-    return readReleasePackageEvidence({ hostUrl, currentVersion, runningBuildTime, stateDir, stageRoot: root, staged, expectedDirectory });
+    const expectedDirectory = validStage ? recordedStageDirectory(staged, root, legacyRoot) : null;
+    return readReleasePackageEvidence({ hostUrl, currentVersion, runningBuildTime, stateDir, staged, expectedDirectory,
+      stageRoot: expectedDirectory && path.dirname(expectedDirectory) });
   }
 
   function assertOpen() {
@@ -653,11 +679,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
 
   async function ensureStageRoot() {
     await fsp.mkdir(root, { recursive: true });
-    const stat = await fsp.lstat(root);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('update-stage-path-invalid');
-    const realRoot = await fsp.realpath(root);
-    const realState = await fsp.realpath(stateDir);
-    if (!realRoot.startsWith(`${realState}${path.sep}`)) throw new Error('update-stage-path-invalid');
+    await verifyStageRoot(root);
   }
 
   async function stage(archiveBytes, source, signal, { reusedStageDir, replacedStageStat, beforePublish } = {}) {
@@ -694,7 +716,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
       signal.throwIfAborted();
       if (tempDir) {
         if (replacedStageStat) {
-          const current = (await inspectStageArchive(stateDir, finalDir))?.stageStat;
+          const current = (await inspectStageArchive(finalDir))?.stageStat;
           if (!current || current.ino !== replacedStageStat.ino || current.dev !== replacedStageStat.dev
             || current.mtimeMs !== replacedStageStat.mtimeMs) throw new Error('update-stage-file-changed');
           const damagedDir = path.join(root, `.damaged-${path.basename(finalDir)}-${randomBytes(8).toString('hex')}`);
@@ -916,13 +938,13 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
 
   async function readReleaseArchive(found, signal, responses, setPhase) {
       const stageDir = path.join(root, stageFolderName(found.version, state.channel, found.asset.digest));
-      const cached = await inspectStageArchive(stateDir, stageDir);
+      const cached = await inspectStageArchive(stageDir);
       let bytes = await readMatchingStageArchive(cached, found.asset.digest, found.asset.size);
       const reusedStageDir = bytes ? stageDir : null;
       if (!bytes) {
         const offlineDir = path.join(root, stageFolderName(found.version, state.channel));
         // The local import is only a source of bytes after the current Release names the exact digest.
-        const offline = await inspectStageArchive(stateDir, offlineDir, OFFLINE_ARCHIVE).catch(() => null);
+        const offline = await inspectStageArchive(offlineDir, OFFLINE_ARCHIVE).catch(() => null);
         bytes = await readMatchingStageArchive(offline, found.asset.digest, found.asset.size).catch(() => null);
       }
       if (!bytes) {
@@ -1024,8 +1046,8 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
           || staged.archiveDigest || !validVersion(staged.version) || compareVersions(staged.version, currentVersion) <= 0
           || staged.channel !== channel || staged.receipt?.dshCompatibility !== dshCompatibility
           || expectedArchiveDigest !== `sha256:${staged.receipt.zipSha256}`) throw new Error('update-offline-stage-changed');
-        const importedDir = path.join(root, stageFolderName(staged.version, channel));
-        if (staged.path !== importedDir) throw new Error('update-stage-path-invalid');
+        const importedDir = recordedStageDirectory(staged, root, legacyRoot);
+        if (!importedDir) throw new Error('update-stage-path-invalid');
         const installedBuild = readVerifiedInstalledBuild();
         if (!installedBuild) throw new Error('update-current-build-unverified');
         const sourceSignal = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
@@ -1034,11 +1056,11 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
           throw new Error('update-offline-source-mismatch');
         }
         if (!matchesInstalledBaseline(release, installedBuild)) throw new Error('update-offline-baseline-mismatch');
-        const inspected = await inspectStageArchive(stateDir, importedDir, OFFLINE_ARCHIVE);
+        const inspected = await inspectStageArchive(importedDir, OFFLINE_ARCHIVE);
         const bytes = await readMatchingStageArchive(inspected, expectedArchiveDigest, release.asset.size);
         if (!bytes) throw new Error('update-offline-source-mismatch');
         const verifiedDir = path.join(root, stageFolderName(staged.version, channel, expectedArchiveDigest));
-        const cache = await inspectStageArchive(stateDir, verifiedDir);
+        const cache = await inspectStageArchive(verifiedDir);
         const reuse = await readMatchingStageArchive(cache, expectedArchiveDigest, release.asset.size);
         await stage(bytes, { kind: 'github', release, digest: expectedArchiveDigest }, signal,
           reuse ? { reusedStageDir: verifiedDir } : { replacedStageStat: cache?.stageStat });
@@ -1057,8 +1079,8 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
         if (cachedAsset && current?.status === 'pending-safe-install'
           && current.sourceVerification === 'github-release-metadata-and-asset-digest' && current.archiveDigest === digest
           && current.version === cachedAsset.version && current.channel === state.channel) {
-          const stageDir = path.join(root, stageFolderName(current.version, current.channel, digest));
-          if (current.path === stageDir && await readMatchingStageArchive(await inspectStageArchive(stateDir, stageDir), digest, bytes.byteLength)) {
+          const stageDir = recordedStageDirectory(current, root, legacyRoot);
+          if (stageDir && await readMatchingStageArchive(await inspectStageArchive(stageDir), digest, bytes.byteLength)) {
             signal.throwIfAborted();
             state.message = '导入文件与已核对发行来源的暂存包一致。已保留该包；应用时仍会重新核对发行来源。';
             return;

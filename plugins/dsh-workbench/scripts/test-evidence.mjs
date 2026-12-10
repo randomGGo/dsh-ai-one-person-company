@@ -69,8 +69,8 @@ export function recordableSelection(args, scope) {
   return selection;
 }
 
-export function createTestEvidence(repo, args) {
-  const root = fs.realpathSync(repo);
+export function createTestEvidence(repo, args, evidenceRepo = repo) {
+  const root = fs.realpathSync(evidenceRepo);
   const work = path.join(root, '.work');
   fs.mkdirSync(work, { recursive: true });
   if (testRepoRelative(root, fs.realpathSync(work)) !== '.work') throw new Error('Test evidence work area is redirected.');
@@ -81,7 +81,7 @@ export function createTestEvidence(repo, args) {
   const destination = path.join(fs.mkdtempSync(path.join(resolved, 'run-')), 'run.json');
   const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)));
   const git = (command) => spawnSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', ...command],
-    { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 3000, env: gitEnv, stdio: ['ignore', 'pipe', 'ignore'] });
+    { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 3000, env: gitEnv, stdio: ['ignore', 'pipe', 'ignore'] });
   const head = git(['rev-parse', '--verify', 'HEAD']);
   const dirty = git(['status', '--porcelain', '--untracked-files=normal']);
   const startedAt = new Date().toISOString();

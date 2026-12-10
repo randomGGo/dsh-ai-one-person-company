@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { hash, INSTALL_ASSETS, requireDirectory, requireFile, samePath } from '../../scripts/safe-start-layout.mjs';
+import { hash, INSTALL_ASSETS, installedPluginRoot, requireDirectory, requireFile, samePath } from '../../scripts/safe-start-layout.mjs';
 import { verifyReleaseProvenanceBytes } from '../../scripts/release-provenance.mjs';
 
 const isHash = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -55,10 +54,9 @@ function readBuild(directory, expectedVersion, read = readFile) {
 export function readInstalledReleaseEvidence({ hostUrl, currentVersion, runningBuildTime }) {
   if (!hostUrl || !runningBuildTime) return { status: 'unavailable' };
   try {
-    const host = fs.realpathSync(fileURLToPath(hostUrl));
-    const directory = path.dirname(host);
-    if (path.basename(host) !== 'index.mjs' || path.basename(directory) !== 'dist') return { status: 'unavailable' };
-    const build = readBuild(directory, currentVersion, readInstalledFile);
+    const pluginRoot = installedPluginRoot(hostUrl);
+    if (!pluginRoot) return { status: 'unavailable' };
+    const build = readBuild(path.join(pluginRoot, 'dist'), currentVersion, readInstalledFile);
     if (build.buildTime !== runningBuildTime) return { status: 'different-build' };
     return { status: 'verified-on-disk', build };
   } catch (error) {

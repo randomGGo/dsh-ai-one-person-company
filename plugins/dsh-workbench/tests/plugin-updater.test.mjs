@@ -458,7 +458,10 @@ try {
   const secondChunk = new Promise((resolve) => { releaseSecondChunk = resolve; });
   const secondChunkRequest = new Promise((resolve) => { secondChunkRequested = resolve; });
   let assetHeld = true;
+  const pluginRoot = path.join(root, 'installed-plugin');
+  fs.mkdirSync(pluginRoot);
   const online = makeUpdater(path.join(root, 'online-state'), {
+    pluginRoot,
     now: () => now,
     zipReader: { ...yauzl, fromBuffer(...args) {
       const state = online.getState();
@@ -519,11 +522,13 @@ try {
   assert.equal(staged.staged.installCapability, 'unavailable-requires-controlled-host-installer');
   assert.equal(staged.autoInstall, false);
   assert.equal(staged.knownReleaseAssets.length, 1);
-  const stageInput = { stateDir: path.join(root, 'online-state'), currentVersion: '0.0.9', dshCompatibility,
+  const stageInput = { stateDir: path.join(root, 'online-state'), pluginRoot, currentVersion: '0.0.9', dshCompatibility,
     fetchImpl: async (url) => {
       assert.equal(url, 'https://api.github.com/repos/randomGGo/dsh-ai-one-person-company/releases/tags/v0.2.0-rc.1');
       return response(200, release);
     } };
+  assert.equal(path.dirname(staged.staged.path), path.join(pluginRoot, 'update-staging'));
+  assert.equal(fs.existsSync(path.join(stageInput.stateDir, 'update-staging')), false);
   const retained = path.join(staged.staged.path, 'release-source.zip');
   assert.deepEqual(fs.readFileSync(retained), testArchive);
   assert.equal(online.getPackageEvidence().staged.retainedArchive, true);
@@ -553,6 +558,13 @@ try {
   fs.writeFileSync(path.join(staged.staged.path, 'index.mjs'), 'changed extracted copy');
   assert.equal(online.getPackageEvidence().staged.status, 'verification-failed');
   const authenticated = await readAuthenticatedStagedUpdate(stageInput);
+  const legacyState = path.join(root, 'legacy-authenticated-state');
+  const legacyStage = path.join(legacyState, 'update-staging', path.basename(staged.staged.path));
+  fs.cpSync(staged.staged.path, legacyStage, { recursive: true });
+  const updateState = JSON.parse(fs.readFileSync(path.join(stageInput.stateDir, 'update-state.json'), 'utf8'));
+  updateState.staged.path = legacyStage;
+  fs.writeFileSync(path.join(legacyState, 'update-state.json'), JSON.stringify(updateState));
+  assert.equal((await readAuthenticatedStagedUpdate({ ...stageInput, stateDir: legacyState })).archiveDigest, authenticated.archiveDigest);
   assert.equal(authenticated.archiveDigest, release.assets[0].digest);
   assert.deepEqual([...authenticated.files.keys()].sort(),
     ['client.bundle.js', 'index.mjs', 'native-archive-metadata.py', 'release-provenance.json', 'release-provenance.json.sha256']);

@@ -178,7 +178,8 @@ it.each(['explicit tag', 'automatic discovery'])('prepares a release by %s witho
   system.listProcesses.mockResolvedValueOnce([]).mockResolvedValueOnce([42]);
   await expect(prepare()).rejects.toThrow('update-prepare-dsh-or-recovery-active');
   expect(fs.readFileSync(state, 'utf8')).toBe('{}');
-  expect(fs.readdirSync(path.join(layout.stateDir, 'update-staging'))).toEqual([]);
+  expect(fs.existsSync(path.join(layout.stateDir, 'update-staging'))).toBe(false);
+  expect(fs.readdirSync(path.join(layout.pluginRoot, 'update-staging'))).toEqual([]);
 
   request.mockClear();
   expect(await prepare()).toEqual({ status: 'release-prepared', currentVersion: '1.0.0', version: '2.0.0', archiveDigest });
@@ -187,6 +188,7 @@ it.each(['explicit tag', 'automatic discovery'])('prepares a release by %s witho
   const selected = JSON.parse(saved).staged;
   expect(selected).toMatchObject({ archiveDigest, status: 'pending-safe-install',
     sourceVerification: 'github-release-metadata-and-asset-digest' });
+  expect(path.dirname(selected.path)).toBe(path.join(layout.pluginRoot, 'update-staging'));
   expect(fs.readFileSync(path.join(selected.path, 'release-source.zip'))).toEqual(archive);
 
   metadata = wrong;
@@ -371,7 +373,13 @@ it('holds the launcher lock, switches complete assets and accepts only after boo
     challenge: result.runId, hostHash: hash(stage.files.get('index.mjs')),
   }));
   expect(fs.readFileSync(path.join(dist, 'index.mjs'))).toEqual(stage.files.get('index.mjs'));
-  expect(JSON.parse(fs.readFileSync(path.join(layout.stateDir, 'safe-start', 'active.json'), 'utf8')).phase).toBe('accepted');
+  const stateRun = path.join(layout.stateDir, 'safe-start', 'runs', result.runId);
+  const artifacts = path.join(layout.pluginRoot, 'update-runs', 'safe-start-' + result.runId);
+  expect(JSON.parse(fs.readFileSync(path.join(layout.stateDir, 'safe-start', 'active.json'), 'utf8')))
+    .toMatchObject({ phase: 'accepted', artifactLayoutVersion: 1 });
+  expect(fs.existsSync(path.join(artifacts, 'assets', 'index.mjs'))).toBe(true);
+  expect(fs.existsSync(path.join(stateRun, 'assets'))).toBe(false);
+  expect(system.backupDatabase).toHaveBeenCalledWith(path.join(stateRun, 'workbench-backup.sqlite3'));
 });
 
 function additiveMigrationFixture({ effect = 'ceo-storage-additive', prefix = 'ceoStorage', tables = 3 } = {}) {
@@ -504,7 +512,7 @@ it('leaves the journal recoverable when the configuration changes after switchin
   expect(system.startDsh).toHaveBeenCalledTimes(1);
 });
 
-it('resumes a directory switch interrupted by a concurrent DSH start and retains data written after backup', async () => {
+it.each([false, true])('resumes an interrupted cold switch and preserves newer data (legacy path: %s)', async (legacy) => {
   const { run, system, database, dist, previous, layout } = fixture();
   const originalRename = fs.renameSync;
   const rename = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
@@ -516,6 +524,18 @@ it('resumes a directory switch interrupted by a concurrent DSH start and retains
   expect(fs.existsSync(dist)).toBe(false);
   expect(system.startDsh).not.toHaveBeenCalled();
   rename.mockRestore();
+  if (legacy) {
+    const { runId } = interrupted;
+    const control = path.join(layout.stateDir, 'safe-start');
+    const artifacts = path.join(layout.pluginRoot, 'update-runs', 'safe-start-' + runId);
+    fs.renameSync(path.join(artifacts, 'assets'), path.join(control, 'runs', runId, 'assets'));
+    const swapped = `dist.safe-start-${runId}.old`;
+    fs.renameSync(path.join(artifacts, swapped), path.join(layout.pluginRoot, swapped));
+    const journal = path.join(control, 'active.json');
+    const { artifactLayoutVersion, ...record } = JSON.parse(fs.readFileSync(journal, 'utf8'));
+    expect(artifactLayoutVersion).toBe(1);
+    fs.writeFileSync(journal, JSON.stringify(record));
+  }
   system.listProcesses.mockResolvedValue([]);
   system.inspectDatabase.mockResolvedValue({ ...database, dataHash: 'e'.repeat(64) });
   const liveData = path.join(layout.stateDir, 'untouched-fixture-data');
@@ -614,8 +634,8 @@ it.each(['before restoring assets', 'before restarting the restored Host'])(
 it('records a backup asset verification block and clears it after the exact original assets are restored', async () => {
   const { run, system, stage, dist, layout, previous } = fixture();
   let changedAsset;
-  system.waitForHealth.mockImplementationOnce(async ({ runDir }) => {
-    changedAsset = path.join(runDir, 'assets', 'index.mjs');
+  system.waitForHealth.mockImplementationOnce(async ({ challenge }) => {
+    changedAsset = path.join(layout.pluginRoot, 'update-runs', 'safe-start-' + challenge, 'assets', 'index.mjs');
     fs.appendFileSync(changedAsset, '\n// synthetic unexpected bytes');
     throw new Error('fixture-host-timeout');
   });
@@ -1021,7 +1041,7 @@ it('waits for the HMR queue before replacing assets and restores them before rel
   expect(system.withReloadLock).toHaveBeenCalledOnce();
 });
 
-it('recovers an interrupted switch only in the original context and never replaces the current workspace', async () => {
+it.each([false, true])('recovers a live switch in the original context and preserves newer data (legacy path: %s)', async (legacy) => {
   const scenario = liveFixture();
   const { system, layout } = scenario;
   system.reloadPlugin.mockImplementationOnce(async () => {
@@ -1032,6 +1052,19 @@ it('recovers an interrupted switch only in the original context and never replac
   expect(await scenario.live()).toMatchObject({ status: 'live-update-recovery-blocked', reason: 'live-update-context-changed' });
   expect(readLiveUpdateHold(layout.stateDir)).toBeTruthy();
   expect(await runSafeStart({ layout, system })).toEqual({ status: 'live-update-recovery-pending' });
+  const control = path.join(layout.stateDir, 'safe-start');
+  const journal = path.join(control, 'live-active.json');
+  const { artifactLayoutVersion, ...record } = JSON.parse(fs.readFileSync(journal, 'utf8'));
+  const artifacts = path.join(layout.pluginRoot, 'update-runs', 'live-' + record.id);
+  expect(artifactLayoutVersion).toBe(1);
+  expect(fs.existsSync(path.join(control, 'live-' + record.id, 'assets'))).toBe(false);
+  expect(fs.existsSync(path.join(artifacts, 'assets', 'index.mjs'))).toBe(true);
+  if (legacy) {
+    fs.renameSync(path.join(artifacts, 'assets'), path.join(control, 'live-' + record.id, 'assets'));
+    const swapped = `dist.live-${record.id}.old`;
+    fs.renameSync(path.join(artifacts, swapped), path.join(layout.pluginRoot, swapped));
+    fs.writeFileSync(journal, JSON.stringify(record));
+  }
   scenario.setContextMatches(true);
   expect(await runLiveUpdate({ layout, system, mode: 'recover' }))
     .toMatchObject({ status: 'restored', reason: 'live-update-interrupted' });

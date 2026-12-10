@@ -1,14 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import './check-release-metadata.mjs';
 import { verifyReleaseProvenance } from './release-provenance.mjs';
+import { developmentDistPath, mainRepositoryRoot, pluginRoot } from './artifact-paths.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const repo = path.resolve(root, '../..');
+const root = pluginRoot;
+const repo = mainRepositoryRoot(root);
+const dist = developmentDistPath(repo);
 const require = createRequire(path.join(repo, 'package.json'));
 const { transform } = require('esbuild');
 
@@ -31,12 +32,12 @@ for (const file of sources) {
   const contents = fs.readFileSync(file, 'utf8');
   await transform(contents, { loader: file.endsWith('.jsx') ? 'jsx' : 'js', sourcefile: file, target: 'es2022' });
 }
-const provenance = verifyReleaseProvenance(path.join(root, 'dist/release-provenance.json'));
+const provenance = verifyReleaseProvenance(path.join(dist, 'release-provenance.json'));
 const { startedAt, completedAt } = provenance.build;
 assert.ok(typeof startedAt === 'string' && typeof completedAt === 'string' && Date.parse(startedAt) <= Date.parse(completedAt),
   'release provenance must record matching build start and completion times');
-for (const output of ['dist/index.mjs', 'dist/client.bundle.js']) {
-  const contents = fs.readFileSync(path.join(root, output), 'utf8');
+for (const output of ['index.mjs', 'client.bundle.js']) {
+  const contents = fs.readFileSync(path.join(dist, output), 'utf8');
   if (contents.includes('../../src/main/') || contents.includes('F:\\AI\\ai-workbench')) {
     throw new Error(`Built artifact retains a workspace path: ${output}`);
   }
@@ -44,7 +45,7 @@ for (const output of ['dist/index.mjs', 'dist/client.bundle.js']) {
 }
 process.stdout.write(`syntax and package-path checks passed (${sources.length} source files)\n`);
 
-const clientBundle = fs.readFileSync(path.join(root, 'dist/client.bundle.js'), 'utf8');
+const clientBundle = fs.readFileSync(path.join(dist, 'client.bundle.js'), 'utf8');
 process.stdout.write('release provenance, build time and output asset integrity checks passed\n');
 let moduleDefinition;
 let mountedStyle;

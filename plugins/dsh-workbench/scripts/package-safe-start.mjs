@@ -3,14 +3,14 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createRequire, isBuiltin } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { encodeUpdateZip } from './package-update.mjs';
+import { mainRepositoryRoot, pluginRoot, releaseArtifactDir, releaseOutputPath } from './artifact-paths.mjs';
 
-const plugin = fileURLToPath(new URL('../', import.meta.url));
-const repository = path.resolve(plugin, '../..');
+const plugin = pluginRoot;
+const repository = mainRepositoryRoot(plugin);
 const require = createRequire(path.join(repository, 'package.json'));
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const git = (...args) => execFileSync('git', args, { cwd: repository, encoding: 'utf8', windowsHide: true }).trim();
+const git = (...args) => execFileSync('git', args, { cwd: path.resolve(plugin, '../..'), encoding: 'utf8', windowsHide: true }).trim();
 
 async function packageSafeStart(output) {
   if (!output || !path.isAbsolute(output) || path.extname(output).toLowerCase() !== '.zip' || fs.existsSync(output)) {
@@ -52,7 +52,7 @@ async function packageSafeStart(output) {
     if (!pack) throw new Error(`safe-start-package-unrecognized-dependency: ${normalized}`);
     includedPackages.add(`${normalized.slice(0, marker)}${pack[1]}`);
   }
-  const lock = JSON.parse(fs.readFileSync(path.join(repository, 'package-lock.json'), 'utf8'));
+  const lock = JSON.parse(fs.readFileSync(path.join(plugin, '../../package-lock.json'), 'utf8'));
   const dependencies = [...includedPackages].sort().map((location) => {
     const dependency = path.join(repository, location);
     const metadata = JSON.parse(fs.readFileSync(path.join(dependency, 'package.json'), 'utf8'));
@@ -77,11 +77,17 @@ async function packageSafeStart(output) {
   process.stdout.write(`${output}\n${archive.byteLength} bytes sha256:${sha256(archive)}\n`);
 }
 
-if (process.argv.length !== 4 || process.argv[2] !== '--output') {
-  process.stderr.write('Usage: node scripts/package-safe-start.mjs --output <absolute-new-zip-path>\n');
+if (process.argv.length !== 2 && (process.argv.length !== 4 || process.argv[2] !== '--output')) {
+  process.stderr.write('Usage: node scripts/package-safe-start.mjs [--output <absolute-new-zip-path>]\n');
   process.exitCode = 1;
 } else {
-  try { await packageSafeStart(process.argv[3]); }
+  try {
+    const version = require(path.join(plugin, 'package.json')).version;
+    const commit = git('rev-parse', 'HEAD');
+    const directory = releaseArtifactDir(version, commit, repository);
+    const output = releaseOutputPath(directory, process.argv[3] ?? path.join(directory, 'dsh-workbench-safe-start-kit.zip'));
+    await packageSafeStart(output);
+  }
   catch (error) {
     process.stderr.write(`${error.message}\n`);
     process.exitCode = 1;

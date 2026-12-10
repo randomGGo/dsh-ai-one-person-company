@@ -4,8 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { LIVE_UPDATE_PROTOCOL, LIVE_UPDATE_QUEUE_PROTOCOL, LIVE_UPDATE_ROTATION_PROTOCOL, liveUpdateHoldPath, readLiveUpdateHold } from '../src/shared/live-update-hold.mjs';
 import { verifyReleaseProvenance, verifyReleaseProvenanceBytes } from './release-provenance.mjs';
-import { assetHashes, boundPluginRootContract, hash, INSTALL_ASSETS, installedPluginAssets, requireDirectory, requireFile } from './safe-start-layout.mjs';
-import { cleanDatabase, copyAssets, eligible, exists, hasPendingSafeStart, matches, verifyAssets, withUpdateLock, writeJson } from './safe-start-transaction.mjs';
+import { assetHashes, boundPluginRootContract, hash, INSTALL_ASSETS, installedPluginAssets, requireDirectory, requireFile, UPDATE_ARTIFACT_LAYOUT_VERSION } from './safe-start-layout.mjs';
+import { cleanDatabase, copyAssets, eligible, ensureDirectory, exists, hasPendingSafeStart, matches, verifyAssets, withUpdateLock, writeJson } from './safe-start-transaction.mjs';
 
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const HEX = /^[a-f0-9]{64}$/;
@@ -29,6 +29,7 @@ function readJournal(file, pluginRoot) {
   if (value?.formatVersion !== 1 || !UUID.test(value.id ?? '') || value.pluginRoot !== pluginRoot
     || !['holding', 'switching', 'verified', 'finished'].includes(value.phase) || !Number.isSafeInteger(value.hostPid) || value.hostPid <= 0
     || ![value.contextHash, value.rootContractHash, value.schemaHash].every((item) => HEX.test(item ?? ''))
+    || (value.artifactLayoutVersion !== undefined && value.artifactLayoutVersion !== UPDATE_ARTIFACT_LAYOUT_VERSION)
     || !/^sha256:[a-f0-9]{64}$/.test(value.archiveDigest ?? '')
     || ![value.previous, value.candidate].every((asset) => BUILD.test(asset?.buildTime ?? '')
       && INSTALL_ASSETS.every((name) => HEX.test(asset?.hashes?.[name] ?? '')))
@@ -145,13 +146,16 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
     const dist = path.join(layout.pluginRoot, 'dist');
     const holdPath = liveUpdateHoldPath(layout.stateDir);
     const hold = () => readLiveUpdateHold(layout.stateDir);
-    const runPaths = (id) => {
+    const artifactRuns = path.join(layout.pluginRoot, 'update-runs');
+    const runPaths = ({ id, artifactLayoutVersion }) => {
       const root = path.join(control, 'live-' + id);
-      return { root, backup: path.join(root, 'assets'), snapshot: path.join(root, 'workbench-backup.sqlite3'),
-        incoming: path.join(layout.pluginRoot, 'dist.live-' + id + '.new'),
-        previous: path.join(layout.pluginRoot, 'dist.live-' + id + '.old'),
-        failed: path.join(layout.pluginRoot, 'dist.live-' + id + '.failed'),
-        restore: path.join(layout.pluginRoot, 'dist.live-' + id + '.restore') };
+      const artifacts = artifactLayoutVersion ? path.join(artifactRuns, 'live-' + id) : root;
+      const swapRoot = artifactLayoutVersion ? artifacts : layout.pluginRoot;
+      return { root, artifacts, backup: path.join(artifacts, 'assets'), snapshot: path.join(root, 'workbench-backup.sqlite3'),
+        incoming: path.join(swapRoot, 'dist.live-' + id + '.new'),
+        previous: path.join(swapRoot, 'dist.live-' + id + '.old'),
+        failed: path.join(swapRoot, 'dist.live-' + id + '.failed'),
+        restore: path.join(swapRoot, 'dist.live-' + id + '.restore') };
     };
     async function assertContext(journal) {
       const context = await system.checkUpdateEnvironment();
@@ -226,7 +230,7 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
       await assertContext(journal);
       const current = exists(dist) ? assetHashes(dist) : null;
       const onPrevious = current && matches(current, journal.previous.hashes);
-      const paths = runPaths(journal.id);
+      const paths = runPaths(journal);
       const persisted = hold();
       if (persisted && persisted !== journal.id) throw new Error('live-update-hold-missing-or-changed');
       const switching = journal.phase === 'switching';
@@ -234,6 +238,7 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
         assertHold(journal);
         await inspect(journal);
         if (!onPrevious) {
+          requireDirectory(paths.artifacts);
           if (current && !matches(current, journal.candidate.hashes)) throw new Error('live-update-assets-unrecognized');
           const source = exists(paths.previous) ? paths.previous : paths.restore;
           if (!exists(source)) copyAssets(paths.backup, paths.restore, journal.previous.hashes);
@@ -303,13 +308,15 @@ export function runLiveUpdate({ layout, system, expectedArchiveDigest, mode = 'a
         && next.queueProtocol === LIVE_UPDATE_QUEUE_PROTOCOL;
       const checkpointRotations = checkpointQueue && runtime.liveUpdateRotationProtocol === LIVE_UPDATE_ROTATION_PROTOCOL
         && next.rotationProtocol === LIVE_UPDATE_ROTATION_PROTOCOL;
-      let journal = { formatVersion: 1, id: randomUUID(), phase: 'holding', pluginRoot: layout.pluginRoot,
+      let journal = { formatVersion: 1, artifactLayoutVersion: UPDATE_ARTIFACT_LAYOUT_VERSION, id: randomUUID(), phase: 'holding', pluginRoot: layout.pluginRoot,
         hostPid: context.hostPid, contextHash: context.hash, rootContractHash, previous,
         candidate: { buildTime: next.buildTime, hashes: next.hashes },
         archiveDigest: candidate.archiveDigest, schemaHash: candidate.manifest.installPolicy.schemaHash,
         ...(checkpointRotations && { rotationProtocol: LIVE_UPDATE_ROTATION_PROTOCOL }) };
-      const paths = runPaths(journal.id);
+      const paths = runPaths(journal);
+      ensureDirectory(artifactRuns);
       fs.mkdirSync(paths.root);
+      fs.mkdirSync(paths.artifacts);
       copyAssets(dist, paths.backup, previous.hashes);
       writeJson(file, journal);
       writeJson(holdPath, { version: LIVE_UPDATE_PROTOCOL, operationId: journal.id,
