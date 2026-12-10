@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import { emptyGoalWorkflowStepDraft, goalWorkflowDraftScenariosValid, goalWorkflowDraftWithRoleGuide,
-  goalWorkflowPlanInput, goalWorkflowStepDraft, goalWorkflowStepValidation, savedGoalWorkflowMatchesDraft, updateGoalWorkflowDraftAcceptance } from '../src/client/goal-workflow-plan-draft.mjs';
+  goalWorkflowPlanInput, goalWorkflowStepDraft, goalWorkflowStepValidation, savedGoalWorkflowMatchesDraft, suggestedGoalWorkflowStepTitle, updateGoalWorkflowDraftAcceptance } from '../src/client/goal-workflow-plan-draft.mjs';
 import { teamRoleGuide } from '../src/shared/team-workflows.mjs';
 
 describe('goal workflow plan draft', () => {
+  it('suggests a bounded first line for saved goals with details', () => {
+    expect(suggestedGoalWorkflowStepTitle(' \r\n 整理库存 \r\n 核对数量和来源')).toBe('整理库存');
+    expect(suggestedGoalWorkflowStepTitle('a'.repeat(199) + '📦\n另有说明')).toBe('a'.repeat(199));
+    expect(suggestedGoalWorkflowStepTitle(' \n ')).toBe('');
+  });
+
   it('keeps a guide reference only while its selected criterion remains unmodified and unique', () => {
     const step = { ...emptyGoalWorkflowStepDraft(), title: '合成复核', acceptance: '已有验收项' };
     const guide = teamRoleGuide('reviewer');

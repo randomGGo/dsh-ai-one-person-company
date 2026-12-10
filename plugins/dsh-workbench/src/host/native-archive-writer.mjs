@@ -215,7 +215,7 @@ async function run({ action, store, archiveWorkspace, request, env }) {
     const source = path.join(location.root, ...parts);
     const stat = await fs.lstat(source, { bigint: true });
     if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1n) throw new Error('archive-native-writer-target-invalid');
-    fileDev = String(stat.dev); fileIno = String(stat.ino);
+    fileDev = String(request.expectedIdentity?.dev ?? stat.dev); fileIno = String(request.expectedIdentity?.ino ?? stat.ino);
   }
   if (action === 'write' && !validDigest(request.proposalDigest)) throw new Error('archive-native-writer-input-invalid');
   const input = [action, location.root, relativePath, location.rootDev, location.rootIno,
@@ -249,12 +249,15 @@ export function createNativeArchiveMaintenanceWriter({ store, archiveWorkspace, 
   };
   writer.move = async (input) => {
     if (!input || typeof input.bindingId !== 'string' || !input.bindingId || typeof input.sourcePath !== 'string'
-      || typeof input.targetPath !== 'string' || !validDigest(input.expectedDigest)) throw new Error('archive-native-writer-move-input-invalid');
+      || typeof input.targetPath !== 'string' || !validDigest(input.expectedDigest)
+      || (input.expectedIdentity !== undefined && (!input.expectedIdentity || typeof input.expectedIdentity.dev !== 'string'
+        || typeof input.expectedIdentity.ino !== 'string' || !/^\d+$/u.test(input.expectedIdentity.dev)
+        || !/^\d+$/u.test(input.expectedIdentity.ino)))) throw new Error('archive-native-writer-move-input-invalid');
     const sourcePath = movePath(input.sourcePath), targetPath = movePath(input.targetPath);
     if (sourcePath.toLocaleLowerCase('en-US') === targetPath.toLocaleLowerCase('en-US')) throw new Error('archive-native-writer-move-path-equal');
     return run({ action: 'move', store, archiveWorkspace, request: {
       proposalId: randomUUID(), bindingId: input.bindingId, relativePath: sourcePath, targetPath,
-      expectedDigest: input.expectedDigest, proposalDigest: input.expectedDigest,
+      expectedDigest: input.expectedDigest, proposalDigest: input.expectedDigest, expectedIdentity: input.expectedIdentity,
     }, env });
   };
   return writer;

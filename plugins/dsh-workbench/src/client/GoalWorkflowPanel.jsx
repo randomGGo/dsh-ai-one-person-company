@@ -16,7 +16,7 @@ import { activeWorkflowStep, workflowExecutionProgress } from '../shared/active-
 import { readWithDeadline } from './workspace-read.mjs';
 import { TaskNumberControl } from './TaskNumberControl.jsx';
 import { emptyGoalWorkflowStepDraft, goalWorkflowDraftRequiredFiles, goalWorkflowDraftScenario, goalWorkflowDraftWithRoleGuide,
-  goalWorkflowPlanInput, goalWorkflowScenarioComplete, goalWorkflowStepDraft, goalWorkflowStepGoalLength, goalWorkflowStepValidation, savedGoalWorkflowMatchesDraft, updateGoalWorkflowDraftAcceptance } from './goal-workflow-plan-draft.mjs';
+  goalWorkflowPlanInput, goalWorkflowScenarioComplete, goalWorkflowStepDraft, goalWorkflowStepGoalLength, goalWorkflowStepValidation, savedGoalWorkflowMatchesDraft, suggestedGoalWorkflowStepTitle, updateGoalWorkflowDraftAcceptance } from './goal-workflow-plan-draft.mjs';
 import { GOAL_WORKFLOW_MAX_STEPS, GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines,
   WORKFLOW_SCENARIO_FIELDS, WORKFLOW_SCENARIO_FIELD_LIMIT } from '../shared/goal-workflow-acceptance.mjs';
 
@@ -140,8 +140,7 @@ export function GoalWorkflowPanel({ adapter, acceptanceDrafts, planDrafts, assig
   const taskPlanDrafts = planDrafts ?? localPlanDrafts;
   const [, repaintPlanDraft] = useState(0);
   const planDraft = taskPlanDrafts.get(handoff.id);
-  const originalGoal = useGoalAsPlanTitle ? handoff.goal?.trim() : '';
-  const suggestedTitle = originalGoal && originalGoal.length <= 200 && !/[\r\n]/u.test(originalGoal) ? originalGoal : '';
+  const suggestedTitle = useGoalAsPlanTitle ? suggestedGoalWorkflowStepTitle(handoff.goal) : '';
   const steps = planDraft?.steps ?? [{ ...emptyGoalWorkflowStepDraft(), title: suggestedTitle }];
   const writePlanDraft = (draft) => {
     if (draft) taskPlanDrafts.set(handoff.id, draft);

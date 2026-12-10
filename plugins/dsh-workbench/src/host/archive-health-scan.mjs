@@ -66,7 +66,10 @@ export async function scanArchiveHealth(archiveWorkspace, bindingId) {
     if (!entry) continue;
     if (!entry.readAllowed) { incomplete = true; continue; }
     const { text } = await archiveWorkspace.readArchiveDocument(entry.relativePath, null, bindingId);
-    for (const targets of linkCandidates(text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$/gmu, ''), entry.relativePath)) {
+    const searchableText = text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$/gmu, '')
+      .replace(/<!--[\s\S]*?-->/gu, '')
+      .replace(/(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu, '');
+    for (const targets of linkCandidates(searchableText, entry.relativePath)) {
       if (++linkCount > MAX_LINKS) return { issues, incomplete: true };
       let resolved = false;
       for (const target of targets) if (await exists(target)) { resolved = true; break; }

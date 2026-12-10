@@ -83,6 +83,13 @@ try {
   const manifestPath = path.join(temp, 'release-provenance.json');
   writeReleaseProvenance(manifestPath, manifest);
   verifyReleaseProvenance(manifestPath);
+  const linkedDirectory = path.join(temp, 'linked-evidence');
+  fs.symlinkSync(temp, linkedDirectory, process.platform === 'win32' ? 'junction' : 'dir');
+  try {
+    assert.throws(() => verifyReleaseProvenance(path.join(linkedDirectory, 'release-provenance.json')), /linked evidence input/);
+  } finally {
+    fs.rmdirSync(linkedDirectory);
+  }
   fs.appendFileSync(manifestPath, ' ');
   assert.throws(() => verifyReleaseProvenance(manifestPath), /manifest checksum does not match/);
   writeReleaseProvenance(manifestPath, manifest);

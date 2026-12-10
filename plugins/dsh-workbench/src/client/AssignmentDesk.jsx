@@ -3,6 +3,7 @@ import { describeTodoActivity, taskGoalPreview, workflowStepNeedsAttention } fro
 import { readWithDeadline } from './workspace-read.mjs';
 import { hasReviewableTaskResult } from './task-review-evidence.mjs';
 import { savedGoalAutomaticProgress } from '../shared/saved-goal.mjs';
+import { MANUAL_DELIVERY_LABEL, MANUAL_DELIVERY_STATUS } from '../shared/active-workflow-step.mjs';
 import './assignment-desk.css';
 
 const taskGroups = {
@@ -22,6 +23,7 @@ const statuses = {
   starting: ['running', '正在启动'],
   running: ['running', '执行中'],
   completed: ['done', '已完成'],
+  [MANUAL_DELIVERY_STATUS]: ['done', MANUAL_DELIVERY_LABEL],
 };
 const workflowStatuses = {
   planned: ['attention', '步骤待派发'],

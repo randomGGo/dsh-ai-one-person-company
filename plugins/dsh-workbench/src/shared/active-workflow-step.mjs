@@ -6,6 +6,15 @@ export function isIdleTaskExecution(execution) {
     && !execution.sessionId && !execution.requestId && !execution.promptIntentAt && !execution.queue;
 }
 
+export const MANUAL_DELIVERY_STATUS = 'manual_delivery';
+export const MANUAL_DELIVERY_LABEL = '本轮已由手工成果交付';
+
+export function projectManualDeliveryStatus(handoff) {
+  return isIdleTaskExecution(handoff.execution) && !handoff.execution.slotPark
+    ? { ...handoff, execution: { ...handoff.execution, status: MANUAL_DELIVERY_STATUS } }
+    : handoff;
+}
+
 export function workflowRootBinding({ id, goal, cardId, agentId, snapshot }) {
   return { handoffId: id, goal, cardId, agentId, snapshot };
 }

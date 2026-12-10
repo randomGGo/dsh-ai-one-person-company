@@ -89,6 +89,13 @@ try {
   assert.equal(packaged.fileName, 'ai-workbench-update.zip');
   assert.equal(packaged.manifest.source.owner, 'randomGGo');
   assert.equal(sha256(packaged.archive), packaged.sha256);
+  const linkedDist = path.join(root, 'linked-dist');
+  fs.symlinkSync(dist, linkedDist, process.platform === 'win32' ? 'junction' : 'dir');
+  try {
+    assert.throws(() => buildUpdatePackage({ distPath: linkedDist, channel: 'stable', tagName: 'v0.1.0', repositoryPath: root }), /update-package-dist-invalid/);
+  } finally {
+    fs.rmdirSync(linkedDist);
+  }
   const zipPath = path.join(root, packaged.fileName);
   const written = writeUpdatePackage({ distPath: dist, channel: 'stable', tagName: 'v0.1.0', outputPath: zipPath, repositoryPath: root });
   assert.deepEqual(fs.readFileSync(zipPath), packaged.archive);

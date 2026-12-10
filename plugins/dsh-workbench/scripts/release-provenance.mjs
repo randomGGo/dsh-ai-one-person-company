@@ -9,6 +9,18 @@ function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
 }
 
+function samePath(left, right) {
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+function readEvidenceFile(filePath) {
+  const stat = fs.lstatSync(filePath);
+  if (!stat.isFile() || stat.isSymbolicLink() || !samePath(fs.realpathSync(filePath), path.resolve(filePath))) {
+    throw new Error(`Release provenance linked evidence input is not allowed: ${filePath}`);
+  }
+  return fs.readFileSync(filePath);
+}
+
 function packageLocationFromPath(input) {
   const normalized = input.replaceAll('\\', '/');
   const firstMarker = normalized.indexOf('node_modules/');
@@ -135,10 +147,11 @@ export function writeReleaseProvenance(filePath, manifest) {
 }
 
 export function verifyReleaseProvenance(filePath) {
+  const directory = path.dirname(filePath);
   return verifyReleaseProvenanceBytes(
-    fs.readFileSync(filePath),
-    fs.readFileSync(`${filePath}.sha256`),
-    (asset) => fs.readFileSync(path.resolve(path.dirname(filePath), asset)),
+    readEvidenceFile(filePath),
+    readEvidenceFile(`${filePath}.sha256`),
+    (asset) => readEvidenceFile(path.resolve(directory, asset)),
   );
 }
 

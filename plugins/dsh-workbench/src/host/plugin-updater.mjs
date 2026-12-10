@@ -6,7 +6,7 @@ import { inflateRawSync } from 'node:zlib';
 import { verifyReleaseProvenance, verifyReleaseProvenanceBytes } from '../../scripts/release-provenance.mjs';
 import { readInstalledReleaseEvidence, readReleasePackageEvidence } from './release-package-evidence.mjs';
 import { coldSchemaEffect } from '../shared/update-schema.mjs';
-import { RELEASE_OWNER as OWNER, RELEASE_REPO as REPO, RELEASE_REPOSITORY, UPDATE_BASELINE_LABEL_PREFIX } from '../shared/release-source.mjs';
+import { compareVersions, RELEASE_OWNER as OWNER, RELEASE_REPO as REPO, RELEASE_REPOSITORY, UPDATE_BASELINE_LABEL_PREFIX, validStableNoticeVersion, validVersion } from '../shared/release-source.mjs';
 
 const FORMAT = 'dsh-workbench-update';
 const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
@@ -69,30 +69,6 @@ async function requestRelease(fetchImpl, url, options) {
 
 function safeJson(bytes) {
   try { return JSON.parse(Buffer.from(bytes).toString('utf8')); } catch { throw new Error('update-invalid-json'); }
-}
-
-function validVersion(value) {
-  return typeof value === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(value)
-    && !value.slice(value.indexOf('-') + 1).split('.').some((id) => /^0\d+$/.test(id));
-}
-
-function compareVersions(left, right) {
-  const parse = (value) => {
-    const dash = value.indexOf('-');
-    return { core: (dash < 0 ? value : value.slice(0, dash)).split('.').map(BigInt),
-      prerelease: dash < 0 ? null : value.slice(dash + 1).split('.') };
-  };
-  const a = parse(left); const b = parse(right);
-  const cmp = (x, y) => x === y ? 0 : x > y ? 1 : -1;
-  for (let i = 0; i < 3; i += 1) if (a.core[i] !== b.core[i]) return cmp(a.core[i], b.core[i]);
-  if (!a.prerelease || !b.prerelease) return a.prerelease === b.prerelease ? 0 : a.prerelease ? -1 : 1;
-  for (let i = 0; i < Math.min(a.prerelease.length, b.prerelease.length); i += 1) {
-    const x = a.prerelease[i]; const y = b.prerelease[i];
-    if (x === y) continue;
-    const xn = /^\d+$/.test(x); const yn = /^\d+$/.test(y);
-    return xn && yn ? cmp(BigInt(x), BigInt(y)) : xn !== yn ? (xn ? -1 : 1) : cmp(x, y);
-  }
-  return cmp(a.prerelease.length, b.prerelease.length);
 }
 
 function freshCheck() {
@@ -583,7 +559,7 @@ export function createPluginUpdater({ stateDir, currentVersion, dshCompatibility
     responses.add(response);
     if (response.url && response.url !== STABLE_VERSION_NOTICE) return null;
     const { version } = safeJson(await readResponseBytes(response, 1024, noticeSignal)) ?? {};
-    if (!validVersion(version) || version.includes('-')) return null;
+    if (!validStableNoticeVersion(version)) return null;
     const checkedAt = new Date(now()).toISOString();
     if (compareVersions(version, currentVersion) <= 0) return { needsValidation: false, checkedAt };
     const known = state.latestPublished;

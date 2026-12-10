@@ -879,6 +879,7 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
   const archiveBatchActions = {
     getArchiveBatchState: ownerArchiveBatch(archiveBatch.getState),
     previewArchiveBatch: ownerArchiveBatch(archiveBatch.preview),
+    previewArchiveBatchRecovery: ownerArchiveBatch(archiveBatch.previewRecovery),
     applyArchiveBatch: ownerArchiveBatch(archiveBatch.apply),
     recoverArchiveBatch: ownerArchiveBatch(archiveBatch.recover),
   };
@@ -2374,7 +2375,13 @@ export async function createDesktopProduct({ store, stateDir, resolveRuntimePack
         throw new Error('goal-workflow-delivery-acceptance-owner-required');
       }
       if (args.length !== 1) throw new Error('invalid-goal-workflow-delivery-acceptance');
-      return goalWorkflow.recordDeliveryAcceptance(args[0], extensionProduct.verifyDeliveryAcceptanceFiles);
+      const saved = goalWorkflow.recordDeliveryAcceptance(args[0], extensionProduct.verifyDeliveryAcceptanceFiles);
+      const step = saved.steps.find(item => item.id === args[0].stepId.trim());
+      const handoffIds = step?.attempts.map(attempt => attempt.childHandoffId).filter(Boolean) ?? [];
+      const manualDeliveryChildIds = handoffIds.length ? store.listHandoffs({
+        handoffIds, includeNativeUsage: false, onInvalidJson: () => {},
+      }).filter(child => store.hasAcceptedManualWorkflowDelivery(child)).map(child => child.id) : [];
+      return manualDeliveryChildIds.length ? { ...saved, manualDeliveryChildIds } : saved;
     },
     getAgentCreateReceipt(input) {
     if(archiveIdentity.getStore()?.kind!=='owner'||archiveIdentity.getStore()?.actorId!==LOCAL_OWNER_PRINCIPAL)throw new Error('agent-create-receipt-owner-required');

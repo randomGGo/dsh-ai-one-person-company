@@ -935,6 +935,27 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
         return { relativePath: rel, text: buffer.subarray(0, bytesRead).toString('utf8'), truncated: false };
       } finally { await opened.handle.close(); }
     },
+    async getArchiveFileIdentity(relativePath, expectedBindingId) {
+      const before = await requireRoot();
+      if (!expectedBindingId || before.bindingId !== expectedBindingId) throw new Error('archive-binding-changed-before-read');
+      const rel = allowedRel(relativePath);
+      await assertNoLinkComponents(before.root, rel);
+      const opened = await openTrustedFile(before.root, rel);
+      try {
+        if (opened.identity.nlink !== 1n) throw new Error('archive-hardlink-blocked');
+        const after = await opened.handle.stat({ bigint: true });
+        const currentPath = path.join(before.root, ...rel.split('/'));
+        const pathStat = await fs.lstat(currentPath, { bigint: true });
+        const current = await requireRoot();
+        if (after.dev !== opened.identity.dev || after.ino !== opened.identity.ino || after.nlink !== 1n
+          || !pathStat.isFile() || pathStat.isSymbolicLink() || pathStat.nlink !== 1n
+          || pathStat.dev !== opened.identity.dev || pathStat.ino !== opened.identity.ino
+          || current.bindingId !== before.bindingId || current.identity.dev !== before.identity.dev || current.identity.ino !== before.identity.ino) {
+          throw new Error('archive-document-changed-during-read');
+        }
+        return { dev: String(after.dev), ino: String(after.ino) };
+      } finally { await opened.handle.close(); }
+    },
     async verifyArchiveRecoveryFileDigest(relativePath, expectedBindingId) {
       const before = await requireRoot();
       if (!expectedBindingId || before.bindingId !== expectedBindingId) throw new Error('archive-recovery-binding-changed');

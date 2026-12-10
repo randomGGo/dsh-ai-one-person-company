@@ -148,7 +148,7 @@ export const overviewDesktopLayout = `
 }
 .workbench .overview-command-support:has(> details[open]) > .overview-support-toolbar {
   position: sticky;
-  inset-block-start: 0;
+  inset-block-start: var(--wb-sticky-header-height, 0px);
   z-index: 3;
   border-block-end: 1px solid var(--overview-edge);
 }

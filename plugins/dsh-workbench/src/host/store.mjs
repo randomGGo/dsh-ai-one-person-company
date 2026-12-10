@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { withinNativeFileContinuationScope } from './dsh-session-settings.mjs';
-import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
+import { acceptedWorkflowStepReceipt, completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances } from '../shared/workflow-delivery-acceptance.mjs';
 import { isIdleTaskExecution, workflowRootBinding } from '../shared/active-workflow-step.mjs';
 import { goalWorkflowRequestIdFor } from './goal-workflow.mjs';
 import path from 'node:path';
@@ -2556,24 +2556,43 @@ export class WorkbenchStore {
       const root = this.getHandoff(id);
       return isIdleTaskExecution(root?.execution) ? this.closedWorkflowStatus(root, workflow, bindingJson) : null;
     }
-    if (!cardId) return null;
+    return cardId && this.hasAcceptedManualWorkflowDelivery(this.getHandoff(id)) ? 'workflow-manual-delivery' : null;
+  }
+
+  hasAcceptedManualWorkflowDelivery(child) {
+    const execution = child?.execution;
+    const waitingInQueue = ['queued', 'queued_paused'].includes(execution?.status) && execution.queue?.state === execution.status;
+    const unstarted = waitingInQueue ? { ...execution, status: 'pending', queue: null } : execution;
+    if (!child?.cardId || !isIdleTaskExecution(unstarted) || execution.slotPark
+      || !this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='workbench_goal_workflows'").get()) return false;
+    const { id, cardId } = child;
     const matches = this.db.prepare(`SELECT w.handoff_id,w.binding_json,w.workflow_json
       FROM workbench_goal_workflows w JOIN workbench_handoffs root ON root.id=w.handoff_id
-      WHERE root.card_id=? AND CASE WHEN json_valid(w.workflow_json) THEN EXISTS (
+      WHERE root.card_id=? AND instr(w.workflow_json,json_quote(?))>0 AND CASE WHEN json_valid(w.workflow_json) THEN EXISTS (
         SELECT 1 FROM json_each(w.workflow_json,'$.steps') step
         CROSS JOIN json_each(CASE WHEN step.type='object' THEN step.value END,'$.attempts') attempt
-        WHERE CASE WHEN attempt.type='object' THEN json_extract(attempt.value,'$.childHandoffId') END=?) END LIMIT 2`).all(cardId, id);
-    if (matches.length !== 1) return null;
-    const child = this.getHandoff(id);
-    if (!isIdleTaskExecution(child?.execution)) return null;
+        WHERE CASE WHEN attempt.type='object' THEN json_extract(attempt.value,'$.childHandoffId') END=?) END LIMIT 2`).all(cardId, id, id);
+    if (matches.length !== 1) return false;
     const saved = matches[0];
     const parent = JSON.parse(saved.workflow_json);
-    if (!this.closedWorkflowStatus(this.getHandoff(saved.handoff_id), parent, saved.binding_json)) return null;
-    const attempts = parent.steps.flatMap(step => (Array.isArray(step.attempts) ? step.attempts : [])
+    let root;
+    try { root = this.getHandoff(saved.handoff_id); }
+    catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      return false;
+    }
+    if (!root || parent?.handoffId !== root.id || !['active', 'complete', 'archived'].includes(parent.status)
+      || !Array.isArray(parent.steps) || saved.binding_json !== JSON.stringify(workflowRootBinding(root))
+      || parent.status === 'archived' && !Number.isFinite(Date.parse(parent.archivedAt))) return false;
+    const attempts = parent.steps.flatMap(step => (Array.isArray(step?.attempts) ? step.attempts : [])
       .filter(attempt => attempt?.childHandoffId === id).map(attempt => ({ step, attempt })));
-    if (attempts.length !== 1) return null;
+    if (attempts.length !== 1) return false;
     const { step, attempt } = attempts[0];
-    const latest = attempt.attempt === step.attempt;
+    if (!acceptedWorkflowStepReceipt(step)) return false;
+    const acceptedAttempt = step.attempts.at(-1);
+    if (attempt !== acceptedAttempt
+      && acceptedAttempt.resultDigest !== createHash('sha256').update(JSON.stringify(acceptedAttempt.result)).digest('hex')) return false;
+    const latest = attempt === acceptedAttempt;
     const expectedStatus = latest ? 'accepted' : 'rework';
     const result = attempt.result;
     if (attempt.assigneeId !== child.agentId || attempt.status !== expectedStatus
@@ -2583,8 +2602,8 @@ export class WorkbenchStore {
       || child.requestId !== goalWorkflowRequestIdFor(parent.handoffId, step.id, attempt.attempt)
       || result?.source !== 'owner' || result.actorId !== null || result.recoveredFiles
       || typeof result.summary !== 'string' || !result.summary.trim()
-      || attempt.resultDigest !== createHash('sha256').update(JSON.stringify(result)).digest('hex')) return null;
-    return 'workflow-manual-delivery';
+      || attempt.resultDigest !== createHash('sha256').update(JSON.stringify(result)).digest('hex')) return false;
+    return true;
   }
 
   cardArchiveBlockers(cardId) {
@@ -3749,6 +3768,7 @@ export class WorkbenchStore {
       if (!handoff) throw new Error('handoff-not-found');
       if (!handoff.cardId && !(handoff.snapshot?.purpose === 'query' && handoff.snapshot?.queryScope?.kind === 'question-only')) throw new Error('card-not-found');
       if (handoff.cardId) this.requireActiveCard(handoff.cardId);
+      if (this.hasAcceptedManualWorkflowDelivery(handoff)) throw new Error('workflow-manual-delivery-already-accepted');
       if (handoff.snapshot.temporaryAssignment && !this.executionScopeProofAdapter) throw new Error('temporary-assignment-isolation-required');
       if (handoff.execution.queue?.state === 'queued_paused') {
         if (consumeAssignedGoalTask) throw new Error('assigned-task-queue-already-exists');
@@ -6075,6 +6095,11 @@ export class WorkbenchStore {
         break;
       }
       if (!row) return null;
+      if (this.hasAcceptedManualWorkflowDelivery(this.getHandoff(row.handoff_id))) {
+        this.db.prepare("UPDATE workbench_execution_queue SET state='queued_paused',pause_reason=? WHERE handoff_id=? AND state='queued'")
+          .run('本轮手工成果已终验；此任务未启动', row.handoff_id);
+        continue;
+      }
       const snapshot = JSON.parse(row.snapshot_json);
       if (snapshot.temporaryAssignment && row.scope_binding_sha256 == null) {
         this.db.prepare(`UPDATE workbench_execution_queue SET state='queued_paused',pause_reason=? WHERE handoff_id=? AND state='queued'`)
@@ -6297,6 +6322,7 @@ export class WorkbenchStore {
       const handoff = this.getHandoff(id);
       if (!handoff) throw new Error('handoff-not-found');
       if (handoff.cardId) this.requireActiveCard(handoff.cardId);
+      if (this.hasAcceptedManualWorkflowDelivery(handoff)) throw new Error('workflow-manual-delivery-already-accepted');
       if (handoff.snapshot.temporaryAssignment) throw new Error('temporary-assignment-isolation-required');
       this.assertExecutionIsolation({ handoffId: id, phase: 'claim', requestId });
       const { maxConcurrent } = this.getExecutionSettings();

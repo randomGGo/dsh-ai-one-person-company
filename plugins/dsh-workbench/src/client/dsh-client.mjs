@@ -452,6 +452,7 @@ export async function apply(ctx) {
         runArchiveHealthCheck: (bindingId) => productAction('runArchiveHealthCheck', bindingId),
         getArchiveBatchState: (bindingId) => productAction('getArchiveBatchState', bindingId),
         previewArchiveBatch: (input) => productAction('previewArchiveBatch', input),
+        previewArchiveBatchRecovery: (input) => productAction('previewArchiveBatchRecovery', input),
         applyArchiveBatch: (input) => productAction('applyArchiveBatch', input),
         recoverArchiveBatch: (input) => productAction('recoverArchiveBatch', input),
         createArchiveLocation: () => productAction('createArchiveLocation'),

@@ -2,7 +2,7 @@ import { GITHUB_UPGRADE_STATUS } from '../shared/github-upgrade.mjs';
 import { nativeTextAuthorizationStatus } from './actions.mjs';
 import { summarizeTaskFailure } from './task-failure-summary.mjs';
 import { taskQueuePauseReason } from './task-recovery-model.mjs';
-import { canShowActiveWorkflowStep, isIdleTaskExecution } from '../shared/active-workflow-step.mjs';
+import { canShowActiveWorkflowStep, isIdleTaskExecution, MANUAL_DELIVERY_LABEL, MANUAL_DELIVERY_STATUS } from '../shared/active-workflow-step.mjs';
 import { isUnstartedHandoffExecution } from '../shared/execution-permissions.mjs';
 import { taskQueueRequestedAt } from '../shared/task-telemetry.mjs';
 import { workflowExecutionActivity, workflowReviewActivity, workflowStepActions } from '../shared/workflow-activity.mjs';
@@ -50,7 +50,7 @@ export const TASK_GROUPS = [
   { id: 'queued', label: '排队中', statuses: ['queued'] },
   { id: 'active', label: '正在执行', statuses: ['starting', 'running'] },
   { id: 'awaiting-acceptance', label: '成果待验收', statuses: ['awaiting_acceptance'] },
-  { id: 'completed', label: '已完成', statuses: ['completed'] },
+  { id: 'completed', label: '已完成', statuses: ['completed', MANUAL_DELIVERY_STATUS] },
   { id: 'cancelled', label: '已撤回', statuses: ['cancelled'] },
 ];
 
@@ -354,6 +354,9 @@ export function describeTodoActivity(handoff, { decision, review, proposal, perm
     ? `已接受第 ${completedDelivery.attempt} 轮`
     : `已终验 ${completedDelivery.acceptedSteps}/${completedDelivery.totalSteps} 个步骤`);
 
+  if (execution.status === MANUAL_DELIVERY_STATUS) {
+    return describe([MANUAL_DELIVERY_LABEL, '从主任务查看成果与终验回执。'], { waiting: false });
+  }
   if (decision) {
     const waitState = decision.controlledWaitSourceValid === true ? 'controlled-wait'
       : decision.waitState === 'waiting-user' && decision.answerReady !== true ? 'result-unknown' : decision.waitState;

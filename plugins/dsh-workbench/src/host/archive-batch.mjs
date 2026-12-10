@@ -6,6 +6,7 @@ const BATCHES = 'workbench_archive_batches';
 const MAX_CHANGES = 12;
 const MAX_PREVIEW_BYTES = 1024 * 1024;
 const MAX_FILE_BYTES = 256 * 1024;
+const MAX_RECOVERY_EXCERPT = 4000;
 const sha256 = text => createHash('sha256').update(text, 'utf8').digest('hex');
 const pathKey = relativePath => relativePath.normalize('NFKC').toLowerCase();
 const safeReason = error => /^archive-[a-z0-9-]{1,100}$/u.test(error?.message ?? '') ? error.message : 'archive-batch-operation-failed';
@@ -47,6 +48,17 @@ function normalizeChanges(changes) {
   });
 }
 
+function recoveryExcerpt(baseline, proposal) {
+  if (baseline.length <= MAX_RECOVERY_EXCERPT && proposal.length <= MAX_RECOVERY_EXCERPT) {
+    return { recoveryBefore: baseline, recoveryAfter: proposal };
+  }
+  let changeStart = 0;
+  while (changeStart < baseline.length && changeStart < proposal.length && baseline[changeStart] === proposal[changeStart]) changeStart++;
+  const start = Math.max(0, changeStart - 160);
+  return { recoveryBefore: baseline.slice(start, start + MAX_RECOVERY_EXCERPT),
+    recoveryAfter: proposal.slice(start, start + MAX_RECOVERY_EXCERPT), recoveryExcerptOnly: true };
+}
+
 export function createArchiveBatch({ store, archiveWorkspace, writer, schema = 'main', available = process.platform === 'win32', now = Date.now }) {
   if (!['main', 'archive_governance'].includes(schema)) throw new Error('archive-batch-schema-invalid');
   const db = store.db;
@@ -83,6 +95,11 @@ export function createArchiveBatch({ store, archiveWorkspace, writer, schema = '
     }
   }
 
+  async function fileIdentity(relativePath, bindingId) {
+    if (typeof archiveWorkspace.getArchiveFileIdentity !== 'function') return null;
+    return archiveWorkspace.getArchiveFileIdentity(relativePath, bindingId);
+  }
+
   async function preview({ bindingId, changes }) {
     await binding(bindingId);
     const normalized = normalizeChanges(changes);
@@ -92,6 +109,7 @@ export function createArchiveBatch({ store, archiveWorkspace, writer, schema = '
     for (const change of normalized) {
       const { kind, sourcePath, targetPath } = change;
       const operation = { kind, ...(sourcePath ? { sourcePath } : {}), targetPath };
+      let sourceIdentity = null;
       operations.push(operation);
       const parent = path.posix.dirname(targetPath);
       const expected = kind === 'move' ? sourcePath : targetPath;
@@ -106,6 +124,7 @@ export function createArchiveBatch({ store, archiveWorkspace, writer, schema = '
       if (!doc) { operation.issue = '找不到原文件。'; continue; }
       if (Buffer.byteLength(doc.text) > MAX_FILE_BYTES) { operation.issue = '原文件超过此批次的单文件大小上限。'; continue; }
       if (kind === 'move') {
+        sourceIdentity = await fileIdentity(sourcePath, bindingId);
         let entries;
         try { entries = await archiveWorkspace.listArchiveEntries(parent, bindingId); }
         catch (error) {
@@ -144,10 +163,12 @@ export function createArchiveBatch({ store, archiveWorkspace, writer, schema = '
       operation.before = doc.text;
       if (kind === 'write') operation.after = after;
       steps.push({ kind, ...(sourcePath ? { sourcePath } : {}), targetPath,
-        baselineDigest: doc.digest, proposalDigest: sha256(after), ...(kind === 'write' ? { content: after } : {}) });
+        baselineDigest: doc.digest, proposalDigest: sha256(after),
+        ...(kind === 'move' && sourceIdentity ? { sourceIdentity } : {}),
+        ...(kind === 'write' ? { content: after } : {}) });
     }
     await binding(bindingId);
-    const digest = sha256(JSON.stringify([bindingId, normalized, operations, steps.map(({ baselineDigest }) => baselineDigest)]));
+    const digest = sha256(JSON.stringify([bindingId, normalized, operations, steps.map(({ baselineDigest, sourceIdentity }) => [baselineDigest, sourceIdentity ?? null])]));
     return { bindingId, digest, available, canApply: available && steps.length === operations.length, operations, steps };
   }
 
@@ -166,6 +187,51 @@ export function createArchiveBatch({ store, archiveWorkspace, writer, schema = '
     })),
   });
 
+  async function recoveryPreview(bindingId, batchId) {
+    await binding(bindingId);
+    const stored = rowById.get(batchId, bindingId);
+    if (!stored || !['applying', 'rolling-back', 'needs-recovery', 'applied', 'restored'].includes(stored.status)) {
+      throw new Error('archive-batch-receipt-not-found');
+    }
+    const row = decode(stored);
+    const steps = [];
+    for (const step of row.steps) {
+      if (step.status === 'waiting' || step.status === 'restored') continue;
+      const target = await read(step.targetPath, bindingId);
+      const source = step.kind === 'move' ? await read(step.sourcePath, bindingId) : null;
+      const targetIdentity = step.kind === 'move' && target ? await fileIdentity(step.targetPath, bindingId) : null;
+      const sourceIdentity = step.kind === 'move' && source ? await fileIdentity(step.sourcePath, bindingId) : null;
+      const expectedIdentity = step.sourceIdentity;
+      const targetIdentityMatches = !expectedIdentity || targetIdentity?.dev === expectedIdentity.dev && targetIdentity?.ino === expectedIdentity.ino;
+      const sourceIdentityMatches = !expectedIdentity || sourceIdentity?.dev === expectedIdentity.dev && sourceIdentity?.ino === expectedIdentity.ino;
+      const alreadyRestored = step.kind === 'move'
+        ? !target && source?.digest === step.baselineDigest && sourceIdentityMatches
+        : target?.digest === step.baselineDigest;
+      const canRestore = alreadyRestored || (step.kind === 'move'
+        ? !source && target?.digest === step.baselineDigest && targetIdentityMatches
+        : target?.digest === step.proposalDigest);
+      const checkBackup = step.kind === 'write' && !target;
+      const display = step.kind === 'write' && typeof step.baselineContent === 'string' && typeof step.proposalContent === 'string'
+        ? (typeof step.recoveryBefore === 'string' && typeof step.recoveryAfter === 'string'
+          ? { recoveryBefore: step.recoveryBefore, recoveryAfter: step.recoveryAfter, recoveryExcerptOnly: step.recoveryExcerptOnly }
+          : recoveryExcerpt(step.baselineContent, step.proposalContent)) : {};
+      steps.push({ kind: step.kind, ...(step.sourcePath ? { sourcePath: step.sourcePath } : {}), targetPath: step.targetPath,
+        status: alreadyRestored ? 'already-restored' : checkBackup ? 'check-backup' : canRestore ? 'ready' : 'conflict',
+        ...(step.kind === 'move' && !expectedIdentity ? { legacyDigestOnly: true } : {}),
+        currentDigest: target?.digest ?? null, sourceDigest: source?.digest ?? null,
+        ...(typeof display.recoveryAfter === 'string' ? { before: display.recoveryAfter } : {}),
+        ...(typeof display.recoveryBefore === 'string' ? { after: display.recoveryBefore } : {}),
+        ...(display.recoveryExcerptOnly ? { excerptOnly: true } : {}),
+        ...(step.kind === 'write' && typeof step.baselineContent !== 'string' ? { contentUnavailable: true } : {}),
+      });
+    }
+    await binding(bindingId);
+    const digest = sha256(JSON.stringify([bindingId, batchId, stored.status,
+      row.steps.map(({ status, baselineDigest, proposalDigest, proposalId, sourceIdentity }) => [status, baselineDigest, proposalDigest, proposalId, sourceIdentity ?? null]),
+      steps.map(({ currentDigest, sourceDigest, ...step }) => [step, currentDigest, sourceDigest])]));
+    return { bindingId, batchId, digest, steps, hasConflicts: steps.some(step => step.status === 'conflict'), canRecover: true };
+  }
+
   async function rollback(row) {
     row.status = 'rolling-back';
     save(row);
@@ -177,10 +243,16 @@ export function createArchiveBatch({ store, archiveWorkspace, writer, schema = '
         const target = await read(step.targetPath, row.binding_id);
         if (step.kind === 'move') {
           const source = await read(step.sourcePath, row.binding_id);
+          const sourceIdentity = source && step.sourceIdentity ? await fileIdentity(step.sourcePath, row.binding_id) : null;
+          const targetIdentity = target && step.sourceIdentity ? await fileIdentity(step.targetPath, row.binding_id) : null;
+          const identityMatches = (identity) => !step.sourceIdentity
+            || identity?.dev === step.sourceIdentity.dev && identity?.ino === step.sourceIdentity.ino;
           if (!source && target?.digest === step.baselineDigest) {
+            if (!identityMatches(targetIdentity)) throw new Error('archive-batch-recovery-content-changed');
             await writer.move({ bindingId: row.binding_id, sourcePath: step.targetPath,
-              targetPath: step.sourcePath, expectedDigest: step.baselineDigest });
-          } else if (!(!target && source?.digest === step.baselineDigest)) {
+              targetPath: step.sourcePath, expectedDigest: step.baselineDigest,
+              ...(step.sourceIdentity ? { expectedIdentity: step.sourceIdentity } : {}) });
+          } else if (!(!target && source?.digest === step.baselineDigest && identityMatches(sourceIdentity))) {
             throw new Error('archive-batch-recovery-content-changed');
           }
         } else if (target?.digest !== step.baselineDigest) {
@@ -227,6 +299,11 @@ export function createArchiveBatch({ store, archiveWorkspace, writer, schema = '
       const { steps: _steps, ...report } = await preview(input);
       return report;
     },
+    async previewRecovery(input) {
+      if (!exact(input, ['bindingId', 'batchId']) || typeof input.batchId !== 'string'
+        || !/^[a-f0-9-]{36}$/u.test(input.batchId)) throw new Error('archive-batch-input-invalid');
+      return recoveryPreview(input.bindingId, input.batchId);
+    },
     apply(input) {
       if (!exact(input, ['bindingId', 'changes', 'digest']) || !/^[a-f0-9]{64}$/u.test(input.digest ?? '')) {
         throw new Error('archive-batch-input-invalid');
@@ -237,7 +314,10 @@ export function createArchiveBatch({ store, archiveWorkspace, writer, schema = '
         if (notSettled.get(input.bindingId)) throw new Error('archive-batch-recovery-required');
         const at = new Date(now()).toISOString();
         const row = { id: randomUUID(), binding_id: input.bindingId, status: 'applying', error: null, started_at: at, updated_at: at,
-          steps: plan.steps.map(({ content: _content, ...step }) => ({ ...step, proposalId: randomUUID(), status: 'waiting' })) };
+          steps: plan.steps.map(({ content, ...step }, index) => ({ ...step,
+            ...(step.kind === 'write' ? { baselineContent: plan.operations.find(operation => operation.targetPath === step.targetPath).before,
+              proposalContent: content, ...recoveryExcerpt(plan.operations.find(operation => operation.targetPath === step.targetPath).before, content) } : {}),
+            proposalId: randomUUID(), status: 'waiting' })) };
         db.prepare(`INSERT INTO ${TABLE}(id,binding_id,digest,status,steps,error,started_at,updated_at) VALUES(?,?,?,?,?,NULL,?,?)`)
           .run(row.id, row.binding_id, plan.digest, row.status, JSON.stringify(row.steps), at, at);
         try {
@@ -251,7 +331,7 @@ export function createArchiveBatch({ store, archiveWorkspace, writer, schema = '
                 throw new Error('archive-batch-source-referenced');
               }
               await writer.move({ bindingId: row.binding_id, sourcePath: step.sourcePath, targetPath: step.targetPath,
-                expectedDigest: step.baselineDigest });
+                expectedDigest: step.baselineDigest, ...(step.sourceIdentity ? { expectedIdentity: step.sourceIdentity } : {}) });
             } else {
               await writer({ bindingId: row.binding_id, relativePath: step.targetPath, proposalId: step.proposalId,
                 expectedDigest: step.baselineDigest, proposalDigest: step.proposalDigest, content: plan.steps[index].content });
@@ -269,10 +349,13 @@ export function createArchiveBatch({ store, archiveWorkspace, writer, schema = '
       });
     },
     recover(input) {
-      if (!exact(input, ['bindingId', 'batchId']) || typeof input.batchId !== 'string'
+      if (!exact(input, ['bindingId', 'batchId', 'digest']) || typeof input.batchId !== 'string'
+        || !/^[a-f0-9]{64}$/u.test(input.digest ?? '')
         || !/^[a-f0-9-]{36}$/u.test(input.batchId)) throw new Error('archive-batch-input-invalid');
       return mutate(async () => {
         await binding(input.bindingId);
+        const currentPreview = await recoveryPreview(input.bindingId, input.batchId);
+        if (currentPreview.digest !== input.digest) throw new Error('archive-batch-preview-stale');
         const stored = rowById.get(input.batchId, input.bindingId);
         if (!stored || !['applying', 'rolling-back', 'needs-recovery', 'applied', 'restored'].includes(stored.status)) {
           throw new Error('archive-batch-receipt-not-found');

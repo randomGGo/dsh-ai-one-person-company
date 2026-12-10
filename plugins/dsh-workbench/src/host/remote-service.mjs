@@ -7,6 +7,7 @@ import { parkedLiveRotationIds } from './live-update-rotation.mjs';
 import { workbenchPageEndpoint } from '../shared/workbench-page-endpoints.mjs';
 import { invokeDesktopProductAction, formTeamForUnassignedTarget } from './desktop-product.mjs';
 import { readUpdateMaintenanceQueueHandoffs } from './update-maintenance.mjs';
+import { projectManualDeliveryStatus } from '../shared/active-workflow-step.mjs';
 
 // Some workspace fields are backed by the runtime clock or by services outside SQLite.
 const WORKSPACE_RECHECK_MS = 15_000;
@@ -15,7 +16,7 @@ const WORKSPACE_READ_ACTIONS = new Set([
   'getWorkspaceOverview', 'getWorkspaceDetail', 'getWorkspaceTaskHistory', 'getTaskHistoryEntry', 'getExecutionPermissionRequest',
   'getOrganizationCatalog', 'getModelTrialState', 'getOverviewResultSummaries', 'getPersonalArchiveCreateReceipt', 'listArchivedTasks', 'readArchivedTask',
   'listGitHubUpgradeReleases', 'getGitHubUpgradeChecklist', 'listOperatingProjects', 'listOperationsAttentionVisibility', 'getCeoGoalReadiness',
-  'getArchiveRecoveryState', 'readArchiveRecoveryConflict', 'listArchiveRecoveryEvidence', 'readArchiveRecoveryEvidenceTask', 'listTaskAttentionRecords', 'getOperatingPreferences', 'getVideoTaskState', 'openVideoTaskArtifact', 'getProjectDouyin', 'getGitHubProjectBinding', 'getGitHubProjectObservations', 'listGitHubProjectHistory', 'listGitHubProjectSources',
+  'getArchiveRecoveryState', 'readArchiveRecoveryConflict', 'listArchiveRecoveryEvidence', 'readArchiveRecoveryEvidenceTask', 'previewArchiveBatchRecovery', 'listTaskAttentionRecords', 'getOperatingPreferences', 'getVideoTaskState', 'openVideoTaskArtifact', 'getProjectDouyin', 'getGitHubProjectBinding', 'getGitHubProjectObservations', 'listGitHubProjectHistory', 'listGitHubProjectSources',
 ]);
 const validWorkspaceRevision = (revision) => typeof revision === 'string'
   && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(revision);
@@ -46,6 +47,10 @@ function previewOverviewSummary(task) {
   if (!hasLongCompletedSummary(task)) return task;
   const summary = task.execution.result.summary.trimStart().slice(0, OVERVIEW_SUMMARY_PREVIEW_LENGTH).replace(/[\uD800-\uDBFF]$/u, '');
   return { ...task, execution: { ...task.execution, result: { summary, summaryTruncated: true } } };
+}
+
+function projectManualDeliveries(handoffs, ids) {
+  return ids.size ? handoffs.map(handoff => ids.has(handoff.id) ? projectManualDeliveryStatus(handoff) : handoff) : handoffs;
 }
 
 function overviewHandoff(handoff) {
@@ -229,7 +234,8 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         });
         if (databaseVersion === this.workspaceDatabaseVersion()) {
           const history = deserialize(cached.metadata);
-          const result = { ...history, handoffs: detailCardId === undefined ? handoffs : this.store.attachNativeModelUsage(handoffs) };
+          const result = { ...history, handoffs: detailCardId === undefined ? handoffs
+            : projectManualDeliveries(this.store.attachNativeModelUsage(handoffs), history.manualDeliveryIds) };
           if (detailCardId !== undefined && handoffs.length >= history.handoffIds.length) return result;
           let overviewHandoffs;
           return {
@@ -252,26 +258,30 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
         ))
         : saved;
       const savedById = new Map(saved.map((handoff) => [handoff.id, handoff]));
+      const manualDeliveryIds = new Set();
+      const workflowTaskRelations = bridge ? [] : saved.flatMap((handoff) => {
+        if (handoff.snapshot?.purpose === 'query') return [];
+        try {
+          const relation = this.product.goalWorkflow?.get?.(handoff.id);
+          const taskRelation = relation?.status === 'child' ? relation.taskRelation : null;
+          const parent = savedById.get(relation?.parentHandoffId);
+          if (taskRelation?.role === 'executor' && this.store.hasAcceptedManualWorkflowDelivery(handoff)) manualDeliveryIds.add(handoff.id);
+          if (!taskRelation || !['executor', 'reviewer'].includes(taskRelation.role) || !parent
+            || parent.cardId !== handoff.cardId || typeof taskRelation.stepId !== 'string') return [];
+          return [{ handoffId: handoff.id, parentHandoffId: parent.id, stepId: taskRelation.stepId,
+            role: taskRelation.role, attempt: taskRelation.attempt, ...(taskRelation.reviewRound ? { reviewRound: taskRelation.reviewRound } : {}) }];
+        } catch { return []; }
+      });
       const history = {
         handoffIds: saved.map((handoff) => handoff.id),
         unreadableHandoffs,
-        workflowTaskRelations: bridge ? [] : saved.flatMap((handoff) => {
-          if (handoff.snapshot?.purpose === 'query') return [];
-          try {
-            const relation = this.product.goalWorkflow?.get?.(handoff.id);
-            const taskRelation = relation?.status === 'child' ? relation.taskRelation : null;
-            const parent = savedById.get(relation?.parentHandoffId);
-            if (!taskRelation || !['executor', 'reviewer'].includes(taskRelation.role) || !parent
-              || parent.cardId !== handoff.cardId || typeof taskRelation.stepId !== 'string') return [];
-            return [{ handoffId: handoff.id, parentHandoffId: parent.id, stepId: taskRelation.stepId,
-              role: taskRelation.role, attempt: taskRelation.attempt, ...(taskRelation.reviewRound ? { reviewRound: taskRelation.reviewRound } : {}) }];
-          } catch { return []; }
-        }),
+        manualDeliveryIds,
+        workflowTaskRelations,
         pendingDeliveryAcceptances: bridge ? [] : this.product.goalWorkflow?.listPendingDeliveryAcceptances?.(saved) ?? [],
         completedWorkflowHandoffIds: bridge ? [] : this.product.goalWorkflow?.listCompletedWorkflowHandoffIds?.(saved) ?? [],
         completedWorkflowDeliverySummaries: bridge ? [] : this.product.goalWorkflow?.listCompletedDeliverySummaries?.(saved) ?? [],
         activeWorkflowSteps: bridge ? [] : this.product.goalWorkflow?.listActiveWorkflowSteps?.(saved) ?? [],
-        ...(overview || (compact && handoffs.length < saved.length) ? { overviewHandoffs: saved.map(overviewHandoff) } : {}),
+        ...(overview || (compact && handoffs.length < saved.length) ? { overviewHandoffs: projectManualDeliveries(saved, manualDeliveryIds).map(overviewHandoff) } : {}),
       };
       if (cacheable) {
         // Scoped reads retain compact history only. Authorization and time-dependent fields still read live.
@@ -290,7 +300,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
           }
         }
       }
-      return { ...history, handoffs };
+      return { ...history, handoffs: projectManualDeliveries(handoffs, manualDeliveryIds) };
     }
 
     readModelTrialState() {
@@ -799,7 +809,7 @@ export function createWorkbenchRemoteService({ Remote, TypertRemoteService }) {
       if (taskIsHidden(this.store.db, 'handoff', handoffId)) throw new Error('task-lifecycle-hidden');
       const handoff = this.store.getHandoff(handoffId, options);
       if (!handoff) throw new Error('handoff-not-found');
-      return handoff;
+      return this.store.hasAcceptedManualWorkflowDelivery(handoff) ? projectManualDeliveryStatus(handoff) : handoff;
     }
   }
 

@@ -45,15 +45,17 @@ export function returnableWorkflowDeliverySteps(workflow, stepId) {
   return affected;
 }
 
+export function acceptedWorkflowStepReceipt(step) {
+  const attempt = currentReviewedDelivery(step);
+  const receipt = attempt?.deliveryAcceptance;
+  return attempt && receipt?.resultDigest === attempt.resultDigest && typeof receipt.acceptedAt === 'string'
+    && Number.isFinite(Date.parse(receipt.acceptedAt)) && Number.isSafeInteger(attempt.attempt) && attempt.attempt > 0
+    ? { stepId: step.id, attempt: attempt.attempt, acceptedAt: receipt.acceptedAt } : null;
+}
+
 function acceptedDeliveryReceipts(workflow) {
   if (!['complete', 'archived'].includes(workflow?.status) || !workflow.handoffId || !Array.isArray(workflow.steps)) return [];
-  return workflow.steps.flatMap((step) => {
-    const attempt = currentReviewedDelivery(step);
-    const receipt = attempt?.deliveryAcceptance;
-    return attempt && receipt?.resultDigest === attempt.resultDigest && typeof receipt.acceptedAt === 'string'
-      && Number.isFinite(Date.parse(receipt.acceptedAt)) && Number.isSafeInteger(attempt.attempt) && attempt.attempt > 0
-      ? [{ stepId: step.id, attempt: attempt.attempt, acceptedAt: receipt.acceptedAt }] : [];
-  });
+  return workflow.steps.map(acceptedWorkflowStepReceipt).filter(Boolean);
 }
 
 function mostRecentReceipt(receipts) {

@@ -1,3 +1,5 @@
+import { MANUAL_DELIVERY_LABEL, MANUAL_DELIVERY_STATUS } from '../shared/active-workflow-step.mjs';
+
 export function readableNativeSessionSettingsError(error, fallback = 'DSH 原生服务暂不可用；任务未启动。') {
   const code = typeof error === 'string' ? error : error?.message ?? '';
   if (code.includes('native-retry-new-session-choice-required')) return '重新准备后需要为当前授权选择新会话，再启动任务。';
@@ -15,6 +17,7 @@ export function readableNativeSessionSettingsError(error, fallback = 'DSH 原生
 export function messageOf(reason) {
   const message = reason instanceof Error ? reason.message : String(reason);
   if (message === 'native-retry-new-session-choice-required') return readableNativeSessionSettingsError(message);
+  if (message === 'workflow-manual-delivery-already-accepted') return '本轮手工成果已终验，请从主任务查看回执。';
   if (message === 'workbench-start-database-busy') return '工作库正在写入。任务尚未启动，稍后可以再次点击启动。';
   if (message === 'manual-workflow-file-executor-workspace-required') return '有必交文件的手工分步需要文件授权和新会话。请选择目标 DSH 工作区及「工作区内修改」。任务尚未启动。';
   if (message === 'manual-workflow-file-review-workspace-required') return '独立复核需要文件授权和新会话。请选择原执行任务的 DSH 工作区及「仅可查看」。任务尚未启动。';
@@ -29,6 +32,7 @@ export function messageOf(reason) {
 }
 
 export function executionStatusText(status, handoff) {
+  if (status === MANUAL_DELIVERY_STATUS) return MANUAL_DELIVERY_LABEL;
   if (handoff?.execution?.slotParkStatus === 'parked-awaiting-governance' || handoff?.execution?.slotPark?.status === 'parked') return '已让出执行槽，等待档案治理';
   if (status === 'interrupted') return '中断，状态待核实';
   return ({ pending: '待手动执行', queued: '排队', queued_paused: '排队已暂停', starting: '创建会话中', running: '执行中', completed: '已完成', failed: '失败', interrupted: '中断', cancelled: '已撤回' })[status] ?? status ?? '状态未知';

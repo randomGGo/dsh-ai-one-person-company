@@ -13,7 +13,7 @@ describe('bound archive routine health at the desktop Owner entry', () => {
     const root = path.join(base, 'synthetic-archive');
     const stateDir = path.join(base, 'workbench');
     const entry = '00-入口/00-开始这里.md';
-    const entryText = '# 合成入口\n[待补文件](目标.md)\n[受限原文](../99-杂项归档/原文.md)\n';
+    const entryText = '# 合成入口\n[待补文件](目标.md)\n代码示例 `[示例链接](example.md)`\n<!-- [注释链接](comment.md) -->\n[受限原文](../99-杂项归档/原文.md)\n';
     const store = new WorkbenchStore(stateDir);
     let product;
     const write = async (relativePath, text) => {

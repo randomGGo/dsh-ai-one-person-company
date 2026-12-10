@@ -48,7 +48,7 @@ import { TaskMemoryManifest } from './TaskMemoryManifest.jsx';
 import { TaskWorkspaceBindingPanel } from './TaskWorkspaceBindingPanel.jsx';
 import { TaskDeliverablesPanel, WorkflowResultPreview } from './TaskDeliverablesPanel.jsx';
 import { completedWorkflowDeliverySummary, pendingWorkflowDeliveryAcceptances, reviewedDeliveryAttempt } from '../shared/workflow-delivery-acceptance.mjs';
-import { activeWorkflowStep, workflowExecutionProgress, workflowReturnedReviewHandoffId } from '../shared/active-workflow-step.mjs';
+import { activeWorkflowStep, MANUAL_DELIVERY_LABEL, MANUAL_DELIVERY_STATUS, projectManualDeliveryStatus, workflowExecutionProgress, workflowReturnedReviewHandoffId } from '../shared/active-workflow-step.mjs';
 import { hasReviewableTaskResult, matchingWorkflowDispatch, matchingWorkflowReviewAssignment, workflowDispatchStep } from './task-review-evidence.mjs';
 import { CardReferencesPanel } from './CardReferencesPanel.jsx';
 import { TaskRecoveryPanel } from './TaskRecoveryPanel.jsx';
@@ -642,6 +642,16 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
   const nextHistoryFocus = useRef(null);
   const taskHistoryToggleRef = useRef(null);
   const overviewRef = useRef(null);
+  const workbenchHeader = useRef(null);
+  useEffect(() => {
+    const header = workbenchHeader.current;
+    const workspace = header.parentElement;
+    const update = () => workspace.style.setProperty('--wb-sticky-header-height', `${header.offsetHeight}px`);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
   const workbenchNav = useRef(null);
   // 自动结果刷新用的最新状态镜像：定时器只创建一次，读回时按当前状态合并，避免闭包拿到旧值。
   const busyRef = useRef(false);
@@ -3319,6 +3329,8 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     const current = pendingWorkflowDeliveryAcceptances(workflow);
     const receipt = completedWorkflowDeliverySummary(workflow);
     const active = activeWorkflowStep(workflow);
+    const manualDeliveries = new Set(workflow.manualDeliveryChildIds);
+    const project = tasks => tasks?.map(task => manualDeliveries.has(task.id) ? projectManualDeliveryStatus(task) : task);
     setWorkspace(old => {
       if (!Array.isArray(old.pendingDeliveryAcceptances)) return old;
       const completed = old.completedWorkflowHandoffIds?.filter(id => id !== workflow.handoffId);
@@ -3343,6 +3355,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       return {
         ...old, pendingDeliveryAcceptances: [...current, ...old.pendingDeliveryAcceptances.filter(item => item.handoffId !== workflow.handoffId)],
         completedWorkflowDeliverySummaries: summaries, activeWorkflowSteps: activeSteps,
+        ...(manualDeliveries.size ? { handoffs: project(old.handoffs), overviewHandoffs: project(old.overviewHandoffs) } : {}),
         // Keep the Host's projection for live refreshes. Publishing a detail read or a write receipt
         // to the task list must not start another read of that same workflow.
         workflowReadSource: old.workflowReadSource ?? {
@@ -5087,7 +5100,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     {preview && adapter.persistentPreview && <p className="preview-banner">{adapter.operationsTrial ? '经营工作台候选 · 本机独立试用数据。'
       : adapter.githubTrial ? 'GitHub 流程试用 · GitHub 发行来自公开仓库，任务保存在独立试用库。'
       : '模拟预览 · 使用独立数据。只有确认运行本机 AI 任务，才会调用所选模型。'}</p>}
-    <header className="workbench-head workbench-command-header wb-ui-surface">
+    <header ref={workbenchHeader} className="workbench-head workbench-command-header wb-ui-surface">
       <div className="workbench-brand">
         <svg className="command-brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M6 17V8.5a2 2 0 0 1 2-2h8.5M18 7v8.5a2 2 0 0 1-2 2H7.5M10 14l4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
@@ -6785,6 +6798,7 @@ function LocalTextExecutionPanel({ adapter, handoff, busy, onAction }) {
 }
 
 function formatExecutionStatus(status, handoff) {
+  if (status === MANUAL_DELIVERY_STATUS) return MANUAL_DELIVERY_LABEL;
   if (isUnstartedHandoffExecution(handoff)) return ({ pending: '待启动', queued: '排队中', queued_paused: '排队已暂停' })[status] ?? '待启动';
   if (handoff?.execution?.slotParkStatus === 'parked-awaiting-governance' || handoff?.execution?.slotPark?.status === 'parked') return '已让出执行槽，等待档案治理';
   if (status === 'interrupted') return '中断，状态待核实';

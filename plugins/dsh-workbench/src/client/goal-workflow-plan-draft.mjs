@@ -3,6 +3,11 @@ import { GOAL_WORKFLOW_CHILD_GOAL_LIMIT, goalWorkflowAcceptanceLines, goalWorkfl
 const MAX_REQUIRED_FILES = 20;
 const MAX_REQUIRED_FILE_PATH = 240;
 
+export function suggestedGoalWorkflowStepTitle(goal) {
+  const firstLine = (goal ?? '').trim().split(/\r\n?|\n/u, 1)[0].trim();
+  return firstLine.slice(0, 200).replace(/[\uD800-\uDBFF]$/u, '').trimEnd();
+}
+
 export function emptyGoalWorkflowStepDraft() {
   return { title: '', acceptance: '', executionKind: 'local_text', requiredFilesText: '', scenarioDrafts: {} };
 }

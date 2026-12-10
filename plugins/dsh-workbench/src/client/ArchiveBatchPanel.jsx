@@ -13,6 +13,10 @@ const BATCH_STATUS = {
   'rolling-back': '正在恢复',
   waiting: '尚未处理',
   attempting: '正在核对',
+  ready: '可撤销',
+  conflict: '档案内容已变化',
+  'already-restored': '已恢复',
+  'check-backup': '待核对备份',
 };
 
 function operationLabel(kind) {
@@ -29,6 +33,7 @@ function errorText(error) {
     'archive-batch-binding-changed': '档案位置已变化，请重新打开并预览。',
     'archive-batch-recovery-required': '有尚未完成的批次。请先核对回执和恢复结果。',
     'archive-batch-recovery-content-changed': '文件在批次完成后有新改动，已保留当前内容。',
+    'archive-batch-preview-stale': '档案在预览后又有变化，请重新预览恢复内容。',
     'archive-batch-in-progress': '已有批次正在处理，请刷新回执查看结果。',
   })[code] ?? '操作未完成，请核对路径、权限和批次回执。';
 }
@@ -52,6 +57,7 @@ export function ArchiveBatchPanel({ adapter, bindingId, disabled = false }) {
   const [loading, setLoading] = useState(false);
   const [confirmApply, setConfirmApply] = useState(false);
   const [confirmRecovery, setConfirmRecovery] = useState('');
+  const [recoveryPlan, setRecoveryPlan] = useState(null);
   const [feedback, setFeedback] = useState('');
   const sequence = useRef(0);
   const currentBinding = useRef(bindingId);
@@ -66,6 +72,7 @@ export function ArchiveBatchPanel({ adapter, bindingId, disabled = false }) {
     setLoading(false);
     setConfirmApply(false);
     setConfirmRecovery('');
+    setRecoveryPlan(null);
     setFeedback('');
   }, [adapter, bindingId]);
   useEffect(() => () => { sequence.current += 1; }, []);
@@ -155,13 +162,19 @@ export function ArchiveBatchPanel({ adapter, bindingId, disabled = false }) {
     setConfirmRecovery('');
     setFeedback('');
     try {
-      const receipt = await adapter.recoverArchiveBatch({ bindingId, batchId });
+      const receipt = await adapter.recoverArchiveBatch({ bindingId, batchId, digest: recoveryPlan?.digest });
       if (request !== sequence.current || currentBinding.current !== bindingId) return;
       setFeedback(`恢复回执：${BATCH_STATUS[receipt?.status] ?? receipt?.status ?? '已记录'}。`);
       const history = await adapter.getArchiveBatchState(bindingId);
       if (request === sequence.current && currentBinding.current === bindingId && history?.bindingId === bindingId) setState(history);
     } catch (error) {
       if (request === sequence.current && currentBinding.current === bindingId) {
+        if (error?.message === 'archive-batch-preview-stale') {
+          setRecoveryPlan(null);
+          setConfirmRecovery('');
+          setFeedback('档案或批次回执在预览后有变化，请重新预览恢复内容。');
+          return;
+        }
         setFeedback(`未确认恢复结果：${errorText(error)} 已刷新回执，请先核对历史记录，不要重复恢复。`);
         try {
           const history = await adapter.getArchiveBatchState(bindingId);
@@ -171,6 +184,26 @@ export function ArchiveBatchPanel({ adapter, bindingId, disabled = false }) {
     } finally {
       if (request === sequence.current) setBusy(false);
     }
+  }
+
+  async function previewRecovery(batchId) {
+    if (busy || disabled || typeof adapter?.previewArchiveBatchRecovery !== 'function') return;
+    const request = ++sequence.current;
+    setBusy(true);
+    setFeedback('');
+    setRecoveryPlan(null);
+    setConfirmRecovery(batchId);
+    try {
+      const result = await adapter.previewArchiveBatchRecovery({ bindingId, batchId });
+      if (request !== sequence.current || currentBinding.current !== bindingId) return;
+      if (result?.bindingId !== bindingId || result.batchId !== batchId) throw new Error('archive-batch-input-invalid');
+      setRecoveryPlan(result);
+    } catch (error) {
+      if (request === sequence.current && currentBinding.current === bindingId) {
+        setFeedback(`无法生成恢复预览：${errorText(error)}`);
+        setConfirmRecovery('');
+      }
+    } finally { if (request === sequence.current) setBusy(false); }
   }
 
   if (!bindingId) return null;
@@ -238,10 +271,28 @@ export function ArchiveBatchPanel({ adapter, bindingId, disabled = false }) {
           </li>)}</ol>
           {receiptNeedsRecovery(batch.status) && <div className="archive-setting-actions">
             {confirmRecovery !== batch.id
-              ? <button className="button" type="button" disabled={!canUse} onClick={() => setConfirmRecovery(batch.id)}>恢复前核对</button>
-              : <><span role="alert">恢复会核对该批次回执并继续必要的恢复步骤。</span>
-                <button className="button" type="button" disabled={!canUse} onClick={() => recover(batch.id)}>确认恢复</button>
-                <button className="button" type="button" disabled={!canUse} onClick={() => setConfirmRecovery('')}>取消</button></>}
+              ? <button className="button" type="button" disabled={!canUse} onClick={() => void previewRecovery(batch.id)}>恢复前预览</button>
+              : <>
+                {recoveryPlan && <section className="archive-batch-preview" aria-label="撤销与恢复预览">
+                  <h5>将逐项核对并尝试恢复下列路径</h5>
+                  <p>确认时会重新检查当前档案；预览后有变化就停止。撤销写回会使用回执保存的完整正文，并核对文件摘要。</p>
+                  {recoveryPlan.hasConflicts && <p className="notice notice-error" role="alert">部分路径与本批预期内容或文件身份不符；确认后会尝试可恢复项目并保留冲突文件。</p>}
+                  <ol>{recoveryPlan.steps.map((step, index) => <li key={`${step.targetPath}:${index}`}>
+                    <b>{operationLabel(step.kind)}</b> · <code>{step.sourcePath ? `${step.targetPath} → ${step.sourcePath}` : step.targetPath}</code>
+                    {' · '}{BATCH_STATUS[step.status] ?? step.status}
+                    {step.legacyDigestOnly && <p>这是旧批次回执，移动恢复只能按文件内容摘要核对。</p>}
+                    {step.status === 'check-backup' && <p>目标文件缺失，将由原生恢复日志核对是否能恢复备份。</p>}
+                    {step.contentUnavailable && <p>这是旧批次回执，未保存变更前正文；恢复前仍会校验文件摘要。</p>}
+                    {(step.before !== undefined || step.after !== undefined) && <details><summary>{step.excerptOnly ? '查看变更附近片段' : '查看变更前后正文'}</summary>
+                      {step.excerptOnly && <p>回执只保存变更附近片段；实际撤销会恢复完整原文并校验文件摘要。</p>}
+                      <label>{step.excerptOnly ? '本批写入片段' : '本批写入正文'}<textarea rows={5} readOnly value={step.before ?? ''} /></label>
+                      <label>{step.excerptOnly ? '原文片段' : '撤销后恢复的正文'}<textarea rows={5} readOnly value={step.after ?? ''} /></label>
+                    </details>}
+                  </li>)}</ol>
+                </section>}
+                {recoveryPlan?.canRecover && <button className="button" type="button" disabled={!canUse || !recoveryPlan}
+                  onClick={() => recover(batch.id)}>确认并执行恢复</button>}
+                <button className="button" type="button" disabled={!canUse} onClick={() => { setConfirmRecovery(''); setRecoveryPlan(null); }}>取消</button></>}
           </div>}
         </article>)}
       </section>

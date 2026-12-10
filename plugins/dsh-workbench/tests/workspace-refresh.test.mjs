@@ -8,9 +8,10 @@ import { createWorkbenchRemoteService } from '../src/host/remote-service.mjs';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { createDesktopProduct } from '../src/host/desktop-product.mjs';
 import { ensureDefaultOrganization } from '../src/host/default-organization.mjs';
+import { createGoalWorkflowService } from '../src/host/goal-workflow.mjs';
 import { DEFAULT_CEO_AGENT_ID } from '../src/shared/default-organization.mjs';
 import { digestReviewResult } from '../src/host/review-verification.mjs';
-import { describeTodoActivity, todoBadgeCount } from '../src/client/workspace-navigation.mjs';
+import { describeTodoActivity, tasksForGroups, todoBadgeCount } from '../src/client/workspace-navigation.mjs';
 
 class RemoteBase { constructor(ctx) { this.ctx = ctx; } }
 const RemoteService = createWorkbenchRemoteService({ Remote: () => () => {}, TypertRemoteService: RemoteBase });
@@ -29,6 +30,80 @@ afterEach(() => {
   vi.restoreAllMocks();
   store?.close();
   if (stateDir) fs.rmSync(stateDir, { recursive: true, force: true });
+});
+
+it('reads accepted manual child deliveries as history without making an unfinished step look complete', async () => {
+  ensureDefaultOrganization(store);
+  const agent = await store.createAgent({ name: '合成执行人' });
+  const card = store.saveCard({ title: '逐步终验样例', responsibleAgentId: agent.id });
+  const root = store.createHandoff({ requestId: randomUUID(), goal: '手工交付两个步骤', cardId: card.id, agentId: agent.id });
+  const workflow = createGoalWorkflowService(store);
+  const { steps } = workflow.update({ handoffId: root.id, action: 'plan', steps: [
+    { title: '整理清单', acceptance: '列出样例负责人' }, { title: '核对进度', acceptance: '列出样例时间' },
+  ] });
+  const reviewStep = (index) => {
+    const input = { handoffId: root.id, stepId: steps[index].id };
+    const id = workflow.update({ ...input, action: 'dispatch', agentId: agent.id }).steps[index].childHandoffId;
+    workflow.update({ ...input, action: 'submit', summary: '合成手工成果' });
+    const reviewed = workflow.update({ ...input, action: 'review', decision: 'accept', note: '合成复核通过' });
+    return { id, input, resultDigest: reviewed.steps[index].attempts[0].resultDigest };
+  };
+  const read = (service, method, ...args) => service.invokeProductAction({ method, args }).then(({ value }) => value);
+  const ownerContext = { invocation: { peer: { principal: { kind: 'owner' } } } };
+  const owner = new RemoteService(ownerContext, store, {}, { goalWorkflow: workflow });
+  const first = reviewStep(0);
+  expect(owner.getHandoffData(first.id).execution.status).toBe('pending');
+  const product = await createDesktopProduct({ store, stateDir });
+  try {
+    const partial = await product.invokeOwnerAction('recordGoalWorkflowDeliveryAcceptance', [
+      { ...first.input, stepId: ' ' + first.input.stepId + ' ', attempt: 1, resultDigest: first.resultDigest },
+    ]);
+    expect(partial).toMatchObject({ status: 'active', manualDeliveryChildIds: [first.id] });
+  } finally {
+    await product.close();
+  }
+  const overview = await read(owner, 'getWorkspaceOverview');
+  const task = overview.overviewHandoffs.find(item => item.id === first.id);
+  expect(task.execution).toMatchObject({ status: 'manual_delivery', sessionId: null });
+  expect(tasksForGroups([task]).find(group => group.id === 'completed').items).toEqual([task]);
+  expect(describeTodoActivity(task)).toMatchObject({ label: '本轮已由手工成果交付', waiting: false });
+  const detail = await read(owner, 'getWorkspaceTaskHistory', card.id, [first.id]);
+  expect(detail.handoffs[0].execution.status).toBe('manual_delivery');
+  expect(() => store.queueHandoffExecution(first.id)).toThrow('workflow-manual-delivery-already-accepted');
+  expect(() => store.claimHandoffExecution(first.id, randomUUID())).toThrow('workflow-manual-delivery-already-accepted');
+
+  const second = reviewStep(1);
+  workflow.update({ handoffId: root.id, action: 'archive' });
+  store.close();
+  store = new WorkbenchStore(stateDir);
+  const afterRestart = new RemoteService(ownerContext, store, {}, { goalWorkflow: createGoalWorkflowService(store) });
+  expect((await read(afterRestart, 'getTaskHistoryEntry', first.id)).handoff.execution.status).toBe('manual_delivery');
+  expect(afterRestart.getHandoffData(second.id).execution.status).toBe('pending');
+  expect(store.cardArchiveBlockers(card.id)).toEqual([{ kind: 'unfinished-handoff', id: second.id, status: 'pending' }]);
+  expect(store.getHandoff(first.id).execution).toMatchObject({ status: 'pending', sessionId: null, queue: null });
+});
+
+it('does not claim a queued child if its manual delivery was accepted before launch', async () => {
+  store.close();
+  store = new WorkbenchStore(stateDir, { syntheticExecutionIsolation: () => true });
+  ensureDefaultOrganization(store);
+  const agent = await store.createAgent({ name: '合成队列成员' });
+  const card = store.saveCard({ title: '合成排队交付', responsibleAgentId: agent.id });
+  const root = store.createHandoff({ requestId: randomUUID(), goal: '提交手工成果', cardId: card.id, agentId: agent.id });
+  const workflow = createGoalWorkflowService(store);
+  const planned = workflow.update({ handoffId: root.id, action: 'plan', steps: [{ title: '登记内容', acceptance: '可核对' }] });
+  const step = { handoffId: root.id, stepId: planned.steps[0].id };
+  const child = workflow.update({ ...step, action: 'dispatch', agentId: agent.id }).steps[0].childHandoffId;
+  workflow.update({ ...step, action: 'submit', summary: '合成结果' });
+  expect(store.queueHandoffExecution(child).execution.status).toBe('queued');
+  const reviewed = workflow.update({ ...step, action: 'review', decision: 'accept', note: '合成复核' });
+  workflow.recordDeliveryAcceptance({ ...step, attempt: 1, resultDigest: reviewed.steps[0].attempts[0].resultDigest });
+
+  const other = store.createHandoff({ requestId: randomUUID(), goal: '未交付的独立任务', cardId: card.id, agentId: agent.id });
+  store.queueHandoffExecution(other.id);
+  expect(store.claimNextQueuedExecution(randomUUID(), randomUUID())?.id).toBe(other.id);
+  expect(store.getHandoff(child).execution).toMatchObject({ status: 'queued_paused', sessionId: null, requestId: null });
+  expect(() => store.queueHandoffExecution(child)).toThrow('workflow-manual-delivery-already-accepted');
 });
 
 it('returns the saved skill without scanning the directory', async () => {

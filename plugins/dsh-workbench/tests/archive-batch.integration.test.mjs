@@ -63,6 +63,8 @@ describe.runIf(process.platform === 'win32')('archive batch transactions on the 
       .map(({ name }) => name)).toEqual(['workbench_archive_batches', 'workbench_archive_health_findings', 'workbench_archive_health_state']);
     await expect(Promise.resolve().then(() => f.product.actions.previewArchiveBatch({ bindingId, changes })))
       .rejects.toThrow('archive-batch-owner-required');
+    await expect(Promise.resolve().then(() => f.product.actions.previewArchiveBatchRecovery({ bindingId, batchId: '12345678-1234-4234-8234-123456789abc' })))
+      .rejects.toThrow('archive-batch-owner-required');
     await expect(f.owner('previewArchiveBatch', { bindingId: 'wrong-binding', changes })).rejects.toThrow('archive-batch-binding-changed');
     const collision = await f.owner('previewArchiveBatch', { bindingId, changes: [changes[0], {
       kind: 'move', sourcePath: '项目/状态.md', targetPath: '项目/决定.md',
@@ -87,7 +89,22 @@ describe.runIf(process.platform === 'win32')('archive batch transactions on the 
     expect(reopened.batches[0]).toMatchObject({ id: receipt.id, status: 'applied' });
     expect(f.store.db.prepare('SELECT status FROM archive_governance.workbench_archive_batches WHERE id=?').get(receipt.id)?.status).toBe('applied');
     expect(JSON.stringify(reopened)).not.toContain('已核对的新状态');
-    expect((await f.owner('recoverArchiveBatch', { bindingId, batchId: receipt.id })).status).toBe('restored');
+    const recoveryPreview = await f.owner('previewArchiveBatchRecovery', { bindingId, batchId: receipt.id });
+    expect(recoveryPreview).toMatchObject({ canRecover: true, steps: [
+      { kind: 'move', sourcePath: '旧位置/说明.md', targetPath: '项目/说明.md', status: 'ready' },
+      { kind: 'write', targetPath: '项目/状态.md', status: 'ready', before: '# 已核对的新状态\n', after: '# 同期用户改动\n' },
+      { kind: 'write', targetPath: '项目/决定.md', status: 'ready', before: '# 已核对的新决定\n', after: '# 原决定\n' },
+    ] });
+    await f.write('项目/决定.md', '# 恢复预览后又编辑\n');
+    await expect(Promise.resolve().then(() => f.owner('recoverArchiveBatch', { bindingId, batchId: receipt.id })))
+      .rejects.toThrow('archive-batch-input-invalid');
+    await expect(f.owner('recoverArchiveBatch', { bindingId, batchId: receipt.id, digest: recoveryPreview.digest }))
+      .rejects.toThrow('archive-batch-preview-stale');
+    const refreshed = await f.owner('previewArchiveBatchRecovery', { bindingId, batchId: receipt.id });
+    expect(refreshed.steps.find(step => step.targetPath === '项目/决定.md')).toMatchObject({ status: 'conflict' });
+    await f.write('项目/决定.md', '# 已核对的新决定\n');
+    const finalPreview = await f.owner('previewArchiveBatchRecovery', { bindingId, batchId: receipt.id });
+    expect((await f.owner('recoverArchiveBatch', { bindingId, batchId: receipt.id, digest: finalPreview.digest })).status).toBe('restored');
     expect(await f.read('旧位置/说明.md')).toBe('# 旧档原文\n');
     expect(await f.read('项目/状态.md')).toBe('# 同期用户改动\n');
     expect(await f.read('项目/决定.md')).toBe('# 原决定\n');
@@ -149,11 +166,76 @@ describe.runIf(process.platform === 'win32')('archive batch transactions on the 
       const otherArchive = path.join(f.base, 'other-synthetic-archive');
       await fs.mkdir(otherArchive);
       await expect(f.workspace.bindArchiveLocation(otherArchive, { switchArchive: true })).rejects.toThrow('archive-batch-recovery-required');
-      const recovered = await reopened.recover({ bindingId: f.bindingId, batchId: receipt.id });
+      const recoveryPreview = await reopened.previewRecovery({ bindingId: f.bindingId, batchId: receipt.id });
+      const recovered = await reopened.recover({ bindingId: f.bindingId, batchId: receipt.id, digest: recoveryPreview.digest });
       expect(recovered).toMatchObject({ status: 'needs-recovery',
         steps: [{ status: 'restored' }, { status: 'needs-recovery', reason: 'archive-batch-recovery-content-changed' }] });
       expect(await f.read('项目/状态.md')).toBe('# 之后的新编辑\n');
       expect(await f.read('旧位置/说明.md')).toBe('# 旧档原文\n');
     } finally { await reopened.close(); }
+  }, 35_000);
+
+  it('keeps full recovery content while bounding stored display excerpts', async () => {
+    const f = await fixture();
+    const original = `# 原文\n${'a'.repeat(6000)}\n`;
+    const proposed = `# 新文\n${'b'.repeat(6000)}\n`;
+    await f.write('项目/状态.md', original);
+    const service = createArchiveBatch({ store: f.store, archiveWorkspace: f.workspace, writer: f.writer });
+    try {
+      const request = { bindingId: f.bindingId, changes: [{ kind: 'write', targetPath: '项目/状态.md', content: proposed }] };
+      const plan = await service.preview(request);
+      const receipt = await service.apply({ ...request, digest: plan.digest });
+      const saved = JSON.parse(f.store.db.prepare('SELECT steps FROM workbench_archive_batches WHERE id=?').get(receipt.id).steps)[0];
+      expect(saved).toMatchObject({ baselineContent: original, proposalContent: proposed, recoveryExcerptOnly: true });
+      expect(saved.recoveryBefore.length).toBeLessThanOrEqual(4000);
+      expect(saved.recoveryAfter.length).toBeLessThanOrEqual(4000);
+      f.store.db.prepare('UPDATE workbench_archive_batches SET steps=? WHERE id=?')
+        .run(JSON.stringify([{ ...saved, recoveryBefore: undefined, recoveryAfter: undefined, recoveryExcerptOnly: undefined }]), receipt.id);
+      const legacyPreview = await service.previewRecovery({ bindingId: f.bindingId, batchId: receipt.id });
+      expect(legacyPreview.steps[0]).toMatchObject({ excerptOnly: true });
+      expect(legacyPreview.steps[0].before.length).toBeLessThanOrEqual(4000);
+      expect(legacyPreview.steps[0].after.length).toBeLessThanOrEqual(4000);
+      await expect(service.recover({ bindingId: f.bindingId, batchId: receipt.id, digest: legacyPreview.digest })).resolves.toMatchObject({ status: 'restored' });
+      expect(await f.read('项目/状态.md')).toBe(original);
+    } finally { await service.close(); }
+  }, 35_000);
+
+  it('refuses to undo a move onto a different file with identical contents', async () => {
+    const f = await fixture();
+    const service = createArchiveBatch({ store: f.store, archiveWorkspace: f.workspace, writer: f.writer });
+    try {
+      const request = { bindingId: f.bindingId, changes: [{ kind: 'move', sourcePath: '旧位置/说明.md', targetPath: '项目/说明.md' }] };
+      const plan = await service.preview(request);
+      const receipt = await service.apply({ ...request, digest: plan.digest });
+      const target = f.absolute('项目/说明.md');
+      const replacement = f.absolute('项目/替换.md');
+      const displaced = f.absolute('项目/移走的原文件.md');
+      await fs.writeFile(replacement, '# 旧档原文\n');
+      await fs.rename(target, displaced);
+      await fs.rename(replacement, target);
+      const recovery = await service.previewRecovery({ bindingId: f.bindingId, batchId: receipt.id });
+      expect(recovery.steps[0]).toMatchObject({ status: 'conflict' });
+      const result = await service.recover({ bindingId: f.bindingId, batchId: receipt.id, digest: recovery.digest });
+      expect(result.status).toBe('needs-recovery');
+      expect(await f.read('项目/说明.md')).toBe('# 旧档原文\n');
+      await expect(f.read('旧位置/说明.md')).rejects.toMatchObject({ code: 'ENOENT' });
+
+      f.store.db.prepare("UPDATE workbench_archive_batches SET status='restored' WHERE id=?").run(receipt.id);
+      await f.write('旧位置/说明.md', '# 旧档原文\n');
+      const secondRequest = { bindingId: f.bindingId, changes: [{ kind: 'move', sourcePath: '旧位置/说明.md', targetPath: '项目/第二份.md' }] };
+      const secondPlan = await service.preview(secondRequest);
+      const secondReceipt = await service.apply({ ...secondRequest, digest: secondPlan.digest });
+      await fs.rename(f.absolute('项目/第二份.md'), f.absolute('旧位置/说明.md'));
+      const secondReplacement = f.absolute('旧位置/替换.md');
+      const displacedSource = f.absolute('旧位置/移走的原文件.md');
+      await fs.writeFile(secondReplacement, '# 旧档原文\n');
+      await fs.rename(f.absolute('旧位置/说明.md'), displacedSource);
+      await fs.rename(secondReplacement, f.absolute('旧位置/说明.md'));
+      const alreadyRestoredPreview = await service.previewRecovery({ bindingId: f.bindingId, batchId: secondReceipt.id });
+      expect(alreadyRestoredPreview.steps[0]).toMatchObject({ status: 'conflict' });
+      await expect(service.recover({ bindingId: f.bindingId, batchId: secondReceipt.id, digest: alreadyRestoredPreview.digest }))
+        .resolves.toMatchObject({ status: 'needs-recovery' });
+      expect(await f.read('旧位置/说明.md')).toBe('# 旧档原文\n');
+    } finally { await service.close(); }
   }, 35_000);
 });
