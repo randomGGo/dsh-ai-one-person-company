@@ -105,8 +105,9 @@ describe('archive workspace overview and safe preview', () => {
         if (method === 'listArchiveEntries') return [];
         if (method === 'listCardArchiveLinks') return [];
         if (method === 'previewArchiveConnection') return {
-          digest: 'synthetic-plan-digest', sections: [{ label: '项目档案', relativePath: '02-项目档案' }],
-          projects: [{ name: '合成项目', relativePaths: ['02-项目档案/合成项目'], sources: [
+          digest: 'synthetic-plan-digest', archiveCard: { title: '协作档案', description: '共用说明', descriptionSource: '系统默认说明', sources: [] },
+          sections: [{ label: '项目档案', relativePath: '02-项目档案', description: '项目档案分类说明。', descriptionSource: '系统根据档案分类生成' }],
+          projects: [{ name: '合成项目', description: '索引项目说明。', descriptionSource: '02-项目档案/README.md', relativePaths: ['02-项目档案/合成项目'], sources: [
             { relativePath: '02-项目档案/合成项目/00-项目入口.md', label: '项目入口' },
             { relativePath: '02-项目档案/合成项目/02-当前状态.md', label: '当前状态' },
           ], blocked: false }],
@@ -127,6 +128,8 @@ describe('archive workspace overview and safe preview', () => {
       await preview.click();
       const plan = page.getByRole('region', { name: '档案接入预览' });
       await plan.getByText('接入预览', { exact: true }).waitFor();
+      expect(await plan.getByText('共用说明').count()).toBe(1);
+      expect(await plan.getByText('说明来源：02-项目档案/README.md').count()).toBe(1);
       expect(await plan.getByText('入口文件有两份').count()).toBe(1);
       await plan.getByRole('button', { name: '取消', exact: true }).click();
       expect(await page.getByRole('region', { name: '档案接入预览' }).count()).toBe(0);

@@ -79,14 +79,19 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   const checkButton = useRef(null);
   const downloadButton = useRef(null);
   const sourceCheckButton = useRef(null);
+  const releaseHeading = useRef(null);
   const options = useRef(null);
   const recoveryGuide = useRef(null);
   const attachDownloadButton = useCallback((node) => {
-    if (!node && downloadButton.current === document.activeElement) checkButton.current?.focus();
+    if (!node && downloadButton.current === document.activeElement) {
+      (checkButton.current ?? sourceCheckButton.current ?? releaseHeading.current)?.focus();
+    }
     downloadButton.current = node;
   }, []);
   const attachSourceCheckButton = useCallback((node) => {
-    if (!node && sourceCheckButton.current === document.activeElement) checkButton.current?.focus();
+    if (!node && sourceCheckButton.current === document.activeElement) {
+      (checkButton.current ?? downloadButton.current ?? releaseHeading.current)?.focus();
+    }
     sourceCheckButton.current = node;
   }, []);
   const [updateReadMessage, setUpdateReadMessage] = useState('');
@@ -594,7 +599,7 @@ export function LocalReleaseCenter({ adapter, active = true, preview, archiveWor
   };
   return <section className="release-center wb-ui-surface" aria-label="版本与更新">
     <header className="release-center-heading">
-      <div><h2 id="workbench-release-heading" tabIndex={-1}>版本与更新</h2></div>
+      <div><h2 ref={releaseHeading} id="workbench-release-heading" tabIndex={-1}>版本与更新</h2></div>
       <div className="release-version-actions">
         <div className="release-version">
           <b>当前安装 {visibleUpdateState?.currentVersion ?? pluginPackage.version}</b>

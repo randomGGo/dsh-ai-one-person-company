@@ -54,8 +54,14 @@ describe('archive card sync', () => {
     const entriesBefore = store.db.prepare('SELECT COUNT(*) AS count FROM archive_workspace_card_sources').get().count;
     await expect(adapter.previewArchiveConnection('other-binding')).rejects.toThrow('archive-sync-binding-changed');
     const plan = await adapter.previewArchiveConnection(bindingId);
-    expect(plan.sections).toEqual(expect.arrayContaining([{ label: '个人档案', relativePath: '01-个人档案' }]));
+    expect(plan.sections.map(({ label, relativePath }) => ({ label, relativePath })))
+      .toContainEqual({ label: '个人档案', relativePath: '01-个人档案' });
+    expect(plan.archiveCard).toMatchObject({ title: '协作档案', descriptionSource: '系统默认说明' });
+    expect(plan.sections.find(item => item.label === '项目档案')).toMatchObject({
+      description: '项目档案档案分类。', descriptionSource: '系统根据档案分类生成',
+    });
     expect(plan.projects.find(item => item.name === '项目甲')).toMatchObject({ blocked: false,
+      description: '合成索引摘要，索引文档。', descriptionSource: '02-项目档案/README.md',
       sources: expect.arrayContaining([{ relativePath: `${project}/02-计划与当前状态/当前状态.md`, label: '当前状态' }]) });
     expect(store.db.prepare('SELECT COUNT(*) AS count FROM archive_workspace_card_sources').get().count).toBe(entriesBefore);
     await fs.writeFile(path.join(root, project, '03-项目决定记录.md'), '# 合成决定');

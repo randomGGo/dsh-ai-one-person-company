@@ -73,7 +73,7 @@ export async function scanArchiveHealth(archiveWorkspace, bindingId) {
       if (++linkCount > MAX_LINKS) return { issues, incomplete: true };
       let resolved = false;
       for (const target of targets) if (await exists(target)) { resolved = true; break; }
-      if (!resolved) issues.push({ code: 'broken-link', path: entry.relativePath,
+      if (!resolved) issues.push({ code: 'broken-link', path: entry.relativePath, identity: `targets:${targets.join(' 或 ')}`,
         message: `未找到相对链接目标 ${targets.join(' 或 ')}。` });
     }
   }

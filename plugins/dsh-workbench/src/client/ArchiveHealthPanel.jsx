@@ -4,7 +4,7 @@ import { readWithDeadline } from './workspace-read.mjs';
 const STATUS_LABELS = {
   idle: '尚未检查',
   running: '正在检查',
-  passed: '检查通过',
+  passed: '已检查范围未发现问题',
   issues: '发现待处理项',
   incomplete: '检查未完整完成',
   failed: '检查失败',
@@ -114,7 +114,7 @@ export function ArchiveHealthPanel({ adapter, bindingId, disabled = false }) {
   return <details className="archive-import-panel" aria-label="例行档案体检与自动治理" onToggle={onDisclosureToggle}>
     <summary><span>例行档案体检与自动治理</span><small>{state?.bindingId === bindingId ? STATUS_LABELS[status] ?? STATUS_LABELS.idle : '查看状态'}</small></summary>
     {open && <div className="archive-settings-body">
-      <p className="archive-current-path">每日核对已绑定档案的目录，以及根入口与项目入口 Markdown 的相对链接。开启后，新问题会进入档案 Agent 待办，执行仍需用户启动。关闭后，手动检查只展示结果。</p>
+      <p className="archive-current-path">本项检查已绑定档案的目录结构（最多 50 个项目），以及根入口和最多 51 个项目入口 Markdown 中累计最多 120 条相对链接；其他正文链接不在检查范围内。开启后，新问题会进入档案 Agent 待办，执行仍需用户启动。关闭后，手动检查只展示结果。</p>
       <p className="archive-current-path" role="status">{checkedAt(state?.lastCheckedAt)}{state?.nextCheckAt ? ` · 下次计划：${new Date(state.nextCheckAt).toLocaleString()}` : ''}</p>
       <div className="archive-setting-actions">
         <label className="archive-health-policy">
@@ -129,7 +129,7 @@ export function ArchiveHealthPanel({ adapter, bindingId, disabled = false }) {
       {busy && <p className="archive-current-path" role="status">正在检查当前绑定档案…</p>}
       {feedback && <p className="notice notice-error" role="alert">{feedback}</p>}
       {!feedback && state?.error && <p className="notice notice-error" role="alert">{errorText(state.error)}</p>}
-      {state?.bindingId === bindingId && status === 'passed' && <p className="archive-current-path" role="status">本次检查未发现待处理项。</p>}
+      {state?.bindingId === bindingId && status === 'passed' && <p className="archive-current-path" role="status">本次已检查的档案结构和入口链接范围内未发现问题。</p>}
       {state?.bindingId === bindingId && status === 'incomplete' && <p className="archive-truncated" role="status">检查未能覆盖全部范围，请查看下方结果并稍后重试。</p>}
       {state?.bindingId === bindingId && issues.length > 0 && <ul className="archive-current-path archive-health-issues">
         {issues.map((issue, index) => <li key={issue.id ?? `${issue.code ?? 'issue'}:${issue.path ?? ''}:${index}`}>

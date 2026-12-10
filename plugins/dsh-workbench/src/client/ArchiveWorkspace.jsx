@@ -768,15 +768,23 @@ export function ArchiveWorkspace({ active = true, adapter, cards = [], onBinding
     {connectionPlanError && <p className="notice notice-error" role="alert">{connectionPlanError}</p>}
     {connectionPlan && <section className="archive-import-panel" aria-label="档案接入预览">
       <h3>接入预览</h3>
-      <p role="status">将登记 {connectionPlan.sections.length} 个档案分类，识别 {connectionPlan.projects.length} 个项目。此处仅展示来源位置和角色。</p>
+      <p role="status">将登记 {connectionPlan.sections.length + (connectionPlan.archiveCard ? 1 : 0)} 张共用档案卡片、识别 {connectionPlan.projects.length} 张项目卡片。接入前可核对每张卡片的说明和来源。</p>
+      {connectionPlan.archiveCard && <article>
+        <b>{connectionPlan.archiveCard.title}</b><p>{connectionPlan.archiveCard.description}</p>
+        <p>说明来源：{connectionPlan.archiveCard.descriptionSource}</p>
+        <ul className="archive-current-path">{connectionPlan.archiveCard.sources.map((source) =>
+          <li key={source.relativePath}>{source.label} <code>{source.relativePath}</code></li>)}</ul>
+      </article>}
       {connectionPlan.sections.length > 0 && <ul className="archive-current-path">
-        {connectionPlan.sections.map((section) => <li key={section.relativePath}><b>{section.label}</b> <code>{section.relativePath}</code></li>)}
+        {connectionPlan.sections.map((section) => <li key={section.relativePath}><b>{section.label}</b> <code>{section.relativePath}</code>
+          <p>{section.description}</p><p>说明来源：{section.descriptionSource}</p></li>)}
       </ul>}
       {connectionPlan.projects.length > 0 && <details>
         <summary>查看项目及来源角色</summary>
         <ul className="archive-current-path">
           {connectionPlan.projects.map((project) => <li key={project.name}>
             <b>{project.name}</b>{project.blocked && <span> · 有来源冲突，暂不接入</span>}
+            <p>{project.description}</p><p>说明来源：{project.descriptionSource ?? '系统默认说明'}</p>
             <ul>{project.sources.map((source) => <li key={source.relativePath}>{source.label} <code>{source.relativePath}</code></li>)}</ul>
           </li>)}
         </ul>

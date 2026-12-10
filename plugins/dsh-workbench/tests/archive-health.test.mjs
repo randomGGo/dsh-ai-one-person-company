@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
 import { WorkbenchStore } from '../src/host/store.mjs';
 import { createArchiveHealth } from '../src/host/archive-health.mjs';
 
@@ -49,6 +50,39 @@ describe('routine archive health', () => {
     expect(call.requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(call.issueIds).toHaveLength(1);
     expect(await f.service.getState()).toMatchObject({ issues: [{ handoffId: 'archive-task-1' }] });
+  });
+
+  it('keeps stable identities for multiple broken links in one file and adopts matching legacy handoffs', async () => {
+    const message = '未找到相对链接目标 docs/旧址.md。';
+    const oldId = createHash('sha256').update(JSON.stringify(['sample-a', 'broken-link', finding.path, message]), 'utf8').digest('hex');
+    let f;
+    const dispatch = vi.fn(({ onCreated }) => {
+      f.store.transaction(() => onCreated('second-handoff'));
+      return { handoffId: 'second-handoff' };
+    });
+    f = fixture({ dispatch, scan: vi.fn(async () => ({ issues: [
+      { code: 'broken-link', path: finding.path, identity: 'targets:docs/旧址.md', message },
+      { code: 'broken-link', path: finding.path, identity: 'targets:docs/另一个.md', message: '未找到相对链接目标 docs/另一个.md。' },
+    ], incomplete: true })) });
+    f.db.prepare(`INSERT INTO workbench_archive_health_findings
+      (id,binding_id,code,path,message,status,handoff_id,dispatch_request_id,first_seen_at,last_seen_at,resolved_at)
+      VALUES(?,?,?,?,?,'open','legacy-handoff','legacy-request','2026-11-28','2026-11-28',NULL)`)
+      .run(oldId, 'sample-a', 'broken-link', finding.path, message);
+    await f.service.configure({ bindingId: 'sample-a', enabled: true });
+    const first = await f.service.run('sample-a');
+    expect(first.issues).toHaveLength(2);
+    expect(first.issues.find(item => item.message === message)).toMatchObject({ handoffId: 'legacy-handoff' });
+    expect(f.db.prepare('SELECT status FROM workbench_archive_health_findings WHERE id=?').get(oldId)).toEqual({ status: 'resolved' });
+    const ids = first.issues.map(item => item.id).sort();
+
+    f.scan.mockResolvedValueOnce({ issues: [
+      { code: 'broken-link', path: finding.path, identity: 'targets:docs/旧址.md', message: '目录迁移后仍找不到 docs/旧址.md。' },
+      { code: 'broken-link', path: finding.path, identity: 'targets:docs/另一个.md', message: '文案变化：缺少 docs/另一个.md。' },
+    ], incomplete: true });
+    const second = await f.service.run('sample-a');
+    expect(second.issues.map(item => item.id).sort()).toEqual(ids);
+    expect(second.issues).toHaveLength(2);
+    expect(f.dispatch).toHaveBeenCalledTimes(1);
   });
 
   it('resolves findings only after a complete clean scan and reopens recurrence', async () => {

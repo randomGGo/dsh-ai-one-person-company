@@ -1004,7 +1004,8 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
             message: `同名项目「${prior.name}」也出现在 ${prior.relativePaths[0]}。请核对两处来源。` });
           return;
         }
-        const project = { name: projectName, relativePaths, sources: definition.sources, blocked: conflicts };
+        const project = { name: projectName, relativePaths, description: definition.description,
+          descriptionSource: definition.descriptionSource ?? '系统默认说明', sources: definition.sources, blocked: conflicts };
         pendingProjects.set(identity, project);
         projects.push(project);
         definitions.push(definition);
@@ -1048,7 +1049,7 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
             const folderName = targetParts[0];
             if (!projectDirs.some((entry) => entry.name === folderName)) continue;
             const summary = match[3].replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`~]/g, '').trim();
-            if (summary) indexedSummaries.set(folderName, summary.slice(0, 240));
+            if (summary) indexedSummaries.set(folderName, { description: summary.slice(0, 240), source: '02-项目档案/README.md' });
           }
         } catch (error) { if (error.code !== 'ENOENT') throw error; }
         const mappedProjectDirs = new Set();
@@ -1087,10 +1088,12 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
           issues.push(...roleIssues.filter(issue => physicalDirs.length === 1 || issue.code !== 'missing-role'));
           sources.push(...mappedRoles.map(({ relativePath, label }) => ({ relativePath, label })));
           const hasProjectDocuments = mappedRoles.some(item => item.role === 'entry' || item.role === 'status');
-          const description = indexedSummaries.get(projectName) ?? physicalDirs.map((item) => indexedSummaries.get(item.name)).find(Boolean)
-            ?? (hasProjectDocuments ? `${projectName}项目档案。` : '项目入口和当前状态待补。');
+          const indexedSummary = indexedSummaries.get(projectName) ?? physicalDirs.map((item) => indexedSummaries.get(item.name)).find(Boolean);
+          const description = indexedSummary?.description ?? (hasProjectDocuments ? `${projectName}项目档案。` : '项目入口和当前状态待补。');
+          const descriptionSource = indexedSummary?.source ?? (hasProjectDocuments
+            ? sources.map(item => item.relativePath).join('、') : '系统根据档案结构生成');
           addProject(projectName, physicalDirs.map(item => item.relativePath),
-            { kind: 'project', key: `project:${projectName}`, agentId: PROJECT_MANAGER_ID, title: projectName, projectName, description, defaultId: projectName === ACTIVE_PROJECT_NAME ? DEFAULT_WORKBENCH_CARD_ID : null, sources },
+            { kind: 'project', key: `project:${projectName}`, agentId: PROJECT_MANAGER_ID, title: projectName, projectName, description, descriptionSource, defaultId: projectName === ACTIVE_PROJECT_NAME ? DEFAULT_WORKBENCH_CARD_ID : null, sources },
             roleIssues.some(issue => issue.code === 'duplicate-role'));
         }
         const personalProjectDirs = await listEntries(bound.root, '04-项目档案');
@@ -1115,16 +1118,22 @@ export function createArchiveWorkspace({ store, stateDir, documentsDir = null, s
           const sources = [{ relativePath: dir.relativePath, label: projectName },
             ...mapping.sources.map(({ relativePath, label }) => ({ relativePath, label }))];
           addProject(projectName, [dir.relativePath], { kind: 'project', key: `project:${projectName}`, agentId: PROJECT_MANAGER_ID, title: projectName, projectName,
-            description: '查看项目入口、目标与当前状态。', defaultId: projectName === ACTIVE_PROJECT_NAME ? DEFAULT_WORKBENCH_CARD_ID : null, sources },
+            description: '查看项目入口、目标与当前状态。', descriptionSource: entry.relativePath, defaultId: projectName === ACTIVE_PROJECT_NAME ? DEFAULT_WORKBENCH_CARD_ID : null, sources },
             mapping.issues.some(issue => issue.code === 'duplicate-role'));
         }
       }
       const afterScan = await requireRoot();
       if (afterScan.bindingId !== bound.bindingId || afterScan.identity.dev !== bound.identity.dev || afterScan.identity.ino !== bound.identity.ino) throw new Error('archive-binding-changed-during-sync');
       if (preview || expectedDigest !== null) {
-        const sections = definitions.find(item => item.key === 'archive:default')?.sources ?? [];
+        const archiveCard = definitions.find(item => item.key === 'archive:default');
+        const sections = (archiveCard?.sources ?? []).map(section => {
+          const definition = definitions.find(item => item.key === `archive:${section.relativePath}`);
+          return { ...section, description: definition?.description ?? `${section.label}档案分类。`,
+            descriptionSource: '系统根据档案分类生成' };
+        });
         const digest = createHash('sha256').update(JSON.stringify([bound.bindingId, definitions, projects, issues]), 'utf8').digest('hex');
-        if (preview) return { digest, sections, projects, issues };
+        if (preview) return { digest, archiveCard: archiveCard ? { title: archiveCard.title, description: archiveCard.description,
+          descriptionSource: '系统默认说明', sources: archiveCard.sources } : null, sections, projects, issues };
         if (expectedDigest !== digest) throw new Error('archive-connection-plan-changed');
       }
       return store.transaction(() => {

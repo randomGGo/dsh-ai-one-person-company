@@ -27,7 +27,14 @@ function normalizeIssue(bindingId, issue) {
   const code = issue.code.trim().slice(0, 120);
   const path = issue.path.trim().slice(0, 1000);
   const message = issue.message.trim().slice(0, 2000);
-  return { id: digest(JSON.stringify([bindingId, code, path, message])), code, path, message };
+  const identity = typeof issue.identity === 'string' && issue.identity.trim()
+    ? issue.identity.trim().slice(0, 1200) : `finding:${code}:${path}`;
+  return { id: digest(JSON.stringify([bindingId, code, path, identity])), code, path, message, identity };
+}
+
+function legacyIdentity(code, path, message) {
+  const match = code === 'broken-link' && /^未找到相对链接目标 (.+)。$/u.exec(message);
+  return match ? `targets:${match[1]}` : `finding:${code}:${path}`;
 }
 
 export function createArchiveHealth({ store, archiveWorkspace, scan, dispatch, now = Date.now, schema = 'main' } = {}) {
@@ -134,11 +141,23 @@ export function createArchiveHealth({ store, archiveWorkspace, scan, dispatch, n
     store.transaction(() => {
       ensureState(bindingId, checkedAt);
       for (const issue of result.issues) {
+        const oldRows = store.db.prepare(`SELECT id,code,path,message,handoff_id,dispatch_request_id FROM ${findingsTable}
+          WHERE binding_id=? AND code=? AND path=? AND status='open' AND id<>?`)
+          .all(bindingId, issue.code, issue.path, issue.id)
+          .filter((row) => legacyIdentity(row.code, row.path, row.message) === issue.identity);
+        const existing = store.db.prepare(`SELECT handoff_id,dispatch_request_id FROM ${findingsTable} WHERE id=?`).get(issue.id);
         store.db.prepare(`INSERT INTO ${findingsTable}
           (id,binding_id,code,path,message,status,handoff_id,dispatch_request_id,first_seen_at,last_seen_at,resolved_at)
           VALUES(?,?,?,?,?,'open',NULL,NULL,?,?,NULL)
           ON CONFLICT(id) DO UPDATE SET code=excluded.code,path=excluded.path,message=excluded.message,status='open',last_seen_at=excluded.last_seen_at,resolved_at=NULL`)
           .run(issue.id, bindingId, issue.code, issue.path, issue.message, checkedAt, checkedAt);
+        if (!existing?.handoff_id && oldRows.some((row) => row.handoff_id)) {
+          const prior = oldRows.find((row) => row.handoff_id);
+          store.db.prepare(`UPDATE ${findingsTable} SET handoff_id=?,dispatch_request_id=? WHERE id=?`)
+            .run(prior.handoff_id, prior.dispatch_request_id, issue.id);
+        }
+        for (const old of oldRows) store.db.prepare(`UPDATE ${findingsTable} SET status='resolved',resolved_at=? WHERE id=?`)
+          .run(checkedAt, old.id);
       }
       if (complete) {
         const existing = store.db.prepare(`SELECT id FROM ${findingsTable} WHERE binding_id=? AND status='open'`).all(bindingId);
