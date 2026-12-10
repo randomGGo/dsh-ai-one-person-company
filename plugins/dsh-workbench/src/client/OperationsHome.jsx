@@ -163,7 +163,8 @@ export function OwnerAttention({ adapter, items, onOpen }) {
   };
 
   return <section className="operations-attention" aria-label="重要信息">
-    <div><strong>重要信息 · {active.length}</strong><p>{first.title} · {first.task?.goal ?? first.projectName}</p></div>
+    <div className="operations-attention-copy"><strong>重要信息 · {active.length}</strong>
+      <p>{first.title} · {first.task?.goal ?? first.projectName}</p></div>
     <div className="button-row">
       <button className="button button-primary" type="button" onClick={event => onOpen(first, event.currentTarget)}>{first.task || first.handoffId ? '打开原任务' : '打开原项目'}</button>
       <button className="button" type="button" disabled={working} onClick={ignore}>忽略这条信息</button>
@@ -202,7 +203,7 @@ export function HomeArchiveEntry({ state, name, canCreate, onOpen, onCreate, onI
     {state === 'ready' && name && <p>{name}</p>}
     {state === 'unavailable' && <p>已绑定的档案暂时无法读取。</p>}
     {state === 'unbound' ? <div className="button-row">
-      {canCreate && <button className="button button-primary" type="button" disabled={disabled} onClick={onCreate}>新建档案</button>}
+      {canCreate && <button className="button" type="button" disabled={disabled} onClick={onCreate}>新建档案</button>}
       <button className="button" type="button" disabled={disabled} onClick={onImport}>导入已有档案</button>
     </div> : <button className="button" type="button" disabled={disabled || state === 'loading'}
       onClick={state === 'ready' ? onOpen : onImport}>{state === 'ready' ? '打开协作档案' : '核对档案位置'}</button>}

@@ -104,6 +104,12 @@ export const overviewDesktopLayout = `
   border-block-end: 1px solid var(--overview-edge);
 }
 .workbench .overview-project-list > .overview-card-heading .overview-search-row { flex: 1 1 18rem; max-inline-size: 25rem; }
+/* 窄面板下标题行是纵向排列，桌面的 flex-end 会把标题右推、18rem 的 flex-basis
+   会变成 288px 高度，实测标题占 329px、中间约 280px 空白。改为按内容高度左对齐铺满。 */
+@container workbench-pane (max-width: 620px) {
+  .workbench .overview-command-deck .overview-project-list > .overview-card-heading { align-items: stretch; }
+  .workbench .overview-project-list > .overview-card-heading .overview-search-row { flex: 0 0 auto; max-inline-size: none; min-inline-size: 0; }
+}
 .workbench .overview-command-deck .overview-project-list .overview-search-row input { width: 100%; min-height: 40px; }
 .workbench .overview-command-support {
   display: grid;

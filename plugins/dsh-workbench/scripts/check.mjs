@@ -47,9 +47,13 @@ process.stdout.write(`syntax and package-path checks passed (${sources.length} s
 const clientBundle = fs.readFileSync(path.join(root, 'dist/client.bundle.js'), 'utf8');
 process.stdout.write('release provenance, build time and output asset integrity checks passed\n');
 let moduleDefinition;
+let mountedStyle;
 vm.runInNewContext(clientBundle, {
   window: { __ModuleLoader__: { load(definition) { moduleDefinition = definition; } } },
-  document: { createElement() { return { dataset: {}, remove() {} }; }, head: { append() {} } },
+  document: {
+    createElement() { return { dataset: {}, remove() {} }; },
+    head: { append(element) { if ('dshWorkbench' in element.dataset) mountedStyle = element; } },
+  },
 });
 assert.equal(moduleDefinition?.id, '@local/dsh-workbench', 'built Client module id is missing');
 const plugin = moduleDefinition.factory((name) => {
@@ -99,3 +103,8 @@ const ctx = {
   effect() {},
 };
 await plugin.apply(ctx);
+for (const file of ['video-editing-page.css', 'TaskMemoryManifest.css']) {
+  const expected = fs.readFileSync(path.join(root, 'src/client', file), 'utf8');
+  assert.ok(mountedStyle?.textContent.includes(expected), `built DSH Client did not mount ${file}`);
+}
+process.stdout.write('built DSH Client mounts video editing and task memory styles\n');

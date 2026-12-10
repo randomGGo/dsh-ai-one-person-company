@@ -321,8 +321,10 @@ function clearStickyHeader(target, scrollArea, header) {
   if (offset < 0) scrollArea.scrollBy({ top: offset, behavior: 'instant' });
 }
 
-function clearStickyTaskHeader(target, panel) {
+function clearStickyTaskHeaders(target, panel) {
   clearStickyHeader(target, panel, panel?.querySelector(':scope > .todo-sticky-detail-head'));
+  const workbench = target.closest('.workbench');
+  clearStickyHeader(target, workbench, workbench?.querySelector(':scope > .workbench-command-header'));
 }
 
 function clearStickyCeoToolbar(target, support) {
@@ -339,7 +341,7 @@ function afterKeyboardFocusScroll(target, callback) {
 }
 
 function keepTaskKeyboardFocusVisible({ target, currentTarget: panel }) {
-  afterKeyboardFocusScroll(target, () => clearStickyTaskHeader(target, panel));
+  afterKeyboardFocusScroll(target, () => clearStickyTaskHeaders(target, panel));
 }
 
 function keepCeoKeyboardFocusVisible({ target, currentTarget: support }) {
@@ -352,12 +354,12 @@ function revealTaskControl(target, panel, block, anchor = target, { withinTaskPa
     && panel.contains(anchor) && panel.scrollHeight > panel.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(panel).overflowY);
   const scrollOptions = { inline: 'nearest', behavior: 'instant', container: scrollInTaskPane ? 'nearest' : 'all' };
   anchor.scrollIntoView({ ...scrollOptions, block });
-  clearStickyTaskHeader(anchor, panel);
+  clearStickyTaskHeaders(anchor, panel);
   if (keepTargetVisible && target !== anchor) {
     const visibleBottom = Math.min(target.ownerDocument.documentElement.clientHeight, panel?.getBoundingClientRect().bottom ?? Infinity);
     if (target.getBoundingClientRect().bottom > visibleBottom) {
       target.scrollIntoView({ ...scrollOptions, block: 'center' });
-      clearStickyTaskHeader(target, panel);
+      clearStickyTaskHeaders(target, panel);
     }
   }
   target.focus({ preventScroll: true });
@@ -1481,7 +1483,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         else reveal();
       };
       if (linkedOrigin?.element?.getClientRects().length && task.contains(linkedOrigin.element)) {
-        restoreDetailOrigin(linkedOrigin, focusTask, () => clearStickyTaskHeader(linkedOrigin.element, detailRef.current));
+        restoreDetailOrigin(linkedOrigin, focusTask, () => clearStickyTaskHeaders(linkedOrigin.element, detailRef.current));
       } else focusTask();
     }
     setHandoffFocusRequest(null);
@@ -4876,6 +4878,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
     ? nativeLaunchStage(selectedAuthorization, managedSessionModeFor(selectedTask, selectedAuthorization)) : null;
   const selectedTaskHandler = selectedTaskActivity?.responsible;
   const selectedTaskReviewPending = Boolean(selectedTaskReview && ['pending_review', 'pending_user'].includes(selectedTaskReview.status));
+  const awaitingOwnerReview = selectedTaskReview?.status === 'pending_user' || pendingWorkflowDeliveries.length > 0;
   const selectedTaskCanRequestReview = !selectedResultWorkflowLink && !selectedWorkflow?.activity && hasReviewableTaskResult(selectedTask)
     && (!selectedTaskReviews.length || workspace.reviewHistoryCapability === true);
   const selectedTaskReviewAction = selectedQuestion ? null
@@ -5123,7 +5126,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
         <WorkbenchUpdateAction adapter={adapter} pageVisible={pageVisible} disabled={busy || workspaceBootPending || needsFullWorkspace} onOpen={openReleaseCenter} observation={releaseObservation} automaticDiscovery={automaticDiscovery} />
       </div>
     </header>
-    {(workspaceBootPending || workspaceBootError) && <div className={workspaceBootError ? 'notice notice-error' : 'notice'}>
+    {(workspaceBootPending || workspaceBootError) && <div className={workspaceBootError ? 'notice notice-error' : 'notice notice-loading'}>
       {workspaceBootError
         ? <p role="alert">{workspaceBootError.timedOut ? '读取工作台超时。' : '读取工作台失败。'}请确认 DSH 已就绪，再重试。</p>
         : <span role="status">{workspaceBootSlow ? '工作台仍在从本机读取数据。' : '正在读取工作台…'}</span>}
@@ -5207,17 +5210,19 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           onOpenSaved={() => showDeskTarget(ceoSavedTargetId, null, false, true)}
           onChange={value => { setCeoGoal(value); setCeoGoalSaveFeedback(null); setCeoSavedTargetId(null); }}
           onSave={submitDeskGoal} onCheck={checkCeoGoalSave} />}
-        {workspace.archiveWorkspaceCapability && <HomeArchiveEntry state={deskArchiveState} name={deskArchiveFolder}
+        <div className="operations-home-sidebar">
+          {workspace.archiveWorkspaceCapability && <HomeArchiveEntry state={deskArchiveState} name={deskArchiveFolder}
           canCreate={typeof adapter.createPersonalArchive === 'function'} disabled={busy}
           onOpen={openDeskArchiveShortcut} onCreate={openDeskArchive} onImport={() => openDeskArchiveSettings('location')} />}
         {adapter.operationsTrial && !workspace.archiveWorkspaceCapability && <section className="operations-home-archive wb-ui-surface" aria-label="协作档案">
           <h2>协作档案</h2><p>请在独立 DSH 中试用档案绑定与恢复。</p>
         </section>}
-        </div>
         <section className="assignment-overview wb-ui-surface" aria-label="业务概览">
-          <div><h2>业务概览</h2><p>{new Set(workspace.cards.map(card => card.projectName).filter(Boolean)).size} 个项目 · {workspace.agents.filter(agent => agent.status === 'enabled').length} 位启用成员 · {pendingCount} 项待处理</p></div>
+          <div><h2>业务概览</h2><p>{new Set(workspace.cards.map(card => card.projectName).filter(Boolean)).size} 个项目 · {workspace.agents.filter(agent => agent.status === 'enabled').length} 位启用成员</p></div>
           <button className="button" type="button" disabled={busy} onClick={() => openOverviewView('graph')}>查看关系画布</button>
         </section>
+        </div>
+        </div>
         {recoveredDeskArchive && <div className="assignment-archive assignment-archive-hint wb-ui-surface">
           <span role="status">已找回上次建档结果。协作档案已保存并绑定。</span>
           <button className="text-link" type="button"
@@ -5261,6 +5266,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
       {direction && <div className="operating-direction-view" hidden={activeTab !== direction.id}>
         {direction.id === 'videoEditing' && <VideoEditingPage settingsOnly />}
         <OperatingDirectionEntry adapter={adapter} cards={workspace.cards} registeredProjectCardIds={workspace.registeredProjectCardIds} capability={direction.capability}
+          heading={direction.id === 'videoEditing' ? '项目与交办' : undefined}
           busy={busy} onHandoff={openOperatingHandoff}
           onProjectCreated={rememberOperatingProject}
           tasks={direction.id === 'videoEditing' ? overviewHandoffs.filter(isVideoTask) : []}
@@ -5772,15 +5778,15 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
           onViewLinkedHandoff={viewDouyinHandoff} onCreateHandoffDraft={useDouyinProjectDraft} /></details>}
 
       </TodoPage>}
-      {!needsFullWorkspace && (showTaskDetail || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" ref={detailRef}
+      {!needsFullWorkspace && (showTaskDetail || editingCard) && showCardDetail && <aside className="detail-panel wb-ui-surface" data-awaiting-review={todoTaskHeading && awaitingOwnerReview || undefined} ref={detailRef}
         aria-label={standaloneQuestion ? '问答详情' : '业务卡片详情'} onFocusCapture={activeTab === 'todo' && !editingCard ? keepTaskKeyboardFocusVisible : undefined}>
         <div className={`detail-head ${activeTab === 'todo' && !editingCard ? 'todo-sticky-detail-head' : ''}`}><div><p className="eyebrow">{todoTaskHeading ? `任务详情 · ${selectedCard ? draft.title || '业务卡片' : '普通问题'}` : selectedCard ? `业务卡片详情${starterCardIds.has(selectedCard.id) ? ' · 预置卡片' : ''}` : '新建业务卡片'}</p><h2 ref={cardDetailHeadingRef} tabIndex={editingCard ? undefined : -1} className={todoTaskHeading ? 'todo-task-heading' : undefined}>{todoTaskHeading || (cardAssignmentOnly ? '设置卡片负责人' : draft.title || '新卡片')}</h2></div>{!editingCard && <div className="task-detail-navigation">
           {todoTaskHeading && returnLink && <button className="button" disabled={busy} type="button"
             aria-label={`返回上一个任务：${taskGoalPreview(taskGoalText(returnLink.task, attributionGoals))}`}
             onClick={(event) => viewOverviewHandoff(returnLink.task, { preserveSameCardDraft: true, returningFromLink: returnLink, trigger: event.currentTarget })}>返回上一个任务</button>}
-          {todoTaskHeading && selectedTask && <TaskNumberControl key={selectedTask.id} id={selectedTask.id} />}
+          {todoTaskHeading && selectedTask && <TaskNumberControl key={`number:${selectedTask.id}`} id={selectedTask.id} />}
           {todoTaskHeading && selectedTask && !selectedWorkflowChild && taskArchiveEnabled && !archivedHandoff &&
-            <TaskArchiveActions key={selectedTask.id} task={{ kind: 'handoff', id: selectedTask.id }}
+            <TaskArchiveActions key={`archive:${selectedTask.id}`} task={{ kind: 'handoff', id: selectedTask.id }}
               busy={todoBusy || hasUnsavedDraft} onChange={changeTaskLifecycle} />}
           <button className="button" disabled={busy} onClick={closeDetails} type="button">
             {canReturnToCardHistory ? (cardHistoryReturnCard ? '返回卡片运行历史' : cardHistoryFallbackLabel)
@@ -6204,7 +6210,17 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                     : executionPhase === 'queued_paused' ? '核对暂停原因及撤回条件'
                       : isUnstartedHandoffExecution(item) ? '查看启动条件和授权'
                         : '跟踪最近状态');
+              const taskReviewPanel = isTask && (showStandaloneReview || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onSaveRequest={checkOrSaveReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)}
+                allowNewRequest={showStandaloneReview} reviewHistoryAvailable={workspace.reviewHistoryCapability === true}
+                onReadCurrentResult={() => readCurrentReviewResult(item)}
+                onFocusReview={focusTaskRegionControl}
+                onBackToTask={hasFirstActions && selectedTaskReviewAction
+                  ? () => {
+                    detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
+                    reviewShortcutRef.current?.focus({ preventScroll: true });
+                  } : undefined} />;
               return <div className="handoff-snapshot">
+              {!workflowProgress && taskReviewPanel}
               {!hasFirstActions && <div className="task-history-tools">
                 <TaskNumberControl id={item.id} />
                 {displayGoal !== goalPreview && <FullTaskGoal goal={displayGoal} />}
@@ -6346,15 +6362,7 @@ export function Workbench({ adapter, preview = false, developmentAcceptancePage:
                 onOpenTaskProgress={progressAvailable ? () => focusTaskSection('progress', item.id) : undefined}
                 busy={busy} onRefresh={() => refreshHandoff(item)} onAuthorizationUpdated={(value) => setWorkspace((old) =>
                   updateHandoffNativeTextAuthorization(old, item.id, value))} />}
-              {isTask && (showStandaloneReview || reviewHistory.length > 0) && <HandoffReviewPanel handoff={item} reviewRequests={workspace.reviewRequests ?? []} busy={busy} preview={preview} formatDate={formatDate} onSaveRequest={checkOrSaveReviewRequest} onDecide={decideReviewRequest} onCheckDecision={checkReviewDecision} onDraftDirtyChange={(dirty) => updateReviewDraftDirty(item.id, dirty)}
-                allowNewRequest={showStandaloneReview} reviewHistoryAvailable={workspace.reviewHistoryCapability === true}
-                onReadCurrentResult={() => readCurrentReviewResult(item)}
-                onFocusReview={focusTaskRegionControl}
-                onBackToTask={hasFirstActions && selectedTaskReviewAction
-                  ? () => {
-                    detailRef.current?.scrollTo({ top: 0, behavior: 'instant' });
-                    reviewShortcutRef.current?.focus({ preventScroll: true });
-                  } : undefined} />}
+              {workflowProgress && taskReviewPanel}
               {!workflowProgress && isTask && preview && adapter.persistentPreview === true && <TaskReadScopePanel adapter={adapter} handoff={item} busy={busy} />}
               {isTask && !workflowProgress && showDirectStartGuidance && !startUnconfirmed && executionPhase === 'pending' && isUnstartedHandoffExecution(item) && <p className="execution-isolation-note"><b>{osActionProposalFor(item) ? '本机动作：' : isProjectPilotHandoff(item) ? '合成试点：' : activeStep ? '协调任务执行：' : nativeStatus === 'active' ? '受控 Native 文本执行：' : '暂不可启动：'}</b>{osActionProposalFor(item) ? osActionProposalFor(item).status === 'approved' ? '已由Owner批准独立本机范围；可按该授权启动，不需要重新运行源Native分析。' : '此动作等待Owner查看范围并明确批准；不会重启源Native分析。' : isProjectPilotHandoff(item) ? '可在待办中的合成项目管理试点区生成结果；不连接 DSH 会话。' : nativeStatus === 'active' ? (workspace.nativeTextExecutionReadiness?.ready ? 'DSH 模型和工作台限定工具已就绪；档案及项目文件仍按本任务单独批准的范围使用，终端和联网不随文件授权启用。' : 'Native 执行所需的工作台工具、模型准入或当前请求身份校验尚未就绪。') : '先查看并明确签发此任务的 Native 文本执行授权。权限范围记录不会自动授权或启动任务。'}</p>}
               {!hasFirstActions && !workflowProgress && startUnconfirmed && item.execution?.status === 'pending' && <div>{nativeStartCheck(item)}</div>}

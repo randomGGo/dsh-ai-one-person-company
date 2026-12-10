@@ -33,10 +33,11 @@ it('distinguishes current review stages in the assignment desk and opens the mat
         id: handoffId + '-review', handoffId, resultSummary, status, resultBinding, sessionId: sample.execution.sessionId,
         risk: status === 'pending_user' ? 'important' : 'ordinary', reason: '合成的验收要求', createdAt: '2026-11-28T00:00:00Z',
       }));
-      const workspace = { ...base, handoffs, reviewRequests, unassignedTargets: [], reviewHistoryCapability: true };
+      const workspace = { ...base, handoffs, reviewRequests, unassignedTargets: [], reviewHistoryCapability: true, taskArchiveCapability: true };
       window.writes = 0;
       createRoot(document.getElementById('root')).render(<Workbench adapter={{ ...fixture,
         getWorkspace: async () => workspace, getGenericArchiveState: async () => ({ status: 'ready', files: [] }),
+        changeTaskArchive: () => { window.writes++; throw new Error('unexpected archive write'); },
         decideReviewRequest: () => { window.writes++; throw new Error('unexpected review write'); },
         createReviewRequest: () => { window.writes++; throw new Error('unexpected review creation'); },
       }} />);
@@ -54,7 +55,24 @@ it('distinguishes current review stages in the assignment desk and opens the mat
     await page.addStyleTag({ content: css });
     await page.addScriptTag({ content: bundle });
     const tasks = page.getByRole('region', { name: '我的任务', exact: true });
-    await tasks.getByRole('button', { name: /等我验收的成果.*待你验收/u }).waitFor();
+    const ownerTask = tasks.getByRole('button', { name: /等我验收的成果.*待你验收/u });
+    await ownerTask.press('Enter');
+    const ownerReview = page.locator('#task-diagnostic-review-desk-owner');
+    await ownerReview.and(page.locator(':focus')).waitFor();
+    const openResult = ownerReview.locator('.review-bound-output > summary');
+    const result = ownerReview.locator('.review-bound-output-body');
+    expect(await result.isVisible()).toBe(false);
+    await openResult.press('Enter');
+    await result.waitFor();
+    expect(await result.innerText()).toBe('等我验收的成果');
+    const taskNavigation = page.locator('.detail-panel .task-detail-navigation');
+    expect(await taskNavigation.getByRole('button', { name: '复制任务编号', exact: true }).count()).toBe(1);
+    expect(await taskNavigation.locator('.task-archive-actions').count()).toBe(1);
+    expect(await openResult.evaluate(control => control === document.activeElement)).toBe(true);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    expect(await result.evaluate(element => getComputedStyle(element).animationName)).toBe('none');
+    await page.getByRole('button', { name: '返回交办台', exact: true }).press('Enter');
+    await ownerTask.and(page.locator(':focus')).waitFor();
     await tasks.getByRole('button', { name: /^进行中 1$/u }).press('Enter');
     const independent = tasks.getByRole('button', { name: /等待独立复核的成果.*待独立复核/u });
     await independent.waitFor();

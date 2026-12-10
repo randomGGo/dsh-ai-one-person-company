@@ -73,7 +73,7 @@ const directionGoals = {
   code: handoffGoals.code,
 };
 
-export function OperatingDirectionEntry({ adapter, cards = [], registeredProjectCardIds, capability, busy, onHandoff, onProjectCreated, tasks = [], onOpenTask }) {
+export function OperatingDirectionEntry({ adapter, cards = [], registeredProjectCardIds, capability, heading, busy, onHandoff, onProjectCreated, tasks = [], onOpenTask }) {
   const operating = useOperatingProjects(adapter);
   const profiles = new Map(operating.profiles.map(profile => [profile.cardId, profile]));
   const anchors = new Set(registeredProjectCardIds ?? operating.profiles.filter(profile => profile.registered).map(profile => profile.cardId));
@@ -87,8 +87,8 @@ export function OperatingDirectionEntry({ adapter, cards = [], registeredProject
   const nameCounts = new Map();
   for (const { card } of candidates) nameCounts.set(card.projectName, (nameCounts.get(card.projectName) ?? 0) + 1);
   const label = PROJECT_CAPABILITIES[capability];
-  return <section className="operating-direction-entry" aria-label={`${label}项目与任务`}>
-    <header><h2>{label}</h2><p>选择现有项目，或新建项目后使用工作台交办。</p></header>
+  return <section className="operating-direction-entry workspace-page wb-ui-surface" aria-label={`${label}项目与任务`}>
+    <header><h2>{heading ?? label}</h2><p>选择现有项目，或新建项目后使用工作台交办。</p></header>
     <ProjectChooser key={capability} adapter={adapter} busy={busy} initialPreset={capability === 'video' ? 'video' : 'general'}
       onSaved={saved => { operating.refresh(); if (saved?.card?.id) setSelectedCardId(saved.card.id); onProjectCreated?.(saved); }} />
     {candidates.length > 0 ? <>

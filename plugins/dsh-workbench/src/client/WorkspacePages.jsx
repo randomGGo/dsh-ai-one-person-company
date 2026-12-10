@@ -1980,10 +1980,15 @@ export function HandoffReviewPanel({
           {formatDate2(request.createdAt)}
         </small>}
       </p>}
+      {!stale && request.status === "pending_user" && request.resultSummary
+        ? <details className="review-bound-output">
+          <summary>查看成果</summary>
+          <p className="review-bound-output-body">{request.resultSummary}</p>
+        </details>
+        : request.resultSummary && <p>绑定结果：{request.resultSummary}</p>}
       {request.rationale && <p>提出理由：{request.rationale}</p>}
       {<p>{request.originalRisk ? "原提交时引用的授权依据" : "授权依据"}：{request.authorizationRef || "未提供；需用户决策"}{request.originalRisk && <small>（历史引用，不代表升级后获得权限批准）</small>}</p>}
       {request.originalRisk && <p>原提交风险：{reviewRiskLabel(request.originalRisk)}{" · 原提出理由："}{request.rationale}{" · 升级原因："}{request.escalationReason}</p>}
-      {request.resultSummary && <p>绑定结果：{request.resultSummary}</p>}
       {<details className="review-binding-details">
         {<summary>查看绑定凭证</summary>}
         {<p>任务：{<code>{request.handoffId}</code>}{" · 会话："}{<code>{request.sessionId}</code>}</p>}
@@ -2662,7 +2667,7 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     </div>} />
     {pendingGoals}
   </section>;
-  return <section className="workspace-page todo-page wb-ui-surface">
+  return <section className="workspace-page todo-page wb-ui-surface" data-acceptance-page={showingAcceptance || undefined}>
     <PageHeading title={showingAcceptance ? '成果验收' : '任务'} actions={!showingAcceptance && <div className="button-row">
       {typeof pendingCount === 'number' && <small role="status">待我处理 · {pendingCount} 项</small>}
       {onCompose && <button ref={composerTriggerRef} className="button button-primary" type="button" disabled={busy} onClick={onCompose} aria-expanded={primaryComposer ? composerOpen : undefined} aria-controls={primaryComposer ? "todo-primary-composer" : undefined}>{composerOpen ? "回到交办表单" : composerHasDraft ? "继续交办草稿" : "新建交办"}</button>}
@@ -2670,7 +2675,10 @@ export function TodoPage({ resultsRef, activeTaskId, handoffs, unreadableHandoff
     {!reviewFeedbackOnRow && reviewReadFeedback?.content}
     <section className="daily-review-queues" hidden={visibleDecisionCount === 0 && !showingAcceptance} aria-label={showingAcceptance ? '待验收成果' : decisionHeading}
       ref={showingAcceptance ? resultsRef : undefined} tabIndex={showingAcceptance ? -1 : undefined}>
-      {showingAcceptance && visibleDecisionCount === 0 && <p className="workspace-empty"><b>暂无待验收成果</b></p>}
+      {showingAcceptance && visibleDecisionCount === 0 && <div className="workspace-empty is-empty-state" role="status">
+        <b>暂无待验收成果</b>
+        <span>任务完成后会自动出现在这里。在「任务」跟进执行进度，交付物确认通过即完成验收。</span>
+      </div>}
       {visibleDecisionCount > 0 && <details className="todo-priority" key={showingAcceptance ? 'acceptance' : 'decisions'} open>
       <summary><b>{showingAcceptance ? '待你验收' : decisionHeading}</b> <small>{visibleDecisionCount} 项</small></summary>
       <div className="todo-priority-items">

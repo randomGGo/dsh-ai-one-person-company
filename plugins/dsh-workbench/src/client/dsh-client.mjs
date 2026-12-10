@@ -10,6 +10,8 @@ import ceoControlledPatrolCss from './CeoControlledPatrolPanel.css';
 import assignmentDeskCss from './assignment-desk.css';
 import archivePersonalIntakeCss from './archive-personal-intake.css';
 import updateToastCss from './update-toast.css';
+import videoEditingCss from './video-editing-page.css';
+import taskMemoryManifestCss from './TaskMemoryManifest.css';
 import { TYPERT_REMOTE } from './remote.mjs';
 import { callRemote } from './actions.mjs';
 import { createActionableUpdateNoticeController } from './update-toast.mjs';
@@ -37,7 +39,7 @@ export async function apply(ctx) {
   const unmountRemote = await ctx.remote.$mount(TYPERT_REMOTE);
   const style = document.createElement('style');
   style.dataset.dshWorkbench = '';
-  style.textContent = [workbenchCss, archiveWorkspaceCss, archiveBatchCss, releaseCenterCss, ceoControlledPatrolCss, interfaceCss, desktopSettingsCss, cardRunHistoryCss, assignmentDeskCss, archivePersonalIntakeCss, updateToastCss].join('\n');
+  style.textContent = [workbenchCss, archiveWorkspaceCss, archiveBatchCss, releaseCenterCss, ceoControlledPatrolCss, interfaceCss, desktopSettingsCss, cardRunHistoryCss, assignmentDeskCss, archivePersonalIntakeCss, updateToastCss, videoEditingCss, taskMemoryManifestCss].join('\n');
   document.head.append(style);
   ctx.effect(() => ctx.locale.register('dsh-workbench.update-notice', {
     en: { title: 'AI Workbench update available', stable: 'Stable version', test: 'Test version', open: 'View update', dismiss: 'Dismiss update reminder' },

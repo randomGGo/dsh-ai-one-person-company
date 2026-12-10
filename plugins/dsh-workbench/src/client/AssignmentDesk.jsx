@@ -181,7 +181,7 @@ export function AssignmentTasks({ handoffs, workflowActionChildren, targets, goa
     if (attributionGoals.has(handoff.id)) return [];
     const review = handoff.execution?.status === 'completed' ? reviewByTask.get(handoff.id) : null;
     if (review === 'pending_user') return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '待你验收',
-      detail: '查看成果并决定', priority: 1, handoff }];
+      awaitingReview: true, priority: 1, handoff }];
     if (needsWorkflowDecision.has(handoff.id)) return [{ key: handoff.id, goal: handoff.goal, group: 'attention', status: '需要你决定', priority: 1, handoff }];
     if (workflowActionChildren?.has(handoff.id)) return [];
     const taskStatus = statusForTask(handoff);
@@ -206,7 +206,7 @@ export function AssignmentTasks({ handoffs, workflowActionChildren, targets, goa
     }
     const detail = activeStep?.title && activeStep.title !== handoff.goal ? taskGoalPreview(activeStep.title) : null;
     return [{ key: handoff.id, goal: handoff.goal, group: status[0], status: status[1], detail,
-      priority: taskStatus === 'awaiting_acceptance' ? 1 : 0, handoff }];
+      awaitingReview: taskStatus === 'awaiting_acceptance', priority: taskStatus === 'awaiting_acceptance' ? 1 : 0, handoff }];
   })];
   const counts = { attention: 0, running: 0, done: 0 };
   for (const row of rows) counts[row.group] += 1;
@@ -249,10 +249,14 @@ export function AssignmentTasks({ handoffs, workflowActionChildren, targets, goa
     </div>}
     {visible.length ? <ul className="assignment-task-list" ref={taskList}>
       {displayed.map(row => <li key={row.key}>
-        <button type="button" className="assignment-task" data-desk-handoff-id={row.handoff?.id} data-desk-target-id={row.target?.id} disabled={busy}
+        <button type="button" className="assignment-task" data-desk-handoff-id={row.handoff?.id} data-desk-target-id={row.target?.id}
+          data-awaiting-review={row.awaitingReview || undefined} disabled={busy}
           onClick={(event) => row.target ? onOpenTarget(row.target, event.currentTarget) : onOpenTask(row.handoff, event.currentTarget)}>
-          <span className="assignment-task-copy">{taskGoalPreview(row.goal)}{row.detail && <small>{row.detail}</small>}</span>
-          <span className="assignment-task-state">{row.status}<span className="assignment-task-arrow" aria-hidden="true">›</span></span>
+          <span className="assignment-task-copy"><strong>{taskGoalPreview(row.goal)}</strong>{row.detail && <small>{row.detail}</small>}</span>
+          <span className="assignment-task-end">
+            <span className="assignment-task-state">{row.status}</span>
+            <span className="assignment-task-arrow" aria-hidden="true">›</span>
+          </span>
         </button>
         {row === feedbackRow && readFeedback.content}
       </li>)}
